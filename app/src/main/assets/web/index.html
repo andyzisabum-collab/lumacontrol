@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>Open Alpha2</title>
-<link rel="stylesheet" href="style.css?v=20261213a">
+<link rel="stylesheet" href="style.css?v=20261213d">
 </head>
 <body class="has-log-dock">
 
@@ -56,6 +56,9 @@
     </div>
     <div class="cockpit-telemetry-pills">
       <span id="autonomyPhaseBadge" class="telemetry-pill pill-muted">IDLE</span>
+      <span id="autonomySceneBadge" class="telemetry-pill pill-muted">SCENE: CLEAR</span>
+      <span id="autonomyGazeBadge" class="telemetry-pill pill-muted">HEAD: LEVEL</span>
+      <span id="autonomyGaitBadge" class="telemetry-pill pill-muted">GAIT: UBX</span>
       <span id="autonomyAiBadge" class="telemetry-pill pill-muted">AI: ...</span>
       <span id="autonomyMicBadge" class="telemetry-pill pill-muted">MIC: ...</span>
       <span id="autonomySonarBadge" class="telemetry-pill pill-muted">SONAR: --</span>
@@ -122,6 +125,28 @@
         <span class="cyber-switch-track"></span>
       </span>
     </label>
+
+    <label class="card autonomy-switch-card accent-emerald" for="autonomyLookUpLegsToggle">
+      <div class="autonomy-sw-copy">
+        <div class="autonomy-sw-title" data-i18n="autonomy_sw_legs_t">看到人腿自動抬頭 (Look Up on Legs)</div>
+        <div class="autonomy-sw-desc" data-i18n="autonomy_sw_legs_d">鏡頭偵測到站立者的雙腿時自動將頭部舵機往上抬，看清人臉後通知小智打招呼</div>
+      </div>
+      <span class="cyber-switch">
+        <input id="autonomyLookUpLegsToggle" type="checkbox" checked onchange="autonomyToggleLookUpLegs(this.checked)">
+        <span class="cyber-switch-track"></span>
+      </span>
+    </label>
+
+    <label class="card autonomy-switch-card accent-cyan" for="autonomyImprovedWalkToggle">
+      <div class="autonomy-sw-copy">
+        <div class="autonomy-sw-title" data-i18n="autonomy_sw_ikwalk_t">改進步行 3D IK（實驗性）</div>
+        <div class="autonomy-sw-desc" data-i18n="autonomy_sw_ikwalk_d">直接控制舵機步態，同步取代思維模式、跟隨人類、手柄與小智前後行走動畫</div>
+      </div>
+      <span class="cyber-switch">
+        <input id="autonomyImprovedWalkToggle" type="checkbox" onchange="walkImprovedToggleChange(this.checked)">
+        <span class="cyber-switch-track"></span>
+      </span>
+    </label>
   </section>
 
   <section class="autonomy-panels-grid">
@@ -129,9 +154,16 @@
       <div class="card">
         <div class="autonomy-card-head">
           <h2 data-i18n="autonomy_thought_h">💭 意識思維與聲納避障</h2>
-          <span class="telemetry-pill pill-muted"><span data-i18n="autonomy_avoid_label">避障轉向次數：</span><strong id="autonomyAvoidTurns" style="margin-left:4px">0</strong></span>
+          <div style="display:flex;gap:6px;flex-wrap:wrap">
+            <span class="telemetry-pill pill-muted"><span data-i18n="autonomy_inspected_label">細看物品：</span><strong id="autonomyInspectedCount" style="margin-left:4px">0</strong></span>
+            <span class="telemetry-pill pill-muted"><span data-i18n="autonomy_avoid_label">避障轉向：</span><strong id="autonomyAvoidTurns" style="margin-left:4px">0</strong></span>
+          </div>
         </div>
         <div id="autonomyThoughtText" class="autonomy-stream-box">Autonomous cortex ready.</div>
+        <div class="autonomy-subhead" data-i18n="autonomy_memory_h">🧠 空間記憶 (Room Memory)</div>
+        <div id="autonomyMemoryChips" class="autonomy-memory-chips"></div>
+        <div class="autonomy-subhead" data-i18n="autonomy_timeline_h">⚡ 即時意識流 (Stream of Consciousness)</div>
+        <div id="autonomyThoughtLog" class="autonomy-timeline"></div>
         <div class="row" style="margin-top:10px">
           <button type="button" onclick="autonomyAnalyzeNow('general')" data-i18n="autonomy_inspect_btn">🔍 細看眼前環境 → AI</button>
         </div>
@@ -139,13 +171,17 @@
 
       <div class="card">
         <div class="autonomy-card-head">
-          <h2 data-i18n="autonomy_face_h">🪪 人臉識別 (30 秒週期)</h2>
-          <span class="telemetry-pill pill-muted"><span data-i18n="autonomy_face_scans_l">已送出辨識：</span><strong id="autonomyFaceScans" style="margin-left:4px">0</strong></span>
+          <h2 data-i18n="autonomy_face_h">🪪 人臉識別與小智問候 (30 秒週期)</h2>
+          <div style="display:flex;gap:6px;flex-wrap:wrap">
+            <span class="telemetry-pill pill-muted"><span data-i18n="autonomy_lookups_l">抬頭看人：</span><strong id="autonomyLegsLookUps" style="margin-left:4px">0</strong></span>
+            <span class="telemetry-pill pill-muted"><span data-i18n="autonomy_face_scans_l">已送出辨識：</span><strong id="autonomyFaceScans" style="margin-left:4px">0</strong></span>
+          </div>
         </div>
         <div id="autonomyFaceCountdown" class="hint" style="margin-bottom:6px">Armed</div>
         <div class="autonomy-countdown-track">
           <div id="autonomyFaceProgressFill" class="autonomy-countdown-fill"></div>
         </div>
+        <div id="autonomyXiaozhiGreetBanner" class="autonomy-greet-banner" style="display:none"></div>
         <div class="autonomy-media-split">
           <div class="autonomy-thumb-frame">
             <img id="autonomyFaceThumb" alt="Last recognized face" style="display:none">
@@ -154,14 +190,22 @@
           <div id="autonomyFaceIdentity" class="autonomy-stream-box" style="flex:1">Watching for faces...</div>
         </div>
         <div class="row" style="margin-top:10px">
-          <button type="button" class="secondary" onclick="autonomyAnalyzeNow('face')" data-i18n="autonomy_face_btn">🪪 立即辨識人臉</button>
+          <button type="button" class="secondary" onclick="autonomyAnalyzeNow('face')" data-i18n="autonomy_face_btn">🪪 立即辨識並通知小智</button>
         </div>
+
+        <div class="autonomy-subhead" data-i18n="autonomy_people_h">👥 認識的人 (Known People → 小智指名問候)</div>
+        <div class="autonomy-enroll-row">
+          <input id="autonomyEnrollName" type="text" maxlength="40" placeholder="人名 (例: Andy)" data-i18n="autonomy_enroll_name_ph" data-i18n-attr="placeholder">
+          <input id="autonomyEnrollNote" type="text" maxlength="120" placeholder="外貌備註 (選填，例: 戴眼鏡)" data-i18n="autonomy_enroll_note_ph" data-i18n-attr="placeholder">
+          <button type="button" id="autonomyEnrollBtn" onclick="autonomyEnrollPerson()" data-i18n="autonomy_enroll_btn">📸 記住此人</button>
+        </div>
+        <div id="autonomyPeopleList" class="autonomy-people-list"></div>
       </div>
     </div>
 
     <div class="card autonomy-vision-card">
       <div class="autonomy-card-head">
-        <h2 data-i18n="autonomy_vision_h">👁️ AI 視覺串流 (All Photos → AI)</h2>
+        <h2 data-i18n="autonomy_vision_h">👁️ AI 視覺串流與場景辨識</h2>
         <span class="telemetry-pill pill-cyan"><span data-i18n="autonomy_vision_cnt_l">已分析相片：</span><strong id="autonomyVisionCount" style="margin-left:4px">0</strong></span>
       </div>
       <div class="hint" style="margin-bottom:8px">
@@ -172,6 +216,8 @@
         <div id="autonomyVisionThumbEmpty" class="autonomy-thumb-empty" data-i18n="autonomy_no_photo_yet">等待相機影像…</div>
       </div>
       <div id="autonomyVisionText" class="autonomy-stream-box" style="margin-top:10px">AI vision standby.</div>
+      <div class="autonomy-subhead" data-i18n="autonomy_objects_h">🔎 相機辨識到的物件與環境 (People / Walls / Objects)</div>
+      <div id="autonomyDetectedObjects" class="autonomy-memory-chips"></div>
       <div class="row" style="margin-top:12px">
         <button type="button" class="secondary" onclick="switchTab('tab-camera')" data-i18n="autonomy_open_cam_btn">📷 開啟相機面板</button>
         <button type="button" class="secondary" onclick="switchTab('tab-xiaozhi')" data-i18n="autonomy_open_chat_btn">🤖 前往小智對話</button>
@@ -1857,15 +1903,15 @@
        3. 中間檔案之間沒有排序依賴（function hoisting），保持原 section 順序方便對照。
      尾段 inline <script> 會覆寫 window.onAccelSample，假設 app-accel.js 已定義原本版本——
      所以全部 <script src> 一定要行完才到那個 inline script。 -->
-<script src="app-core.js?v=20261213b"></script>
-<script src="api-client.js?v=20261213b"></script>
+<script src="app-core.js?v=20261213d"></script>
+<script src="api-client.js?v=20261213d"></script>
 <script src="app-status.js?v=20261207b"></script>
 <script src="app-actions.js?v=20261117a"></script>
 <script src="app-speech.js?v=20261117a"></script>
 <script src="app-vosk.js?v=20261001a"></script>
 <script src="app-servo.js?v=20261025b"></script>
 <script src="app-ik.js?v=20261031a"></script>
-<script src="app-gamepad.js?v=20261213b"></script>
+<script src="app-gamepad.js?v=20261213c"></script>
 <script src="app-led.js?v=20261117a"></script>
 <script src="app-camera.js?v=20261212b"></script>
 <script src="app-xiaozhi.js?v=20261017a"></script>
@@ -1880,7 +1926,7 @@
 <script src="app-apk.js?v=20261001a"></script>
 <script src="app-policy.js?v=20261106a"></script>
 <script src="app-fall.js?v=20261117a"></script>
-<script src="app-autonomy.js?v=20261213a"></script>
+<script src="app-autonomy.js?v=20261213d"></script>
 <script src="app-log.js?v=20261213a"></script>
 
 <!-- ============================================================

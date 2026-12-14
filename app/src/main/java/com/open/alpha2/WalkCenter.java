@@ -223,6 +223,27 @@ public final class WalkCenter {
         return holdInternal(speed, back, LEASE_MS, false);
     }
 
+    /**
+     * 觸發一段定時「改進步行」直接舵機 3D IK 行走（供小智 MCP play_action、語音指令、
+     * 動作按鈕在開啟「改進步行」時取代原有 .ubx 前進／後退動畫）。到期自動平滑收步回站姿。
+     */
+    public synchronized boolean startTimedImprovedWalk(boolean back, float speed, long durationMs) {
+        if (!MainActivity.isBootServoReady()) {
+            lastError = "booting";
+            return false;
+        }
+        float sp = GaitWalker.clampSpeed(speed);
+        long dur = Math.max(1600L, Math.min(15000L, durationMs));
+        if (ubxPlayer.isPlaying()) {
+            ubxPlayer.stop();
+        }
+        int[][] bounds = calBounds();
+        boolean ok = ubxPlayer.startImprovedWalk(HardwareDirectManager.get(appContext).chest(),
+                bounds[0], bounds[1], back, sp, dur);
+        lastError = ok ? "" : ubxPlayer.lastError();
+        return ok;
+    }
+
     private boolean holdInternal(float speed, boolean back, long leaseMs, boolean localHold) {
         if (!MainActivity.isBootServoReady()) {
             lastError = "booting";

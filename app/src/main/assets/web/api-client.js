@@ -294,6 +294,31 @@ const Alpha2Api = (function() {
     return api('autonomy/follow/set', params);
   }
 
+  function autonomyLookUpLegsSet(params) {
+    // 開關「偵測到人的雙腿時自動抬頭看人臉」
+    return api('autonomy/look_up_legs/set', params);
+  }
+
+  function autonomyPeopleDelete(params) {
+    // 刪除已記住的人物檔案
+    return api('autonomy/people/delete', params);
+  }
+
+  function autonomyPeopleEnroll(params) {
+    // 用相機拍下並記住指定人名，供日後辨識並通知小智打招呼
+    return api('autonomy/people/enroll', params);
+  }
+
+  function autonomyPeopleGreet(params) {
+    // 立即通知小智看到指定人物並向對方打招呼
+    return api('autonomy/people/greet', params);
+  }
+
+  function autonomyPeopleList(params) {
+    // 查詢已記住的人物清單
+    return api('autonomy/people/list', params);
+  }
+
   function autonomyPhotoAiSet(params) {
     // 開關「所有相片自動送交 AI 分析」
     return api('autonomy/photo_ai/set', params);
@@ -1648,6 +1673,11 @@ const Alpha2Api = (function() {
     autonomyAnalyzeNow,
     autonomyFaceRecogSet,
     autonomyFollowSet,
+    autonomyLookUpLegsSet,
+    autonomyPeopleDelete,
+    autonomyPeopleEnroll,
+    autonomyPeopleGreet,
+    autonomyPeopleList,
     autonomyPhotoAiSet,
     autonomyStatus,
     autonomyThinkingSet,

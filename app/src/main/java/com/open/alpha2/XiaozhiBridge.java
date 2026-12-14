@@ -1738,6 +1738,70 @@ public final class XiaozhiBridge {
         return ok;
     }
 
+    private volatile String lastXiaozhiGreeting = "";
+    private volatile long lastXiaozhiGreetingAtMs = 0L;
+
+    public String getLastXiaozhiGreeting() { return lastXiaozhiGreeting; }
+    public long getLastXiaozhiGreetingAtMs() { return lastXiaozhiGreetingAtMs; }
+
+    /**
+     * Tells Xiaozhi directly via WebSocket text-detect that the camera sees a person
+     * (by name when recognized) and instructs Xiaozhi to greet them warmly.
+     * Falls back to local Android TTS when Xiaozhi is offline so the robot still greets aloud.
+     *
+     * @return true if delivered live to Xiaozhi AI, false if handled via local TTS fallback
+     */
+    public boolean notifyPersonSeenAndGreet(String personName, String sceneDetail, String fallbackSpoken) {
+        String cleanName = personName != null ? personName.trim() : "";
+        boolean hasKnownName = !cleanName.isEmpty() && !"Unknown".equalsIgnoreCase(cleanName);
+        String cleanDetail = sceneDetail != null ? sceneDetail.trim() : "";
+
+        String promptToXiaozhi;
+        if (hasKnownName) {
+            promptToXiaozhi = "Camera notice: I see " + cleanName + " right in front of me! "
+                    + "Please greet " + cleanName + " warmly by name right now.";
+        } else if (!cleanDetail.isEmpty()) {
+            promptToXiaozhi = "Camera notice: I see a person right in front of me (" + cleanDetail
+                    + "). Please greet them warmly and ask their name.";
+        } else {
+            promptToXiaozhi = "Camera notice: I see a person right in front of me. "
+                    + "Please greet them warmly and ask who they are.";
+        }
+
+        long now = System.currentTimeMillis();
+        if (isConnected()) {
+            String err = sendDetectText(promptToXiaozhi);
+            if (err == null) {
+                lastXiaozhiGreeting = hasKnownName
+                        ? ("Told Xiaozhi: I see " + cleanName + " — greet them!")
+                        : "Told Xiaozhi: I see a person — greet them!";
+                lastXiaozhiGreetingAtMs = now;
+                try {
+                    org.json.JSONObject ev = new org.json.JSONObject();
+                    ev.put("personName", hasKnownName ? cleanName : "Unknown");
+                    ev.put("deliveredToXiaozhi", true);
+                    ev.put("message", lastXiaozhiGreeting);
+                    ev.put("timestampMs", now);
+                    EventBus.get().publish("xiaozhi_person_greet", ev.toString());
+                } catch (Throwable ignored) {}
+                return true;
+            }
+        }
+
+        // Offline / not yet paired fallback: still greet aloud via local TTS
+        String spoken = (fallbackSpoken != null && !fallbackSpoken.trim().isEmpty())
+                ? fallbackSpoken.trim()
+                : (hasKnownName
+                    ? ("Hi " + cleanName + "! So great to see you!")
+                    : "Hello there! Nice to see you!");
+        speakAutonomyText(spoken);
+        lastXiaozhiGreeting = hasKnownName
+                ? ("Spoke greeting to " + cleanName + " (Xiaozhi offline)")
+                : "Spoke greeting to visitor (Xiaozhi offline)";
+        lastXiaozhiGreetingAtMs = now;
+        return false;
+    }
+
     /** Sends a JPEG photo directly to Xiaozhi AI vision pipeline and publishes result to UI. */
     public VisionAnalysisResult analyzePhotoWithAi(byte[] jpeg, String question,
             String sourceTag, boolean speakResult) {

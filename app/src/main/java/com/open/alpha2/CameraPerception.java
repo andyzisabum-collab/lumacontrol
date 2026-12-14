@@ -1,0 +1,535 @@
+package com.open.alpha2;
+
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Color;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * Fast, zero-dependency on-device visual perception for Open Alpha2 (API 19+ safe).
+ *
+ * <p>Provides:
+ * <ul>
+ *   <li>Real-time detection of a standing person's legs / lower body (vertical twin-pillar
+ *       geometry + vertical/horizontal edge anisotropy + floor-contact continuity) so the
+ *       43 cm tall robot tilts its head UP to see the person's face.</li>
+ *   <li>Visual wall / flat close-surface obstacle detection fused with ultrasonic sonar.</li>
+ *   <li>Compact 76-dim face + portrait appearance signature for fast local person matching
+ *       paired with Xiaozhi AI vision identification.</li>
+ *   <li>Structured AI Vision tag parsing ([PERSON:Name], [LEGS], [WALL], [OBJECT:...],
+ *       [CLEAR], and navigation intents).</li>
+ * </ul>
+ */
+public final class CameraPerception {
+
+    private static final int GRID_W = 80;
+    private static final int GRID_H = 60;
+    public static final int SIGNATURE_DIM = 76; // 64 (8x8 normalized luma) + 12 (color histogram)
+
+    private static final Pattern TAG_PERSON = Pattern.compile("\\[PERSON:([^\\]]+)\\]", Pattern.CASE_INSENSITIVE);
+    private static final Pattern TAG_OBJECT = Pattern.compile("\\[OBJECT:([^\\]]+)\\]", Pattern.CASE_INSENSITIVE);
+    private static final Pattern ALL_TAGS = Pattern.compile(
+            "(?i)\\[(WAVE|STEP_BACK|TURN_LEFT|TURN_RIGHT|FORWARD|LEGS|WALL|CLEAR|PERSON:[^\\]]*|OBJECT:[^\\]]*)\\]");
+
+    private CameraPerception() {}
+
+    public static final class FrameAnalysis {
+        public final boolean legsDetected;
+        public final float legsConfidence;
+        public final float legsCenterX;
+        public final boolean wallDetected;
+        public final float wallConfidence;
+        public final float meanLuma;
+        public final float edgeRatio;
+        public final String primaryScene; // "person", "legs", "wall", "obstacle", "objects", "clear"
+
+        public FrameAnalysis(boolean legsDetected, float legsConfidence, float legsCenterX,
+                boolean wallDetected, float wallConfidence, float meanLuma, float edgeRatio,
+                String primaryScene) {
+            this.legsDetected = legsDetected;
+            this.legsConfidence = legsConfidence;
+            this.legsCenterX = legsCenterX;
+            this.wallDetected = wallDetected;
+            this.wallConfidence = wallConfidence;
+            this.meanLuma = meanLuma;
+            this.edgeRatio = edgeRatio;
+            this.primaryScene = primaryScene;
+        }
+    }
+
+    public static final class AiSceneTags {
+        public final String personName; // "" if none, "Unknown" if unnamed person, else recognized name
+        public final boolean personSeen;
+        public final boolean legsSeen;
+        public final boolean wallSeen;
+        public final List<String> objects;
+        public final String navIntent;  // WAVE / STEP_BACK / TURN_LEFT / TURN_RIGHT / FORWARD / ""
+        public final String cleanText;
+
+        public AiSceneTags(String personName, boolean personSeen, boolean legsSeen, boolean wallSeen,
+                List<String> objects, String navIntent, String cleanText) {
+            this.personName = personName;
+            this.personSeen = personSeen;
+            this.legsSeen = legsSeen;
+            this.wallSeen = wallSeen;
+            this.objects = objects;
+            this.navIntent = navIntent;
+            this.cleanText = cleanText;
+        }
+    }
+
+    /** Decodes JPEG at low resolution and analyzes for legs, walls, and scene structure. */
+    public static FrameAnalysis analyzeJpeg(byte[] jpeg, int sonarCm, int sonarThresholdCm, int faceCount) {
+        if (jpeg == null || jpeg.length == 0) {
+            return new FrameAnalysis(false, 0f, 0.5f, false, 0f, 0f, 0f, "clear");
+        }
+        Bitmap bmp = null;
+        try {
+            BitmapFactory.Options opts = new BitmapFactory.Options();
+            opts.inPreferredConfig = Bitmap.Config.RGB_565;
+            opts.inSampleSize = 4;
+            bmp = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.length, opts);
+            if (bmp == null) {
+                return new FrameAnalysis(false, 0f, 0.5f, false, 0f, 0f, 0f, "clear");
+            }
+            return analyzeBitmap(bmp, sonarCm, sonarThresholdCm, faceCount);
+        } catch (Throwable t) {
+            return new FrameAnalysis(false, 0f, 0.5f, false, 0f, 0f, 0f, "clear");
+        } finally {
+            if (bmp != null) {
+                try { bmp.recycle(); } catch (Throwable ignored) {}
+            }
+        }
+    }
+
+    /** Analyzes an already-decoded Bitmap (e.g. inside FaceTrackCenter) in ~2-4 ms. */
+    public static FrameAnalysis analyzeBitmap(Bitmap bmp, int sonarCm, int sonarThresholdCm, int faceCount) {
+        if (bmp == null || bmp.getWidth() < 16 || bmp.getHeight() < 16) {
+            return new FrameAnalysis(false, 0f, 0.5f, false, 0f, 0f, 0f, "clear");
+        }
+        final int bw = bmp.getWidth();
+        final int bh = bmp.getHeight();
+        final int gw = GRID_W;
+        final int gh = GRID_H;
+
+        final int[] luma = new int[gw * gh];
+        final int[] rCh = new int[gw * gh];
+        final int[] gCh = new int[gw * gh];
+        final int[] bCh = new int[gw * gh];
+
+        double sumLuma = 0.0;
+        for (int gy = 0; gy < gh; gy++) {
+            int sy = (gy * bh) / gh;
+            int rowOff = gy * gw;
+            for (int gx = 0; gx < gw; gx++) {
+                int sx = (gx * bw) / gw;
+                int px = bmp.getPixel(sx, sy);
+                int r = (px >> 16) & 0xFF;
+                int g = (px >> 8) & 0xFF;
+                int b = px & 0xFF;
+                int yVal = (r * 77 + g * 150 + b * 29) >> 8;
+                luma[rowOff + gx] = yVal;
+                rCh[rowOff + gx] = r;
+                gCh[rowOff + gx] = g;
+                bCh[rowOff + gx] = b;
+                sumLuma += yVal;
+            }
+        }
+
+        final float meanLuma = (float) (sumLuma / (gw * gh));
+
+        // 1) Central-upper region stats for Wall / Flat Surface detection (y: 12%..72%, x: 10%..90%)
+        int ux0 = (int) (gw * 0.10f);
+        int ux1 = (int) (gw * 0.90f);
+        int uy0 = (int) (gh * 0.12f);
+        int uy1 = (int) (gh * 0.72f);
+        double upperLumaSum = 0.0;
+        double upperLumaSqSum = 0.0;
+        int upperCount = 0;
+        int upperStrongEdges = 0;
+        double upperTotalGrad = 0.0;
+
+        for (int y = uy0; y < uy1; y++) {
+            int row = y * gw;
+            for (int x = ux0; x < ux1; x++) {
+                int c = luma[row + x];
+                upperLumaSum += c;
+                upperLumaSqSum += c * (double) c;
+                upperCount++;
+                int gxGrad = Math.abs(luma[row + x + 1] - luma[row + x - 1]);
+                int gyGrad = Math.abs(luma[(y + 1) * gw + x] - luma[(y - 1) * gw + x]);
+                int mag = gxGrad + gyGrad;
+                upperTotalGrad += mag;
+                if (mag >= 28) upperStrongEdges++;
+            }
+        }
+        double upperMean = upperCount > 0 ? upperLumaSum / upperCount : meanLuma;
+        double upperVar = upperCount > 0 ? Math.max(0.0, (upperLumaSqSum / upperCount) - upperMean * upperMean) : 0.0;
+        float upperStd = (float) Math.sqrt(upperVar);
+        float edgeRatio = upperCount > 0 ? (float) upperStrongEdges / upperCount : 0f;
+        float meanGrad = upperCount > 0 ? (float) (upperTotalGrad / upperCount) : 0f;
+
+        int effThreshold = sonarThresholdCm > 0 ? sonarThresholdCm : 45;
+        boolean sonarClose = sonarCm > 0 && sonarCm <= effThreshold;
+        boolean visualFlatSurface = meanLuma >= 22f && edgeRatio < 0.068f && upperStd < 26f && meanGrad < 11.5f;
+
+        float wallConf = 0f;
+        if (sonarClose && visualFlatSurface) {
+            wallConf = 0.95f;
+        } else if (sonarClose && edgeRatio < 0.14f) {
+            wallConf = 0.82f;
+        } else if (visualFlatSurface && (sonarCm <= 0 || sonarCm <= 95)) {
+            float flatness = Math.max(0f, Math.min(1f, (0.068f - edgeRatio) / 0.055f));
+            float lowStd = Math.max(0f, Math.min(1f, (26f - upperStd) / 20f));
+            wallConf = 0.56f + 0.34f * (0.6f * flatness + 0.4f * lowStd);
+        }
+        boolean wallDetected = wallConf >= 0.68f && faceCount == 0;
+
+        // 2) Person's Legs / Lower-Body Detection (runs when no face is currently visible)
+        float legsConf = 0f;
+        float legsCenterX = 0.5f;
+
+        if (faceCount == 0 && meanLuma >= 18f) {
+            // Compute vertical vs horizontal edge energy in lower-middle band (y: 18%..94%, x: 8%..92%)
+            int lx0 = (int) (gw * 0.08f);
+            int lx1 = (int) (gw * 0.92f);
+            int ly0 = (int) (gh * 0.18f);
+            int ly1 = (int) (gh * 0.94f);
+            int midY = (int) (gh * 0.55f);
+
+            double sumVertEdge = 0.0;
+            double sumHorizEdge = 0.0;
+            float[] colVertEdge = new float[gw];
+            float[] colUpperVert = new float[gw];
+            float[] colLowerVert = new float[gw];
+            float[] colBottomDarkOrCloth = new float[gw];
+
+            // Estimate outer border background color from top-left and top-right corners
+            int bgR = 0, bgG = 0, bgB = 0, bgN = 0;
+            for (int y = 2; y < gh / 3; y++) {
+                int row = y * gw;
+                for (int x = 1; x < 6; x++) {
+                    bgR += rCh[row + x] + rCh[row + (gw - 1 - x)];
+                    bgG += gCh[row + x] + gCh[row + (gw - 1 - x)];
+                    bgB += bCh[row + x] + bCh[row + (gw - 1 - x)];
+                    bgN += 2;
+                }
+            }
+            if (bgN > 0) { bgR /= bgN; bgG /= bgN; bgB /= bgN; }
+
+            int totalCells = 0;
+            int strongVertCells = 0;
+            for (int y = ly0; y < ly1; y++) {
+                int row = y * gw;
+                for (int x = lx0; x < lx1; x++) {
+                    int vEdge = Math.abs(luma[row + x + 1] - luma[row + x - 1]);
+                    int hEdge = Math.abs(luma[(y + 1) * gw + x] - luma[(y - 1) * gw + x]);
+                    sumVertEdge += vEdge;
+                    sumHorizEdge += hEdge;
+                    totalCells++;
+                    if (vEdge >= 16 && vEdge > hEdge) {
+                        strongVertCells++;
+                        colVertEdge[x] += vEdge;
+                        if (y < midY) colUpperVert[x] += 1f;
+                        else colLowerVert[x] += 1f;
+                    }
+                    if (y >= midY) {
+                        int dr = Math.abs(rCh[row + x] - bgR);
+                        int dg = Math.abs(gCh[row + x] - bgG);
+                        int db = Math.abs(bCh[row + x] - bgB);
+                        if (dr + dg + db > 65) {
+                            colBottomDarkOrCloth[x] += 1f;
+                        }
+                    }
+                }
+            }
+
+            float vToHRatio = (float) ((sumVertEdge + 1.0) / (sumHorizEdge + 1.0));
+            float vertDensity = totalCells > 0 ? (float) strongVertCells / totalCells : 0f;
+
+            // Smooth column vertical-edge profile and count distinct continuous vertical boundary pillars
+            float[] smoothCol = new float[gw];
+            float maxCol = 0f;
+            for (int x = lx0 + 1; x < lx1 - 1; x++) {
+                float v = (colVertEdge[x - 1] + 2f * colVertEdge[x] + colVertEdge[x + 1]) * 0.25f;
+                smoothCol[x] = v;
+                if (v > maxCol) maxCol = v;
+            }
+
+            List<Integer> pillarEdges = new ArrayList<>();
+            float peakThresh = Math.max(140f, maxCol * 0.42f);
+            int lastPeak = -10;
+            int continuousCols = 0;
+            float weightedXSum = 0f;
+            float weightSum = 0f;
+
+            for (int x = lx0 + 2; x < lx1 - 2; x++) {
+                boolean spansTopAndBottom = colUpperVert[x] >= 3f && colLowerVert[x] >= 3f;
+                if (spansTopAndBottom) {
+                    continuousCols++;
+                    weightedXSum += x * smoothCol[x];
+                    weightSum += smoothCol[x];
+                }
+                if (smoothCol[x] >= peakThresh
+                        && smoothCol[x] >= smoothCol[x - 1]
+                        && smoothCol[x] >= smoothCol[x + 1]
+                        && (x - lastPeak) >= 4
+                        && (colUpperVert[x] + colUpperVert[x - 1] + colUpperVert[x + 1]) >= 4f
+                        && (colLowerVert[x] + colLowerVert[x - 1] + colLowerVert[x + 1]) >= 4f) {
+                    pillarEdges.add(x);
+                    lastPeak = x;
+                }
+            }
+
+            // Compute foreground bottom contact coverage across central columns
+            int fgBottomCols = 0;
+            int bottomBandRows = Math.max(1, ly1 - midY);
+            for (int x = lx0; x < lx1; x++) {
+                if (colBottomDarkOrCloth[x] >= bottomBandRows * 0.45f) {
+                    fgBottomCols++;
+                }
+            }
+            float fgBottomFrac = (float) fgBottomCols / Math.max(1, (lx1 - lx0));
+
+            int numEdges = pillarEdges.size();
+            boolean goodSpan = false;
+            if (numEdges >= 2) {
+                int span = pillarEdges.get(numEdges - 1) - pillarEdges.get(0);
+                float spanFrac = (float) span / gw;
+                // Human legs in front of a 43cm robot span ~16%..82% of horizontal FOV
+                goodSpan = spanFrac >= 0.16f && spanFrac <= 0.84f;
+                if (weightSum > 0f) {
+                    legsCenterX = Math.max(0.1f, Math.min(0.9f, (weightedXSum / weightSum) / gw));
+                } else {
+                    legsCenterX = ((pillarEdges.get(0) + pillarEdges.get(numEdges - 1)) * 0.5f) / gw;
+                }
+            }
+
+            // Combine vertical-anisotropy, vertical pillar count (2-4 edges = 1-2 legs),
+            // floor-to-top continuity, and sonar human-standing proximity (26..170 cm)
+            if (!visualFlatSurface && vertDensity >= 0.032f && vToHRatio >= 1.18f && numEdges >= 2 && goodSpan) {
+                float score = 0f;
+                // Vertical anisotropy score (0..0.32)
+                score += Math.min(0.32f, (vToHRatio - 1.10f) * 0.48f);
+                // Twin-leg / pillar geometry (2 edges = 1 close leg or silhouette; 3-5 edges = 2 legs!)
+                if (numEdges >= 3 && numEdges <= 6) {
+                    score += 0.28f;
+                } else if (numEdges == 2) {
+                    score += 0.17f;
+                } else {
+                    score += 0.10f; // busy vertical clutter (blinds/bookshelf) penalized
+                }
+                // Vertical continuity spanning both upper & lower frame (0..0.22)
+                score += Math.min(0.22f, (continuousCols / 12f) * 0.22f);
+                // Foreground floor-contact fill (not empty background, not solid wall)
+                if (fgBottomFrac >= 0.18f && fgBottomFrac <= 0.85f) {
+                    score += 0.14f;
+                }
+                // Sonar proximity boost: person standing 26..170 cm in front of robot
+                if (sonarCm >= 26 && sonarCm <= 170) {
+                    score += 0.14f;
+                } else if (sonarCm > 0 && sonarCm < 22) {
+                    score -= 0.18f; // too close to be legs, likely pressed against wall
+                }
+                legsConf = Math.max(0f, Math.min(1f, score));
+            }
+        }
+
+        boolean legsDetected = legsConf >= 0.58f && !wallDetected;
+
+        String scene;
+        if (faceCount > 0) {
+            scene = "person";
+        } else if (legsDetected) {
+            scene = "legs";
+        } else if (wallDetected) {
+            scene = "wall";
+        } else if (sonarClose) {
+            scene = "obstacle";
+        } else if (edgeRatio >= 0.12f) {
+            scene = "objects";
+        } else {
+            scene = "clear";
+        }
+
+        return new FrameAnalysis(legsDetected, legsConf, legsCenterX,
+                wallDetected, wallConf, meanLuma, edgeRatio, scene);
+    }
+
+    /**
+     * Extracts a compact 76-float L2-normalized face/portrait signature (64 normalized grayscale
+     * structure values + 12 HSV color histogram bins) for fast on-device known-person matching.
+     */
+    public static float[] extractFaceSignature(byte[] jpeg, float fx, float fy, float fw, float fh) {
+        if (jpeg == null || jpeg.length == 0) return null;
+        Bitmap bmp = null;
+        try {
+            BitmapFactory.Options opts = new BitmapFactory.Options();
+            opts.inPreferredConfig = Bitmap.Config.RGB_565;
+            opts.inSampleSize = 2;
+            bmp = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.length, opts);
+            if (bmp == null) return null;
+            return extractFaceSignature(bmp, fx, fy, fw, fh);
+        } catch (Throwable t) {
+            return null;
+        } finally {
+            if (bmp != null) {
+                try { bmp.recycle(); } catch (Throwable ignored) {}
+            }
+        }
+    }
+
+    public static float[] extractFaceSignature(Bitmap bmp, float fx, float fy, float fw, float fh) {
+        if (bmp == null || bmp.getWidth() < 16 || bmp.getHeight() < 16) return null;
+        int bw = bmp.getWidth();
+        int bh = bmp.getHeight();
+
+        int left, top, cropW, cropH;
+        if (fx >= 0f && fw > 0.05f && fh > 0.05f) {
+            // Expand slightly around face to include hair/glasses/collar context
+            float rw = Math.min(1f, fw * 1.35f);
+            float rh = Math.min(1f, fh * 1.45f);
+            left = Math.max(0, Math.round((fx - rw * 0.5f) * bw));
+            top = Math.max(0, Math.round((fy - rh * 0.45f) * bh));
+            cropW = Math.min(bw - left, Math.max(12, Math.round(rw * bw)));
+            cropH = Math.min(bh - top, Math.max(12, Math.round(rh * bh)));
+        } else {
+            // Center portrait crop when enrolling without an explicit face box
+            left = Math.round(bw * 0.22f);
+            top = Math.round(bh * 0.12f);
+            cropW = Math.max(12, Math.round(bw * 0.56f));
+            cropH = Math.max(12, Math.round(bh * 0.72f));
+        }
+
+        float[] sig = new float[SIGNATURE_DIM];
+
+        // 1) 8x8 mean-normalized luminance grid (captures face lighting/feature layout)
+        float[] lumaGrid = new float[64];
+        float mean = 0f;
+        for (int gy = 0; gy < 8; gy++) {
+            int y = Math.min(bh - 1, top + ((gy * cropH) / 8) + cropH / 16);
+            for (int gx = 0; gx < 8; gx++) {
+                int x = Math.min(bw - 1, left + ((gx * cropW) / 8) + cropW / 16);
+                int px = bmp.getPixel(x, y);
+                int r = (px >> 16) & 0xFF;
+                int g = (px >> 8) & 0xFF;
+                int b = px & 0xFF;
+                float lum = (r * 0.299f + g * 0.587f + b * 0.114f) / 255f;
+                lumaGrid[gy * 8 + gx] = lum;
+                mean += lum;
+            }
+        }
+        mean /= 64f;
+        float lumaNormSq = 0f;
+        for (int i = 0; i < 64; i++) {
+            float d = lumaGrid[i] - mean;
+            sig[i] = d;
+            lumaNormSq += d * d;
+        }
+        float lumaNorm = (float) Math.sqrt(lumaNormSq);
+        if (lumaNorm > 1e-4f) {
+            for (int i = 0; i < 64; i++) sig[i] = (sig[i] / lumaNorm) * 0.65f;
+        }
+
+        // 2) 12-bin HSV histogram (8 hue bins + 2 sat bins + 2 value bins)
+        float[] hsv = new float[3];
+        int samples = 0;
+        for (int gy = 0; gy < 12; gy++) {
+            int y = Math.min(bh - 1, top + (gy * cropH) / 12);
+            for (int gx = 0; gx < 12; gx++) {
+                int x = Math.min(bw - 1, left + (gx * cropW) / 12);
+                int px = bmp.getPixel(x, y);
+                Color.colorToHSV(px, hsv);
+                int hBin = Math.min(7, Math.max(0, (int) (hsv[0] / 45f)));
+                sig[64 + hBin] += (hsv[1] >= 0.15f) ? 1f : 0.25f;
+                sig[72 + (hsv[1] >= 0.35f ? 1 : 0)] += 1f;
+                sig[74 + (hsv[2] >= 0.50f ? 1 : 0)] += 1f;
+                samples++;
+            }
+        }
+        float colorNormSq = 0f;
+        if (samples > 0) {
+            for (int i = 64; i < SIGNATURE_DIM; i++) {
+                sig[i] /= samples;
+                colorNormSq += sig[i] * sig[i];
+            }
+        }
+        float colorNorm = (float) Math.sqrt(colorNormSq);
+        if (colorNorm > 1e-4f) {
+            for (int i = 64; i < SIGNATURE_DIM; i++) sig[i] = (sig[i] / colorNorm) * 0.76f;
+        }
+
+        // Final L2 normalization
+        float totalSq = 0f;
+        for (int i = 0; i < SIGNATURE_DIM; i++) totalSq += sig[i] * sig[i];
+        float totalNorm = (float) Math.sqrt(totalSq);
+        if (totalNorm > 1e-5f) {
+            for (int i = 0; i < SIGNATURE_DIM; i++) sig[i] /= totalNorm;
+        }
+        return sig;
+    }
+
+    /** Cosine similarity in [0, 1] between two L2-normalized face/portrait signatures. */
+    public static float compareSignatures(float[] a, float[] b) {
+        if (a == null || b == null || a.length != b.length || a.length == 0) return 0f;
+        double dot = 0.0;
+        for (int i = 0; i < a.length; i++) dot += a[i] * (double) b[i];
+        return (float) Math.max(0.0, Math.min(1.0, dot));
+    }
+
+    /** Parses structured vision tags ([PERSON:Name], [LEGS], [WALL], [OBJECT:...], nav tags). */
+    public static AiSceneTags parseAiSceneTags(String rawText) {
+        if (rawText == null || rawText.trim().isEmpty()) {
+            return new AiSceneTags("", false, false, false, new ArrayList<String>(), "", "");
+        }
+        String upper = rawText.toUpperCase(Locale.US);
+
+        String personName = "";
+        boolean personSeen = false;
+        Matcher pm = TAG_PERSON.matcher(rawText);
+        if (pm.find()) {
+            String rawName = pm.group(1) != null ? pm.group(1).trim() : "";
+            if (!rawName.isEmpty() && !"none".equalsIgnoreCase(rawName) && !"no".equalsIgnoreCase(rawName)) {
+                personSeen = true;
+                personName = "unknown".equalsIgnoreCase(rawName) ? "Unknown" : rawName;
+            }
+        }
+
+        boolean legsSeen = upper.contains("[LEGS]")
+                || (upper.contains("LEG") && (upper.contains("PANTS") || upper.contains("TROUSER")
+                    || upper.contains("JEANS") || upper.contains("SHOES") || upper.contains("ANKLE")
+                    || upper.contains("KNEES") || upper.contains("PERSON'S LEGS") || upper.contains("HUMAN LEGS")));
+
+        boolean wallSeen = upper.contains("[WALL]");
+
+        List<String> objects = new ArrayList<>();
+        Matcher om = TAG_OBJECT.matcher(rawText);
+        while (om.find()) {
+            String rawObj = om.group(1) != null ? om.group(1).trim() : "";
+            if (!rawObj.isEmpty()) {
+                String[] parts = rawObj.split("[,;/]");
+                for (String p : parts) {
+                    String clean = p.trim();
+                    if (!clean.isEmpty() && !"none".equalsIgnoreCase(clean) && objects.size() < 6) {
+                        objects.add(clean);
+                    }
+                }
+            }
+        }
+
+        String navIntent = "";
+        if (upper.contains("[WAVE]")) navIntent = "WAVE";
+        else if (upper.contains("[STEP_BACK]")) navIntent = "STEP_BACK";
+        else if (upper.contains("[TURN_LEFT]")) navIntent = "TURN_LEFT";
+        else if (upper.contains("[TURN_RIGHT]")) navIntent = "TURN_RIGHT";
+        else if (upper.contains("[FORWARD]")) navIntent = "FORWARD";
+
+        String clean = ALL_TAGS.matcher(rawText).replaceAll("").replaceAll("\\s+", " ").trim();
+        return new AiSceneTags(personName, personSeen, legsSeen, wallSeen, objects, navIntent, clean);
+    }
+}

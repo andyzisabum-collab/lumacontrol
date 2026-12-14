@@ -649,6 +649,56 @@ public final class WalkFollower {
         }
     }
 
+    /**
+     * Reflex when camera detects a standing person's legs (and no face yet):
+     * pauses forward gait briefly if needed and tilts head pitch (servo 20) UP toward
+     * TILT_MIN (105, verified up on Alpha2) while gently centering pan on the person.
+     */
+    public boolean tiltHeadUpForLegs(float legsCenterX, boolean headFollow, int timeMs) {
+        if (!headFollow || ubxApi == null) return false;
+        synchronized (updateLock) {
+            if (!active) return false;
+            long nowMs = System.currentTimeMillis();
+            if (nowMs - lastServoSendMs < SERVO_MIN_GAP_MS) return false;
+            // Release continuous walk briefly so gait frames don't pull servo 20 back to home
+            if (walkingNow) {
+                releaseGaitIfWalking();
+            }
+            ActionDirect ad = actionDirect;
+            if (ad != null) {
+                try { if (ad.isPlaying()) return false; } catch (Throwable ignored) {}
+            }
+            int targetTilt = TILT_MIN; // 105 = verified UP on Alpha2 servo 20
+            boolean moved = false;
+            if (curTilt > targetTilt + 1) {
+                int nextTilt = Math.max(targetTilt, curTilt - 12);
+                if (ubxApi.servoSendOneCode(TILT_ID, nextTilt, Math.max(220, timeMs))
+                        == UbxErrorCode.API_ERROR_CODE.API_ERROR_SUCCEED) {
+                    curTilt = nextTilt;
+                    moved = true;
+                }
+            }
+            float dx = (legsCenterX - 0.5f) * 2f;
+            if (Math.abs(dx) > 0.16f) {
+                int delta = Math.max(2, Math.min(10, Math.round(Math.abs(dx) * 10f)));
+                if (dx < 0) delta = -delta;
+                int nextPan = clamp(curPan + delta, PAN_MIN, PAN_MAX);
+                if (nextPan != curPan
+                        && ubxApi.servoSendOneCode(PAN_ID, nextPan, Math.max(220, timeMs))
+                        == UbxErrorCode.API_ERROR_CODE.API_ERROR_SUCCEED) {
+                    commandPan(nextPan, timeMs, nowMs);
+                    moved = true;
+                }
+            }
+            if (moved) {
+                moves++;
+                lastMoveMs = nowMs;
+                lastServoSendMs = nowMs;
+            }
+            return moved;
+        }
+    }
+
     // ───────────────────────── 狀態／設定 JSON ─────────────────────────
 
     private static String fmt3(float v) {

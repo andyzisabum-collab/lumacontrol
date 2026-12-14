@@ -102,6 +102,13 @@ public final class FaceTrackCenter {
     private volatile int lostStreak = 0;
     /** 上一幀檢測耗時 ms（decode＋detect；調 fps 上限用的實測依據）。 */
     private volatile long lastCostMs = 0;
+    /** Real-time scene/leg/wall perception state when no face is currently locked. */
+    private volatile boolean lookUpOnLegs = true;
+    private volatile boolean lastLegsDetected = false;
+    private volatile float lastLegsConfidence = 0f;
+    private volatile boolean lastWallDetected = false;
+    private volatile String lastSceneLabel = "clear";
+    private int consecutiveLegsFrames = 0;
 
     private HandlerThread detectThread;
     private Handler detectHandler;
@@ -513,9 +520,29 @@ public final class FaceTrackCenter {
                     roiMiss++;
                     if (roiMiss >= ROI_MISS_LIMIT) { roiHasTrack = false; roiMiss = 0; }
                 }
-                follower.update(false, 0f, 0f, 0f, headFollow, deadband, stepDeg, timeMs);
+                CameraPerception.FrameAnalysis pa = CameraPerception.analyzeBitmap(bmp, -1, 45, 0);
+                lastLegsDetected = pa.legsDetected;
+                lastLegsConfidence = pa.legsConfidence;
+                lastWallDetected = pa.wallDetected;
+                lastSceneLabel = pa.primaryScene;
+                if (pa.legsDetected) {
+                    consecutiveLegsFrames++;
+                } else {
+                    consecutiveLegsFrames = 0;
+                }
+                if (lookUpOnLegs && pa.legsDetected
+                        && (consecutiveLegsFrames >= 2 || pa.legsConfidence >= 0.72f)) {
+                    follower.tiltHeadUpForLegs(pa.legsCenterX, headFollow, timeMs);
+                } else {
+                    follower.update(false, 0f, 0f, 0f, headFollow, deadband, stepDeg, timeMs);
+                }
                 return;
             }
+            consecutiveLegsFrames = 0;
+            lastLegsDetected = false;
+            lastLegsConfidence = 0f;
+            lastWallDetected = false;
+            lastSceneLabel = "person";
             // 選臉：眼距×(0.5+confidence) 最高者；有連續性（兩個人分數相若時不逐幀左右跳，
             // 見 FaceTrackLogic#pickIndex）。座標先映射回全圖（ROI 裁框要加回偏移）。
             float[] cxs = new float[found];
@@ -620,6 +647,10 @@ public final class FaceTrackCenter {
         sb.append(",\"confidence\":").append(fmt3(lastConfidence)).append(",");
         sb.append("\"coverage\":").append(fmt3(lastCoverage)).append(",");
         sb.append("\"roiTracking\":").append(roiTracking).append(",");
+        sb.append("\"legsDetected\":").append(lastLegsDetected).append(",");
+        sb.append("\"legsConfidence\":").append(fmt3(lastLegsConfidence)).append(",");
+        sb.append("\"wallDetected\":").append(lastWallDetected).append(",");
+        sb.append("\"scene\":\"").append(JsonUtil.esc(lastSceneLabel)).append("\",");
         follower.appendStatusJson(sb);
         sb.append("\"effectiveIntervalMs\":").append(effectiveIntervalMs()).append(",");
         sb.append("\"framesSeen\":").append(framesSeen)
@@ -636,6 +667,7 @@ public final class FaceTrackCenter {
         sb.append("\"timeMs\":").append(timeMs).append(",");
         sb.append("\"maxFaces\":").append(maxFaces).append(",");
         sb.append("\"headFollow\":").append(headFollow).append(",");
+        sb.append("\"lookUpOnLegs\":").append(lookUpOnLegs).append(",");
         sb.append("\"roiEnabled\":").append(roiEnabled).append(",");
         sb.append("\"autoInterval\":").append(autoInterval).append(",");
         sb.append("\"trackIntervalMs\":").append(trackIntervalMs).append(",");
@@ -656,6 +688,22 @@ public final class FaceTrackCenter {
 
     public float getLastConfidence() {
         return lastConfidence;
+    }
+
+    public boolean isLastLegsDetected() {
+        return lastLegsDetected;
+    }
+
+    public boolean isLastWallDetected() {
+        return lastWallDetected;
+    }
+
+    public String getLastSceneLabel() {
+        return lastSceneLabel;
+    }
+
+    public void setLookUpOnLegs(boolean enabled) {
+        this.lookUpOnLegs = enabled;
     }
 
     public boolean isWalkFollowEnabled() {

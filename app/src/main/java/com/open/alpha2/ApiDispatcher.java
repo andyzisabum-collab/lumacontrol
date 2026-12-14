@@ -864,10 +864,20 @@ public final class ApiDispatcher {
                 return autonomyCenter != null ? autonomyCenter.followSetResponse(query) : HttpServer.ApiResponse.error("autonomy not initialised");
             case "autonomy/face_recog/set":
                 return autonomyCenter != null ? autonomyCenter.faceRecogSetResponse(query) : HttpServer.ApiResponse.error("autonomy not initialised");
+            case "autonomy/look_up_legs/set":
+                return autonomyCenter != null ? autonomyCenter.lookUpLegsSetResponse(query) : HttpServer.ApiResponse.error("autonomy not initialised");
             case "autonomy/photo_ai/set":
                 return autonomyCenter != null ? autonomyCenter.photoAiSetResponse(query) : HttpServer.ApiResponse.error("autonomy not initialised");
             case "autonomy/analyze_now":
                 return autonomyCenter != null ? autonomyCenter.analyzeNowResponse(query) : HttpServer.ApiResponse.error("autonomy not initialised");
+            case "autonomy/people/list":
+                return autonomyCenter != null ? autonomyCenter.peopleListResponse() : HttpServer.ApiResponse.error("autonomy not initialised");
+            case "autonomy/people/enroll":
+                return autonomyCenter != null ? autonomyCenter.peopleEnrollResponse(query) : HttpServer.ApiResponse.error("autonomy not initialised");
+            case "autonomy/people/delete":
+                return autonomyCenter != null ? autonomyCenter.peopleDeleteResponse(query) : HttpServer.ApiResponse.error("autonomy not initialised");
+            case "autonomy/people/greet":
+                return autonomyCenter != null ? autonomyCenter.peopleGreetResponse(query) : HttpServer.ApiResponse.error("autonomy not initialised");
 
             // 已移除：service_config/get|set（alpha2services 專用 config，機身已無此
             // 服務，對 open alpha2 無用）。reboot 亦已

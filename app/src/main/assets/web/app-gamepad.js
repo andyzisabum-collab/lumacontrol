@@ -3662,8 +3662,20 @@ function walkImprovedApplyUi(on) {
   var val = !!on;
   var t1 = document.getElementById("walkImprovedToggle");
   var t2 = document.getElementById("walkImprovedCardToggle");
+  var t3 = document.getElementById("autonomyImprovedWalkToggle");
   if (t1) t1.checked = val;
   if (t2) t2.checked = val;
+  if (t3) {
+    t3.checked = val;
+    var card = t3.closest && t3.closest(".autonomy-switch-card");
+    if (card) card.classList.toggle("is-on", val);
+  }
+  var badge = document.getElementById("autonomyGaitBadge");
+  if (badge) {
+    var en = typeof uiLang !== "undefined" && uiLang === "en";
+    badge.textContent = val ? (en ? "GAIT: 3D IK" : "步態: 3D IK") : (en ? "GAIT: UBX" : "步態: 預設 UBX");
+    badge.className = "telemetry-pill " + (val ? "pill-cyan" : "pill-muted");
+  }
   var st = document.getElementById("walkImprovedStatus");
   if (st) {
     var key = val ? "walk_improved_on" : "walk_improved_off";

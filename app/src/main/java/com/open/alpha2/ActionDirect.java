@@ -39,6 +39,10 @@ public final class ActionDirect {
 
     private final Context appContext;
     private final UbxPlayer ubxPlayer;
+    private volatile WalkCenter walkCenter;
+
+    /** 預設一次動作指令（如小智 play_action("forward")）的「改進步行」時長（約 3 個完整左右循環＝6 步）。 */
+    private static final long IMPROVED_ACTION_WALK_MS = 5200L;
 
     private List<String[]> actionInfoCache; // 每项 [fileId, nameCn, nameEn, type]
     /** assets/web/xiaozhi_actions.json 的解析快取（203 個動作，含 id/nameCn/nameEn）──
@@ -52,6 +56,38 @@ public final class ActionDirect {
     public ActionDirect(Context context, UbxPlayer ubxPlayer) {
         this.appContext = context.getApplicationContext();
         this.ubxPlayer = ubxPlayer;
+    }
+
+    public void setWalkCenter(WalkCenter walkCenter) {
+        this.walkCenter = walkCenter;
+    }
+
+    /**
+     * 判斷動作名稱／ID 是否為主要「前進」或「後退」步行動作。
+     * @return {@code Boolean.FALSE}＝前進；{@code Boolean.TRUE}＝後退；{@code null}＝非前後步行動作
+     */
+    private static Boolean matchMainWalkDirection(String nameOrId) {
+        if (nameOrId == null) return null;
+        String n = nameOrId.trim();
+        if (n.isEmpty()) return null;
+        if (n.endsWith(".ubx")) n = n.substring(0, n.length() - 4);
+        String lower = n.toLowerCase(java.util.Locale.US);
+        if ("1508999860568".equals(n)
+                || "前進".equals(n) || "前进".equals(n) || "向前走".equals(n) || "往前走".equals(n)
+                || "forward".equals(lower) || "walk forward".equals(lower)
+                || "move forward".equals(lower) || "go forward".equals(lower)
+                || "walk".equals(lower)) {
+            return Boolean.FALSE;
+        }
+        if ("1510818256622".equals(n) || "1464835936031".equals(n)
+                || "後退".equals(n) || "后退".equals(n) || "向後走".equals(n) || "向后走".equals(n)
+                || "往後走".equals(n) || "往后走".equals(n)
+                || "backward".equals(lower) || "move backward".equals(lower)
+                || "go backward".equals(lower) || "walk backward".equals(lower)
+                || "walk back".equals(lower)) {
+            return Boolean.TRUE;
+        }
+        return null;
     }
 
     /** 最後一次正在播/播過的檔 (ubx/speed 正在播重播用；可 null)。 */
@@ -458,7 +494,18 @@ public final class ActionDirect {
         }
     }
 
-    public HttpServer.ApiResponse actionPlayDirect(String name) {        java.io.File f = resolveActionFile(name);
+    public HttpServer.ApiResponse actionPlayDirect(String name) {
+        WalkCenter wc = walkCenter;
+        Boolean walkBack = (wc != null && wc.isImprovedWalking()) ? matchMainWalkDirection(name) : null;
+        if (walkBack != null) {
+            if (!wc.startTimedImprovedWalk(walkBack.booleanValue(), wc.baseSpeed(), IMPROVED_ACTION_WALK_MS)) {
+                return HttpServer.ApiResponse.error("cannot start improved walk: " + wc.lastError());
+            }
+            String modeName = walkBack.booleanValue() ? "improved_walk_back" : "improved_walk_fwd";
+            return HttpServer.ApiResponse.ok("{\"ok\":true,\"code\":\"API_ERROR_SUCCEED\",\"name\":\""
+                    + modeName + "\",\"improved\":true,\"total\":0}");
+        }
+        java.io.File f = resolveActionFile(name);
         if (f == null) return HttpServer.ApiResponse.error("unknown action: " + name);
         HardwareDirectManager dm = HardwareDirectManager.get(appContext);
         if (!dm.chest().isAvailable()) return HttpServer.ApiResponse.error("chest not available");
@@ -483,6 +530,13 @@ public final class ActionDirect {
      * 語義動作、随機 filler 共用，HTTP action/play 另有「正在播先報錯」守卫故不經此。
      */
     public UbxErrorCode.API_ERROR_CODE playActionDirect(String nameOrId) {
+        WalkCenter wc = walkCenter;
+        Boolean walkBack = (wc != null && wc.isImprovedWalking()) ? matchMainWalkDirection(nameOrId) : null;
+        if (walkBack != null) {
+            boolean ok = wc.startTimedImprovedWalk(walkBack.booleanValue(), wc.baseSpeed(), IMPROVED_ACTION_WALK_MS);
+            return ok ? UbxErrorCode.API_ERROR_CODE.API_ERROR_SUCCEED
+                    : UbxErrorCode.API_ERROR_CODE.API_ERROR_FAILED;
+        }
         java.io.File f = resolveActionFile(nameOrId);
         if (f == null) return UbxErrorCode.API_ERROR_CODE.API_ERROR_FAILED;
         HardwareDirectManager dm = HardwareDirectManager.get(appContext);
@@ -645,10 +699,33 @@ public final class ActionDirect {
         if (actionName.isEmpty()) {
             return SonarCenter.McpResult.missingArg("name");
         }
+        WalkCenter wc = walkCenter;
+        if (wc != null && wc.isImprovedWalking()) {
+            Boolean directWalkBack = matchMainWalkDirection(actionName);
+            if (directWalkBack != null) {
+                boolean ok = wc.startTimedImprovedWalk(directWalkBack.booleanValue(),
+                        wc.baseSpeed(), IMPROVED_ACTION_WALK_MS);
+                String dirStr = directWalkBack.booleanValue() ? "backward" : "forward";
+                return new SonarCenter.McpResult(!ok,
+                        (ok ? "API_ERROR_SUCCEED" : ("API_ERROR_FAILED: " + wc.lastError()))
+                                + " (Improved Walking IK " + dirStr + " for \"" + actionName + "\")");
+            }
+        }
         String resolvedId = resolveActionId(actionName);
         if (resolvedId == null) {
             return SonarCenter.McpResult.err("no action found matching \"" + actionName
                     + "\" - call self.robot.list_actions to see valid names");
+        }
+        if (wc != null && wc.isImprovedWalking()) {
+            Boolean resolvedWalkBack = matchMainWalkDirection(resolvedId);
+            if (resolvedWalkBack != null) {
+                boolean ok = wc.startTimedImprovedWalk(resolvedWalkBack.booleanValue(),
+                        wc.baseSpeed(), IMPROVED_ACTION_WALK_MS);
+                String dirStr = resolvedWalkBack.booleanValue() ? "backward" : "forward";
+                return new SonarCenter.McpResult(!ok,
+                        (ok ? "API_ERROR_SUCCEED" : ("API_ERROR_FAILED: " + wc.lastError()))
+                                + " (Improved Walking IK " + dirStr + " replacing id " + resolvedId + ")");
+            }
         }
         UbxErrorCode.API_ERROR_CODE code = playActionDirect(resolvedId);
         return new SonarCenter.McpResult(!MainActivity.isOk(code),
