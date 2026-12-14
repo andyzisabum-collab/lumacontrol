@@ -294,6 +294,11 @@ const Alpha2Api = (function() {
     return api('autonomy/follow/set', params);
   }
 
+  function autonomyLivingIdleSet(params) {
+    // 開關「生命待命／意識律動」(閒置時自然環顧、即時追臉、呼吸與重心律動)
+    return api('autonomy/living_idle/set', params);
+  }
+
   function autonomyLookUpLegsSet(params) {
     // 開關「偵測到人的雙腿時自動抬頭看人臉」
     return api('autonomy/look_up_legs/set', params);
@@ -1678,6 +1683,7 @@ const Alpha2Api = (function() {
     autonomyAnalyzeNow,
     autonomyFaceRecogSet,
     autonomyFollowSet,
+    autonomyLivingIdleSet,
     autonomyLookUpLegsSet,
     autonomyPeopleDelete,
     autonomyPeopleEnroll,

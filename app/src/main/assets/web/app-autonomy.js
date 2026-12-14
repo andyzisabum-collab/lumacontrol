@@ -44,10 +44,33 @@
     if (p === "RESTING") return en ? "Crouched & resting — servos loosened" : "已蹲下休息，所有舵機已放鬆";
     if (p === "SLACKENED") return en ? "Servos slackened — power cut" : "已切斷舵機電源，全部舵機放鬆中";
     if (state && state.servosSlackened) return en ? "Servos slackened — resting quietly" : "舵機已放鬆，正安靜休息中";
+    if (state && state.faceLocked) {
+      const who = state.lastRecognizedPersonName || "";
+      if (who) return en ? ("Following " + who + "'s face") : ("正專注跟隨 " + who + " 的臉龐");
+      return en ? "Locked on — following your face" : "已鎖定視線，正自然跟隨你的臉龐";
+    }
     if (state && state.headTiltedUp) return en ? "Looking up to see you" : "正抬頭看著你";
     if (state && state.followHuman) return en ? "Following along with you" : "正在跟在你的身邊";
     if (state && state.thinkingMode) return en ? "Exploring the room" : "正在輕鬆探索空間";
+    if (state && state.livingIdleActive) {
+      return state.consciousnessThought
+        ? (en ? state.consciousnessThought : "正自然呼吸、環顧四周並保持活潑律動")
+        : (en ? "Alive — looking around curiously" : "正自然呼吸、環顧四周並保持活潑律動");
+    }
     return en ? "Ready whenever you are" : "隨時準備好陪伴你";
+  }
+
+  function moodLabel(mood) {
+    const m = (mood || "curious").toLowerCase();
+    const en = isEn();
+    if (m === "delighted") return en ? "Delighted" : "開心愉悅";
+    if (m === "attentive") return en ? "Attentive" : "專注凝視";
+    if (m === "startled") return en ? "Alert" : "機警留意";
+    if (m === "playful") return en ? "Playful" : "活潑俏皮";
+    if (m === "contemplative") return en ? "Thoughtful" : "靜思觀察";
+    if (m === "restless") return en ? "Restless" : "有點坐不住";
+    if (m === "sleepy") return en ? "Sleepy" : "慵懶想睡";
+    return en ? "Curious" : "充滿好奇";
   }
 
   function sceneLabel(s) {
@@ -87,6 +110,7 @@
     setSwitchUi("autonomyFollowToggle", !!s.followHuman);
     setSwitchUi("autonomyFaceRecogToggle", !!s.faceRecognition);
     setSwitchUi("autonomyLookUpLegsToggle", s.lookUpOnLegs !== false);
+    setSwitchUi("autonomyLivingIdleToggle", s.livingIdle !== false);
     setSwitchUi("autonomyPhotoAiToggle", s.autoPhotoAi !== false);
     setSwitchUi("autonomyAiMicToggle", !!(s.aiConnected || s.aiAutoMode));
     if (typeof s.improvedWalking === "boolean") {
@@ -103,6 +127,7 @@
       || s.thinkingPhase === "BORED_RESTING";
     const socialActive = !restingActive && (s.thinkingPhase === "GREETING_HUMAN"
       || s.thinkingPhase === "LOOKING_UP"
+      || !!s.faceLocked
       || !!s.headTiltedUp
       || !!s.lastRecognizedPersonName);
 
@@ -122,6 +147,18 @@
     const phaseBadge = el("autonomyPhaseBadge");
     if (phaseBadge) {
       phaseBadge.textContent = phaseLabel(s.thinkingPhase, s);
+    }
+
+    const moodBadge = el("autonomyMoodBadge");
+    if (moodBadge) {
+      const m = (s.consciousnessMood || "curious").toLowerCase();
+      moodBadge.textContent = moodLabel(m);
+      let mCls = "pill-cyan";
+      if (m === "delighted" || m === "attentive") mCls = "pill-emerald";
+      else if (m === "playful" || m === "contemplative") mCls = "pill-violet";
+      else if (m === "startled" || m === "restless") mCls = "pill-warn";
+      else if (m === "sleepy") mCls = "pill-muted";
+      moodBadge.className = "telemetry-pill " + mCls;
     }
 
     const sceneBadge = el("autonomySceneBadge");
@@ -173,7 +210,9 @@
 
     const thoughtText = el("autonomyThoughtText");
     if (thoughtText) {
-      thoughtText.textContent = s.lastThought || (isEn() ? "Quietly waiting to explore." : "隨時準備開始探索。");
+      const idleThought = (!s.thinkingMode && s.livingIdleActive && s.consciousnessThought)
+        ? s.consciousnessThought : "";
+      thoughtText.textContent = idleThought || s.lastThought || (isEn() ? "Quietly waiting to explore." : "隨時準備開始探索。");
     }
 
     const memBox = el("autonomyMemoryChips");
@@ -421,6 +460,12 @@
 
   window.autonomyToggleLookUpLegs = function (enabled) {
     Alpha2Api.autonomyLookUpLegsSet({ enabled: String(!!enabled) }).then(function (res) {
+      if (res && res.ok) renderAutonomyState(res);
+    });
+  };
+
+  window.autonomyToggleLivingIdle = function (enabled) {
+    Alpha2Api.autonomyLivingIdleSet({ enabled: String(!!enabled) }).then(function (res) {
       if (res && res.ok) renderAutonomyState(res);
     });
   };

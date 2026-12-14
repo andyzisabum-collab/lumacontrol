@@ -79,7 +79,7 @@ public final class WalkCenter {
         this.ubxPlayer = ubxPlayer;
         this.improvedWalking = this.appContext
                 .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .getBoolean(KEY_IMPROVED, false);
+                .getBoolean(KEY_IMPROVED, true);
     }
 
     // -- 步態載入 ------------------------------------------------------------

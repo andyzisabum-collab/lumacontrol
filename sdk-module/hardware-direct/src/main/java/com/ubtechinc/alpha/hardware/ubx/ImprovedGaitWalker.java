@@ -3,19 +3,26 @@ package com.ubtechinc.alpha.hardware.ubx;
 import com.ubtechinc.alpha.hardware.MotionLock;
 
 /**
- * Direct-servo 3D IK continuous walking controller ("Improved Walking" experimental mode).
+ * Direct-servo lifelike biomechanical 3D IK continuous walking controller.
  *
- * <p>Generates smooth crouched bipedal walking trajectories in real time from continuous
+ * <p>Generates organic, human-like bipedal locomotion trajectories in real time from continuous
  * gait phase {@code phi in [0, 2*pi)} using Alpha2's verified leg URDF forward/inverse
- * kinematics, sending 20-axis {@code playAllServos} waypoints at a stable ~150-180 ms
+ * kinematics, sending 20-axis {@code playAllServos} waypoints at a fluid ~140-175 ms
  * hardware cadence with move-time overlap:</p>
  * <ul>
- *   <li>Moderately bent knees (~21 mm lowered pelvis) for compliant balance.</li>
- *   <li>Relaxed arms hanging close to the torso with subtle (±5 deg) counterbalance swing.</li>
- *   <li>Compact lateral weight transfer (~7.5 deg) with ankle roll compliance compensation
- *       and flat soles throughout stance and swing.</li>
- *   <li>Symmetric forward and backward walking via direction sign reversal.</li>
- *   <li>Smooth crouch lead-in on press and level touchdown + stand recovery on release.</li>
+ *   <li><b>Minimum-jerk quintic lateral weight transfer</b> with ZMP anticipation prior to
+ *       swing lift-off and cushioned contralateral transfer on touchdown.</li>
+ *   <li><b>Double-frequency vertical pelvis bob</b> (natural mid-stance inverted-pendulum rise
+ *       and compliant double-support knee absorption dip — eliminating stiff rail-like gliding).</li>
+ *   <li><b>Articulated heel-strike &amp; toe-off foot pitch</b> solved analytically through
+ *       2-DOF sagittal DLS IK + level-sole ankle compensation, keeping stance soles firmly
+ *       planted while giving swing feet lifelike toe clearance and heel-first landing.</li>
+ *   <li><b>Natural anti-phase human arm swing</b> with coupled forward-swing elbow flexion,
+ *       dynamic shoulder-roll counterbalance sway, and subtle wrist pronation.</li>
+ *   <li><b>Vestibulo-ocular head stabilization</b> (micro pitch/yaw horizon stabilization plus
+ *       optional live gaze offset so the robot looks alive even while striding).</li>
+ *   <li><b>Symmetric forward &amp; backward walking</b> with smooth quintic crouch lead-in
+ *       and cushioned two-stage landing recovery on release.</li>
  * </ul>
  */
 public final class ImprovedGaitWalker implements WalkSession {
@@ -65,26 +72,36 @@ public final class ImprovedGaitWalker implements WalkSession {
             120, 120, 120, 120
     };
 
-    // Biomechanical gait tuning matching the smooth crouched tabletop gait.
+    // Lifelike biomechanical gait tuning calibrated for Alpha2 tabletop & floor balance.
     private static final double X_BASE_M = 0.025;
     private static final double Z_STAND_M = -0.193;
-    private static final double STEP_AMP_M = 0.022;
-    private static final double LIFT_HEIGHT_M = 0.011;
-    private static final double ROLL_AMP_DEG = 7.5;
-    private static final double ANKLE_SWING_COMP_DEG = 2.0;
-    private static final double ANKLE_STANCE_COMP_DEG = 1.5;
+    private static final double STEP_AMP_M = 0.024;
+    private static final double LIFT_HEIGHT_M = 0.0125;
+    private static final double PELVIS_RISE_M = 0.0028;   // mid-stance vaulting rise
+    private static final double PELVIS_DIP_M = 0.0022;    // double-support knee cushion dip
+    private static final double ROLL_AMP_DEG = 7.8;
+    private static final double ANKLE_SWING_COMP_DEG = 2.2;
+    private static final double ANKLE_STANCE_COMP_DEG = 1.6;
     private static final double FOOT_PITCH_DEG = -7.5;
-    private static final double ARM_SWING_DEG = 5.0;
+    private static final double HEEL_STRIKE_PITCH_DEG = -3.0; // gentle dorsiflexion before landing
+    private static final double TOE_OFF_PITCH_DEG = 2.4;      // subtle terminal push-off pitch
+    private static final double ARM_SWING_DEG = 14.0;         // natural human anti-phase shoulder swing
+    private static final double ELBOW_FLEX_FWD_DEG = 10.5;    // natural elbow bend on forward swing
+    private static final double ELBOW_EXTEND_BACK_DEG = 3.0;  // relaxed extension on back swing
+    private static final double SHOULDER_ROLL_SWAY_DEG = 3.6; // counterbalance lateral arm sway
+    private static final double WRIST_SWING_DEG = 4.0;        // subtle hand pronation/supination
+    private static final double HEAD_STAB_PAN_DEG = 3.2;      // subtle organic gaze counter-yaw
+    private static final double HEAD_STAB_TILT_DEG = 2.2;     // vestibulo-ocular horizon stabilization
 
-    private static final int BASE_PERIOD_MS = 180;
-    private static final int MIN_PERIOD_MS = 145;
-    private static final float MOVE_OVERLAP = 1.06f;
-    private static final double BASE_CYCLE_HZ = 0.625; // 1.60 s per L+R cycle (0.80 s/step)
+    private static final int BASE_PERIOD_MS = 170;
+    private static final int MIN_PERIOD_MS = 138;
+    private static final float MOVE_OVERLAP = 1.07f;
+    private static final double BASE_CYCLE_HZ = 0.65; // ~1.54 s per L+R cycle (0.77 s/step)
     private static final int MAX_SLEW_PER_TICK = 24;
     private static final int MAX_SEND_FAILS = 5;
     private static final int STAND_SEND_TRIES = 3;
     private static final long WAIT_SLICE_MS = 40;
-    private static final float SPEED_SMOOTH = 0.5f;
+    private static final float SPEED_SMOOTH = 0.45f;
 
     private final boolean backward;
     private final GaitWalker.Sender sender;
@@ -101,6 +118,8 @@ public final class ImprovedGaitWalker implements WalkSession {
     private volatile float effSpeed;
     private volatile int cycles;
     private volatile String endReason = "";
+    private volatile double gazePanOffsetDeg = 0.0;
+    private volatile double gazeTiltOffsetDeg = 0.0;
 
     private int[] cmdPose;
     private boolean sentAny;
@@ -131,6 +150,12 @@ public final class ImprovedGaitWalker implements WalkSession {
         this.effSpeed = this.targetSpeed;
         this.leaseMs = Math.max(0L, leaseMs);
         this.lastBeatMs = nowMs();
+    }
+
+    /** Optional live gaze offset (degrees relative to 120/120) so Luma can glance around while walking. */
+    public void setGazeOffset(double panDeg, double tiltDeg) {
+        this.gazePanOffsetDeg = clampDouble(panDeg, -22.0, 22.0);
+        this.gazeTiltOffsetDeg = clampDouble(tiltDeg, -12.0, 12.0);
     }
 
     @Override public void setSpeed(float s) { targetSpeed = GaitWalker.clampSpeed(s); }
@@ -169,14 +194,14 @@ public final class ImprovedGaitWalker implements WalkSession {
         final double dir = backward ? -1.0 : 1.0;
         long next = nowMs();
 
-        // 1) Lead-in: smoothly transition from current pose into centered athletic crouch,
-        //    then ramp stride/roll up cleanly from 0 -> 1.
+        // 1) Fluid quintic lead-in: settle smoothly into balanced athletic crouch,
+        //    then progressively blossom into full stride/arm/pelvis dynamics (0 -> 1).
         phase = GaitWalker.PHASE_LEAD_IN;
         int[] readyPose = samplePose(0.0, dir, 0.0);
         int dev = maxDelta(cmdPose, readyPose);
-        int crouchSteps = dev <= 2 ? 1 : (dev <= 20 ? 2 : 3);
-        int totalCrouchMs = Math.max(240, Math.min(900, dev * 16));
-        int stepMs = Math.max(160, Math.round((float) totalCrouchMs / crouchSteps));
+        int crouchSteps = dev <= 2 ? 1 : (dev <= 18 ? 2 : 3);
+        int totalCrouchMs = Math.max(240, Math.min(860, dev * 15));
+        int stepMs = Math.max(150, Math.round((float) totalCrouchMs / crouchSteps));
         int[] basePose = cmdPose.clone();
         for (int s = 1; s <= crouchSteps && !shouldRelease(); s++) {
             if (MotionLock.isLocked()) {
@@ -184,7 +209,7 @@ public final class ImprovedGaitWalker implements WalkSession {
                 return;
             }
             double u = (double) s / crouchSteps;
-            int[] wp = lerpPose(basePose, readyPose, smoothstep(u));
+            int[] wp = lerpPose(basePose, readyPose, quintic(u));
             int moveMs = Math.round(stepMs * MOVE_OVERLAP);
             if (!emit(wp, moveMs)) return;
             next = advance(next, stepMs, nowMs());
@@ -192,7 +217,7 @@ public final class ImprovedGaitWalker implements WalkSession {
         }
 
         double phi = 0.0;
-        double[] rampGains = {0.45, 0.80};
+        double[] rampGains = {0.35, 0.68, 0.92};
         for (int r = 0; r < rampGains.length && !shouldRelease(); r++) {
             if (MotionLock.isLocked()) {
                 endReason = "motion-lock";
@@ -210,7 +235,7 @@ public final class ImprovedGaitWalker implements WalkSession {
             if (!waitUntil(next)) break;
         }
 
-        // 2) Continuous walking loop
+        // 2) Continuous organic walking loop
         phase = GaitWalker.PHASE_WALKING;
         while (!shouldRelease()) {
             if (MotionLock.isLocked()) {
@@ -225,7 +250,9 @@ public final class ImprovedGaitWalker implements WalkSession {
                 phi -= TWO_PI;
                 cycles++;
             }
-            int[] target = samplePose(phi, dir, 1.0);
+            // Subtle stride energy modulation with walking speed (0.94..1.08)
+            double speedEnergy = clampDouble(0.95 + (effSpeed - 1.0) * 0.12, 0.90, 1.08);
+            int[] target = samplePose(phi, dir, speedEnergy);
             int[] wp = slewLimit(cmdPose, target, MAX_SLEW_PER_TICK);
             int moveMs = Math.round(periodMs * MOVE_OVERLAP) + carryMs;
             if (!emit(wp, moveMs)) return;
@@ -235,11 +262,12 @@ public final class ImprovedGaitWalker implements WalkSession {
         }
         if (endReason.isEmpty()) endReason = releaseReq ? "released" : "lease";
 
-        // 3) Graceful release: lower swing foot cleanly to level crouch, then rise to BOOT_POSE
+        // 3) Graceful cushioned deceleration: settle swing foot cleanly to level stance,
+        //    absorb residual momentum, and rise fluidly back to BOOT_POSE.
         phase = GaitWalker.PHASE_STANDING;
         if (!sentAny || MotionLock.isLocked()) return;
 
-        double[] landGains = {0.45, 0.0};
+        double[] landGains = {0.52, 0.18, 0.0};
         for (int r = 0; r < landGains.length; r++) {
             int[] wp = slewLimit(cmdPose, samplePose(phi, dir, landGains[r]), MAX_SLEW_PER_TICK);
             int landPeriod = BASE_PERIOD_MS;
@@ -250,7 +278,7 @@ public final class ImprovedGaitWalker implements WalkSession {
 
         int[] home = clampPose(BOOT_POSE);
         int standDev = maxDelta(cmdPose, home);
-        int standMs = Math.max(420, Math.min(950, standDev * 16));
+        int standMs = Math.max(400, Math.min(920, standDev * 15));
         boolean ok = false;
         for (int a = 0; a < STAND_SEND_TRIES && !ok; a++) {
             ok = sender.send(home.clone(), standMs);
@@ -263,11 +291,11 @@ public final class ImprovedGaitWalker implements WalkSession {
         sleepQuiet(nowMs() + standMs);
     }
 
-    // ---- Continuous 3D IK gait trajectory ----
+    // ---- Continuous 3D IK lifelike biomechanical gait trajectory ----
 
     /**
      * Evaluates a 20-servo pose for gait phase {@code phi} (radians), {@code dir} (+1 fwd / -1 back),
-     * and {@code ampScale} in [0, 1]. Public/package-accessible for deterministic unit verification.
+     * and {@code ampScale} in [0, 1.1]. Public/package-accessible for deterministic unit verification.
      */
     public int[] samplePose(double phi, double dir, double ampScale) {
         double pNorm = ((phi % TWO_PI) + TWO_PI) % TWO_PI / TWO_PI; // [0, 1)
@@ -277,33 +305,54 @@ public final class ImprovedGaitWalker implements WalkSession {
         double ankSwing = ANKLE_SWING_COMP_DEG * ampScale;
         double ankStance = ANKLE_STANCE_COMP_DEG * ampScale;
         double armAmp = ARM_SWING_DEG * ampScale;
+        double bobScale = Math.min(1.0, ampScale);
 
         double rx, rz, lx, lz, rollDeg, rAnkExtra, lAnkExtra, armPhase;
+        double rFootPitch, lFootPitch, comBobM, headBobWave;
+
         if (pNorm < 0.5) {
             // Left foot stance, Right foot swing
             double u = pNorm * 2.0;
             double[] ht = halfCycle(u);
             double xSw = ht[0], zSw = ht[1], xSt = ht[2], rollU = ht[3], liftSw = ht[4];
+            double swPitchOff = ht[5], stPitchOff = ht[6], bobNorm = ht[7];
+
+            // Positive bobNorm = mid-stance pelvis rise -> sole shifts slightly DOWN (-z) in pelvis frame
+            comBobM = bobScale * (bobNorm >= 0.0 ? (-PELVIS_RISE_M * bobNorm) : (-PELVIS_DIP_M * bobNorm));
+            headBobWave = bobNorm;
+
             rx = X_BASE_M + dir * stepAmp * xSw;
-            rz = Z_STAND_M + liftH * zSw;
+            rz = Z_STAND_M + comBobM + liftH * zSw;
             lx = X_BASE_M + dir * stepAmp * xSt;
-            lz = Z_STAND_M;
+            lz = Z_STAND_M + comBobM;
+
             rollDeg = +rollAmp * rollU;
             rAnkExtra = -ankSwing * liftSw;
             lAnkExtra = +ankStance * rollU;
+            rFootPitch = FOOT_PITCH_DEG + dir * bobScale * swPitchOff;
+            lFootPitch = FOOT_PITCH_DEG + dir * bobScale * stPitchOff;
+            // Anti-phase arm wave: right foot forward (u->1) => left arm forward (#4>120), right arm back (#1>120)
             armPhase = -dir * Math.cos(Math.PI * u);
         } else {
             // Right foot stance, Left foot swing
             double u = (pNorm - 0.5) * 2.0;
             double[] ht = halfCycle(u);
             double xSw = ht[0], zSw = ht[1], xSt = ht[2], rollU = ht[3], liftSw = ht[4];
+            double swPitchOff = ht[5], stPitchOff = ht[6], bobNorm = ht[7];
+
+            comBobM = bobScale * (bobNorm >= 0.0 ? (-PELVIS_RISE_M * bobNorm) : (-PELVIS_DIP_M * bobNorm));
+            headBobWave = bobNorm;
+
             lx = X_BASE_M + dir * stepAmp * xSw;
-            lz = Z_STAND_M + liftH * zSw;
+            lz = Z_STAND_M + comBobM + liftH * zSw;
             rx = X_BASE_M + dir * stepAmp * xSt;
-            rz = Z_STAND_M;
+            rz = Z_STAND_M + comBobM;
+
             rollDeg = -rollAmp * rollU;
             rAnkExtra = -ankStance * rollU;
             lAnkExtra = +ankSwing * liftSw;
+            lFootPitch = FOOT_PITCH_DEG + dir * bobScale * swPitchOff;
+            rFootPitch = FOOT_PITCH_DEG + dir * bobScale * stPitchOff;
             armPhase = +dir * Math.cos(Math.PI * u);
         }
 
@@ -312,16 +361,40 @@ public final class ImprovedGaitWalker implements WalkSession {
         double hrL = 120.0 + rollDeg;
         double arL = 120.0 + rollDeg + lAnkExtra;
 
-        double[] rSag = solveXzPitch(true, hrR, arR, rx, rz, FOOT_PITCH_DEG, 42.0, 96.0);
-        double[] lSag = solveXzPitch(false, hrL, arL, lx, lz, FOOT_PITCH_DEG, 198.0, 144.0);
+        double[] rSag = solveXzPitch(true, hrR, arR, rx, rz, rFootPitch, 42.0, 96.0);
+        double[] lSag = solveXzPitch(false, hrL, arL, lx, lz, lFootPitch, 198.0, 144.0);
+
+        // Upper-body human arm coordination:
+        // #1 < 120 = Right arm forward; #4 > 120 = Left arm forward (mirrored pair).
+        // Coupled elbow flexion bends the forward-swinging elbow naturally & relaxes on backswing.
+        double rightFwd = Math.max(0.0, -armPhase);
+        double rightBack = Math.max(0.0, armPhase);
+        double leftFwd = Math.max(0.0, armPhase);
+        double leftBack = Math.max(0.0, -armPhase);
+
+        double rElbow = 124.0 + bobScale * (ELBOW_FLEX_FWD_DEG * rightFwd - ELBOW_EXTEND_BACK_DEG * rightBack);
+        double lElbow = 116.0 - bobScale * (ELBOW_FLEX_FWD_DEG * leftFwd - ELBOW_EXTEND_BACK_DEG * leftBack);
+
+        // Subtle counterbalance lateral arm flare synced with torso roll (keeps arms sleek, never flailing)
+        double rollNorm = rollAmp > 1e-4 ? (rollDeg / rollAmp) : 0.0;
+        double rShoulderRoll = 201.0 - bobScale * SHOULDER_ROLL_SWAY_DEG * Math.max(0.0, rollNorm);
+        double lShoulderRoll = 39.0 + bobScale * SHOULDER_ROLL_SWAY_DEG * Math.max(0.0, -rollNorm);
+
+        // Subtle natural wrist pronation/supination coupled to arm swing
+        double rWrist = 120.0 + bobScale * WRIST_SWING_DEG * armPhase;
+        double lWrist = 120.0 + bobScale * WRIST_SWING_DEG * armPhase;
+
+        // Living vestibulo-ocular head stabilization: counter-sway yaw + horizon pitch stabilization
+        double headPan = 120.0 - bobScale * HEAD_STAB_PAN_DEG * rollNorm + gazePanOffsetDeg;
+        double headTilt = 119.0 + bobScale * HEAD_STAB_TILT_DEG * headBobWave + gazeTiltOffsetDeg;
 
         int[] raw = new int[AXES];
         raw[0] = (int) Math.round(120.0 + armAmp * armPhase);
-        raw[1] = 202;
-        raw[2] = 124;
+        raw[1] = (int) Math.round(rShoulderRoll);
+        raw[2] = (int) Math.round(rElbow);
         raw[3] = (int) Math.round(120.0 + armAmp * armPhase);
-        raw[4] = 38;
-        raw[5] = 116;
+        raw[4] = (int) Math.round(lShoulderRoll);
+        raw[5] = (int) Math.round(lElbow);
 
         raw[6] = (int) Math.round(hrR);
         raw[7] = (int) Math.round(rSag[0]);
@@ -335,38 +408,79 @@ public final class ImprovedGaitWalker implements WalkSession {
         raw[14] = (int) Math.round(lSag[2]);
         raw[15] = (int) Math.round(arL);
 
-        raw[16] = 120;
-        raw[17] = 120;
-        raw[18] = 120;
-        raw[19] = 120;
+        raw[16] = (int) Math.round(rWrist);
+        raw[17] = (int) Math.round(lWrist);
+        raw[18] = (int) Math.round(headPan);
+        raw[19] = (int) Math.round(headTilt);
         return clampPose(raw);
     }
 
-    /** Returns {xSw, zSw, xSt, rollU, liftSw} for normalized half-cycle u in [0, 1]. */
+    /**
+     * Evaluates normalized half-cycle biomechanical curves for {@code u in [0, 1]}.
+     *
+     * <p>Returns {@code {xSw, zSw, xSt, rollU, liftSw, swPitchOffDeg, stPitchOffDeg, bobNorm}}:
+     * <ul>
+     *   <li>{@code u in [0, 0.20)}: double-support ZMP weight-shift anticipation &amp; knee cushion.</li>
+     *   <li>{@code u in [0.20, 0.80)}: single-support swing with early toe clearance, mid-stance
+     *       pelvis vaulting crest, and heel-strike dorsiflexion preparation.</li>
+     *   <li>{@code u in [0.80, 1.0]}: cushioned double-support touchdown &amp; terminal push-off.</li>
+     * </ul>
+     */
     private static double[] halfCycle(double u) {
         double xSw, zSw, roll, liftSw;
-        if (u < 0.22) {
-            double w = smoothstep(u / 0.22);
-            xSw = -1.0 + 0.08 * w;
+        double swPitchOff = 0.0;
+        double stPitchOff = 0.0;
+
+        if (u < 0.20) {
+            double w = quintic(u / 0.20);
+            xSw = -1.0 + 0.07 * w;
             zSw = 0.0;
-            roll = w;
+            roll = 0.94 * w;
             liftSw = 0.0;
-        } else if (u < 0.78) {
-            double s = (u - 0.22) / 0.56;
-            roll = 1.0;
-            xSw = -0.92 + 1.84 * (0.5 - 0.5 * Math.cos(Math.PI * s));
-            double sinS = Math.sin(Math.PI * s);
-            zSw = Math.pow(Math.max(0.0, sinS), 1.15);
-            liftSw = sinS;
+            // Residual toe-off angle smoothly unwinding before lift
+            swPitchOff = TOE_OFF_PITCH_DEG * (0.55 + 0.45 * w);
+        } else if (u < 0.80) {
+            double s = (u - 0.20) / 0.60; // [0, 1] swing phase
+            // Organic lateral apex cresting gently at mid-swing (0.94 -> 1.00 -> 0.94)
+            roll = 0.94 + 0.06 * Math.sin(Math.PI * s);
+            // Smooth minimum-jerk forward foot progression
+            xSw = -0.93 + 1.86 * quintic(s);
+            // Asymmetric vertical arc peaking slightly earlier (~s=0.44) for crisp toe clearance
+            double sSkew = Math.pow(s, 0.84);
+            double sinS = Math.sin(Math.PI * sSkew);
+            zSw = Math.pow(Math.max(0.0, sinS), 1.10);
+            liftSw = Math.sin(Math.PI * s);
+            // Swing foot pitch: subtle toe-down follow-through early, neutral mid-swing,
+            // gentle heel-strike dorsiflexion approaching landing, flat at s=1
+            if (s < 0.30) {
+                swPitchOff = TOE_OFF_PITCH_DEG * (1.0 - smoothstep(s / 0.30));
+            } else if (s < 0.86) {
+                double hs = (s - 0.30) / 0.56;
+                swPitchOff = HEEL_STRIKE_PITCH_DEG * Math.sin(Math.PI * hs);
+            } else {
+                swPitchOff = 0.0;
+            }
         } else {
-            double w = smoothstep((u - 0.78) / 0.22);
-            roll = 1.0 - w;
-            xSw = 0.92 + 0.08 * w;
+            double w = quintic((u - 0.80) / 0.20);
+            roll = 0.94 * (1.0 - w);
+            xSw = 0.93 + 0.07 * w;
             zSw = 0.0;
             liftSw = 0.0;
+            swPitchOff = 0.0;
         }
-        double xSt = 1.0 - 2.0 * u;
-        return new double[]{xSw, zSw, xSt, roll, liftSw};
+
+        // Stance foot stays solidly flat through mid-stance, gentle push-off pitch at terminal stance
+        if (u > 0.78) {
+            stPitchOff = TOE_OFF_PITCH_DEG * 0.55 * smoothstep((u - 0.78) / 0.22);
+        }
+
+        // Smooth velocity-shaped stance progression (less mechanical than raw linear ramp)
+        double xSt = 1.0 - 2.0 * (0.88 * u + 0.12 * (0.5 - 0.5 * Math.cos(Math.PI * u)));
+
+        // Double-frequency pelvis bob: dips smoothly at u=0 & u=1 (-1), crests at mid-stance u=0.5 (+1)
+        double bobNorm = -Math.cos(TWO_PI * u);
+
+        return new double[]{xSw, zSw, xSt, roll, liftSw, swPitchOff, stPitchOff, bobNorm};
     }
 
     // ---- 2-DOF sagittal DLS IK + level-sole ankle compensation ----
@@ -562,7 +676,7 @@ public final class ImprovedGaitWalker implements WalkSession {
     }
 
     private static int stepPeriodMs(float speed) {
-        double p = BASE_PERIOD_MS / (1.0 + (speed - 1.0) * 0.2);
+        double p = BASE_PERIOD_MS / (1.0 + (speed - 1.0) * 0.22);
         int v = (int) Math.round(p);
         if (v < MIN_PERIOD_MS) return MIN_PERIOD_MS;
         if (v > BASE_PERIOD_MS) return BASE_PERIOD_MS;
@@ -570,7 +684,7 @@ public final class ImprovedGaitWalker implements WalkSession {
     }
 
     private static double cycleRateHz(float speed) {
-        return BASE_CYCLE_HZ * (1.0 + (speed - 1.0) * 0.6);
+        return BASE_CYCLE_HZ * (1.0 + (speed - 1.0) * 0.62);
     }
 
     private static float smooth(float cur, float target) {
@@ -583,6 +697,12 @@ public final class ImprovedGaitWalker implements WalkSession {
         if (t <= 0.0) return 0.0;
         if (t >= 1.0) return 1.0;
         return t * t * (3.0 - 2.0 * t);
+    }
+
+    private static double quintic(double t) {
+        if (t <= 0.0) return 0.0;
+        if (t >= 1.0) return 1.0;
+        return t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
     }
 
     private static double clampDouble(double v, double lo, double hi) {

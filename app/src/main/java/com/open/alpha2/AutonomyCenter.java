@@ -39,6 +39,7 @@ public final class AutonomyCenter {
     private static final String TAG = "AutonomyCenter";
     private static final String PREF_FACE_RECOG_ENABLED = "autonomy_face_recog_enabled";
     private static final String PREF_LOOK_UP_LEGS_ENABLED = "autonomy_look_up_legs_enabled";
+    private static final String PREF_LIVING_IDLE_ENABLED = "autonomy_living_idle_enabled";
     public static final long FACE_RECOG_INTERVAL_MS = 30_000L;
     private static final int DEFAULT_AVOID_SONAR_CM = 45;
     private static final int CLOSE_BACKUP_SONAR_CM = 30;
@@ -88,12 +89,16 @@ public final class AutonomyCenter {
     private final LedCenter ledCenter;
     private final XiaozhiBridge xiaozhiBridge;
     private final KnownPeopleStore knownPeopleStore;
+    private final ConsciousnessEngine consciousnessEngine = new ConsciousnessEngine();
+    private final LivingIdleController livingIdle;
+    private volatile PolicyCenter policyCenter;
     private final ExecutorService photoExecutor = Executors.newSingleThreadExecutor();
     private final Random random = new Random();
 
     private volatile boolean thinkingEnabled = false;
     private volatile boolean faceRecogEnabled = true;
     private volatile boolean lookUpOnLegsEnabled = true;
+    private volatile boolean livingIdleEnabled = true;
     private volatile String thinkingPhase = "IDLE";
     private volatile String lastThought = "Autonomous cortex ready. Toggle Thinking Mode to explore.";
     private volatile String lastFaceIdentity = "Watching for faces (captures every 30s on detection)";
@@ -184,12 +189,48 @@ public final class AutonomyCenter {
         SharedPreferences prefs = appContext.getSharedPreferences(MainActivity.PREFS_NAME, Context.MODE_PRIVATE);
         this.faceRecogEnabled = prefs.getBoolean(PREF_FACE_RECOG_ENABLED, true);
         this.lookUpOnLegsEnabled = prefs.getBoolean(PREF_LOOK_UP_LEGS_ENABLED, true);
+        this.livingIdleEnabled = prefs.getBoolean(PREF_LIVING_IDLE_ENABLED, true);
         if (this.faceTrackCenter != null) {
             this.faceTrackCenter.setLookUpOnLegs(this.lookUpOnLegsEnabled);
         }
-        if (this.faceRecogEnabled) {
+        this.livingIdle = new LivingIdleController(
+                this.consciousnessEngine,
+                this.ubxApi,
+                this.ledCenter,
+                new LivingIdleController.BusyChecker() {
+                    @Override public boolean isServosBusy() {
+                        return isServosBusyForLivingIdle();
+                    }
+                    @Override public int getExternalBoredomPct() {
+                        return boredomLevel;
+                    }
+                    @Override public boolean isVoiceOrAlertActive() {
+                        boolean mic = xiaozhiBridge != null && xiaozhiBridge.isMicActive();
+                        int cm = sonarCenter != null ? sonarCenter.getSonarDistanceCm() : -1;
+                        int th = sonarCenter != null ? sonarCenter.getSonarThreshold() : DEFAULT_AVOID_SONAR_CM;
+                        return mic || (cm > 0 && cm <= th);
+                    }
+                });
+        this.livingIdle.setEnabled(this.livingIdleEnabled);
+        if (this.faceRecogEnabled || this.livingIdleEnabled) {
             startFaceMonitorLocked();
         }
+    }
+
+    public void setPolicyCenter(PolicyCenter policyCenter) {
+        this.policyCenter = policyCenter;
+    }
+
+    private boolean isServosBusyForLivingIdle() {
+        if (shutdownRequested || servosSlackened || crouchInProgress.get()
+                || thinkingEnabled || isFollowHumanEnabled() || isRobotBusyWithMotion()) {
+            return true;
+        }
+        if (colorTrackCenter != null && colorTrackCenter.isRunning()) return true;
+        if (objectTrackCenter != null && objectTrackCenter.isRunning()) return true;
+        PolicyCenter pc = this.policyCenter;
+        if (pc != null && pc.policyRunning()) return true;
+        return false;
     }
 
     public void setStateListener(StateListener listener) {
@@ -236,6 +277,8 @@ public final class AutonomyCenter {
                     servosSlackened = false;
                     needStandUpOnWake = true;
                 }
+                livingIdle.notifyExternalMotionYield();
+                consciousnessEngine.onInteractionWake(System.currentTimeMillis());
                 markInteresting();
                 thinkingEnabled = true;
                 thinkingPhase = "AWAKENING";
@@ -263,6 +306,8 @@ public final class AutonomyCenter {
                     needStandUpOnWake = false;
                     try { actionDirect.standUp(); } catch (Throwable ignored) {}
                 }
+                livingIdle.notifyExternalMotionYield();
+                consciousnessEngine.onInteractionWake(System.currentTimeMillis());
                 markInteresting();
                 Map<String, String> q = new HashMap<>();
                 q.put("headFollow", "true");
@@ -296,7 +341,7 @@ public final class AutonomyCenter {
             faceRecogEnabled = enabled;
             appContext.getSharedPreferences(MainActivity.PREFS_NAME, Context.MODE_PRIVATE)
                     .edit().putBoolean(PREF_FACE_RECOG_ENABLED, enabled).apply();
-            if (enabled) {
+            if (enabled || livingIdleEnabled) {
                 startFaceMonitorLocked();
             } else {
                 stopFaceMonitorLocked();
@@ -305,6 +350,28 @@ public final class AutonomyCenter {
         }
         publishAutonomyUpdate();
         notifyChanged();
+    }
+
+    public void setLivingIdle(boolean enabled) {
+        synchronized (modeLock) {
+            if (shutdownRequested) return;
+            livingIdleEnabled = enabled;
+            appContext.getSharedPreferences(MainActivity.PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit().putBoolean(PREF_LIVING_IDLE_ENABLED, enabled).apply();
+            livingIdle.setEnabled(enabled);
+            if (enabled) {
+                consciousnessEngine.onInteractionWake(System.currentTimeMillis());
+                startFaceMonitorLocked();
+            } else if (!faceRecogEnabled) {
+                stopFaceMonitorLocked();
+            }
+        }
+        publishAutonomyUpdate();
+        notifyChanged();
+    }
+
+    public boolean isLivingIdleEnabled() {
+        return livingIdleEnabled;
     }
 
     public void setLookUpOnLegs(boolean enabled) {
@@ -352,6 +419,8 @@ public final class AutonomyCenter {
     /** Called when external servo/walk/action commands re-energize servos so slackened/resting state stays accurate. */
     public void onExternalMotionStarted() {
         boolean changed = false;
+        livingIdle.notifyExternalMotionYield();
+        consciousnessEngine.onInteractionWake(System.currentTimeMillis());
         synchronized (modeLock) {
             if (servosSlackened || needStandUpOnWake
                     || "SLACKENED".equals(thinkingPhase) || "RESTING".equals(thinkingPhase)) {
@@ -368,6 +437,12 @@ public final class AutonomyCenter {
             publishAutonomyUpdate();
             notifyChanged();
         }
+    }
+
+    /** Called on direct manual servo tuning/calibration so Living Idle politely pauses for a few seconds. */
+    public void onManualServoActivity() {
+        livingIdle.notifyManualServoActivity();
+        onExternalMotionStarted();
     }
 
     /** Hook called when user saves/captures any camera photo so all photos reach AI. */
@@ -398,6 +473,7 @@ public final class AutonomyCenter {
 
     public void shutdown() {
         shutdownRequested = true;
+        livingIdle.shutdown();
         synchronized (modeLock) {
             stopThinkingInternal();
             stopHumanFollowInternal();
@@ -956,6 +1032,7 @@ public final class AutonomyCenter {
             lastRecognizedPersonName = resolvedName;
             knownPeopleStore.markSeen(resolvedName);
             detectedScene = "person";
+            consciousnessEngine.onNovelObservation(System.currentTimeMillis(), cleanDesc, resolvedName);
             String identityLine = cleanDesc.isEmpty()
                     ? ("Recognized " + resolvedName + " (local camera match)")
                     : (resolvedName + " — " + cleanDesc);
@@ -1140,6 +1217,7 @@ public final class AutonomyCenter {
             if (!sleepInterruptibly(420) || servosSlackened) return;
 
             StringBuilder failed = new StringBuilder();
+            livingIdle.notifyExternalMotionYield();
             int slackened = ubxApi != null ? ubxApi.slackenAllServos(failed) : 0;
             servosSlackened = true;
             needStandUpOnWake = true;
@@ -1147,6 +1225,7 @@ public final class AutonomyCenter {
             headTiltedUp = false;
             headLookUpUntilMs = 0L;
             thinkingPhase = "RESTING";
+            consciousnessEngine.setResting(true);
             recordThought("RESTING", "action",
                     "Crouched down and loosened all servos (" + slackened + " servos resting). Toggle Thinking Mode to wake up.");
             publishAutonomyUpdate();
@@ -1239,11 +1318,17 @@ public final class AutonomyCenter {
             // Take first periodic snapshot ~8s after startup, then strictly every 30 seconds
             lastFaceRecogAtMs = System.currentTimeMillis() - FACE_RECOG_INTERVAL_MS + 8_000L;
         }
-        while (faceRecogEnabled && !shutdownRequested && !Thread.currentThread().isInterrupted()) {
+        while ((faceRecogEnabled || livingIdleEnabled) && !shutdownRequested && !Thread.currentThread().isInterrupted()) {
             long now = System.currentTimeMillis();
             int faces = 0;
             int sonarCm = sonarCenter != null ? sonarCenter.getSonarDistanceCm() : -1;
             int sonarTh = sonarCenter != null ? sonarCenter.getSonarThreshold() : DEFAULT_AVOID_SONAR_CM;
+
+            // Feed real-time sonar & voice sensory streams into ConsciousnessEngine
+            if (sonarCm > 0) {
+                consciousnessEngine.onSonarReading(now, sonarCm);
+            }
+            consciousnessEngine.onVoiceActivity(now, xiaozhiBridge != null && xiaozhiBridge.isMicActive());
 
             if (faceTrackCenter != null && faceTrackCenter.isRunning()) {
                 faces = faceTrackCenter.getLastFaces();
@@ -1264,13 +1349,23 @@ public final class AutonomyCenter {
             }
 
             lastDetectedFaces = faces;
-            boolean due30s = (now - lastFaceRecogAtMs >= FACE_RECOG_INTERVAL_MS);
+            boolean due30s = faceRecogEnabled && (now - lastFaceRecogAtMs >= FACE_RECOG_INTERVAL_MS);
+            boolean livingOwnsHead = livingIdleEnabled && livingIdle.isActivelyAnimating();
+
+            if (livingOwnsHead) {
+                currentHeadTiltDeg = livingIdle.getCurrentTiltDeg();
+                headTiltedUp = currentHeadTiltDeg <= (WalkFollower.TILT_HOME - 8);
+            }
 
             if (faces > 0) {
                 lastFaceDetectedAtMs = now;
                 markInteresting();
                 detectedScene = "person";
-                if (due30s || pendingFaceAfterLegLookUp) {
+                if (lastFaceBoxX >= 0f && lastFaceBoxY >= 0f) {
+                    consciousnessEngine.onFaceObserved(now, lastFaceBoxX, lastFaceBoxY,
+                            lastFaceBoxW, lastRecognizedPersonName);
+                }
+                if (faceRecogEnabled && (due30s || pendingFaceAfterLegLookUp)) {
                     pendingFaceAfterLegLookUp = false;
                     lastFaceRecogAtMs = now;
                     byte[] jpeg = captureBestEffortJpeg();
@@ -1282,19 +1377,23 @@ public final class AutonomyCenter {
                     && !servosSlackened
                     && !thinkingEnabled && !isFollowHumanEnabled()
                     && (consecutiveLegsFrames >= 2 || legsConfidence >= 0.72f)
-                    && (now - lastLegLookUpAtMs >= LEG_LOOKUP_COOLDOWN_MS)
                     && !isRobotBusyWithMotion()) {
-                // Standby head-up reflex: robot is idle, sees a person's legs -> immediately tilts head UP!
-                markInteresting();
-                lastLegLookUpAtMs = now;
-                legsLookUpsCount++;
-                pendingFaceAfterLegLookUp = true;
-                headLookUpUntilMs = now + LEG_LOOKUP_HOLD_MS;
-                int targetPan = computePanForCenterX(legsCenterX);
-                moveHeadSmooth(targetPan, TILT_LOOK_UP_DEG, 340);
-                recordThought(thinkingPhase, "face",
-                        "Person's legs detected (" + Math.round(legsConfidence * 100f)
-                                + "%) — moving head UP (" + TILT_LOOK_UP_DEG + "°) to look at their face!");
+                // Feed legs perception to consciousness so Living Idle tilts head UP smoothly toward them
+                consciousnessEngine.onLegsObserved(now, legsCenterX, legsConfidence);
+                if (now - lastLegLookUpAtMs >= LEG_LOOKUP_COOLDOWN_MS) {
+                    markInteresting();
+                    lastLegLookUpAtMs = now;
+                    legsLookUpsCount++;
+                    pendingFaceAfterLegLookUp = true;
+                    headLookUpUntilMs = now + LEG_LOOKUP_HOLD_MS;
+                    if (!livingOwnsHead) {
+                        int targetPan = computePanForCenterX(legsCenterX);
+                        moveHeadSmooth(targetPan, TILT_LOOK_UP_DEG, 340);
+                    }
+                    recordThought(thinkingPhase, "face",
+                            "Person's legs detected (" + Math.round(legsConfidence * 100f)
+                                    + "%) — moving head UP (" + TILT_LOOK_UP_DEG + "°) to look at their face!");
+                }
             } else if (due30s && xiaozhiBridge.getConfig().isAutoAnalyzePhotosEnabled()
                     && (!thinkingEnabled || (now - lastThinkingPhotoAtMs >= 18_000L))) {
                 // Unconditional 30-second snapshot to Xiaozhi so Xiaozhi sees the room and responds
@@ -1307,7 +1406,7 @@ public final class AutonomyCenter {
                 } else {
                     publishAutonomyUpdate();
                 }
-            } else if (headTiltedUp && !thinkingEnabled && !isFollowHumanEnabled()
+            } else if (headTiltedUp && !livingOwnsHead && !thinkingEnabled && !isFollowHumanEnabled()
                     && headLookUpUntilMs > 0L && now >= headLookUpUntilMs) {
                 // Hold window elapsed with no face remaining -> gently return head to level
                 pendingFaceAfterLegLookUp = false;
@@ -1320,7 +1419,16 @@ public final class AutonomyCenter {
                 publishAutonomyUpdate();
             }
 
-            if (!sleepInterruptibly(950)) break;
+            // Adaptive passive perception cadence: crisp ~4 Hz while actively following a face or legs,
+            // ~2 Hz while scanning in Living Idle, and relaxed ~1 Hz when resting/sleeping.
+            long loopSleepMs;
+            boolean faceFresh = faces > 0 || (lastFaceDetectedAtMs > 0L && (now - lastFaceDetectedAtMs) <= 2_600L);
+            if (livingIdleEnabled && !servosSlackened && !thinkingEnabled && !isFollowHumanEnabled()) {
+                loopSleepMs = (faceFresh || legsDetected) ? 240L : 520L;
+            } else {
+                loopSleepMs = 950L;
+            }
+            if (!sleepInterruptibly(loopSleepMs)) break;
         }
     }
 
@@ -1424,6 +1532,7 @@ public final class AutonomyCenter {
                 lastPeriodicSceneSummary = cleanDesc;
                 lastFaceIdentity = cleanDesc;
                 rememberObservation(cleanDesc);
+                consciousnessEngine.onNovelObservation(System.currentTimeMillis(), cleanDesc, "");
                 boolean sent = xiaozhiBridge.respondToPeriodicPhoto(cleanDesc, false, 0);
                 recordThought(thinkingPhase, "vision", sent
                         ? ("30s photo sent to Xiaozhi: " + cleanDesc)
@@ -1761,6 +1870,17 @@ public final class AutonomyCenter {
             o.put("explorationCycles", explorationCycles);
             o.put("servosSlackened", servosSlackened);
             o.put("boredomLevel", boredomLevel);
+            o.put("livingIdle", livingIdleEnabled);
+            o.put("livingIdleActive", livingIdle.isActivelyAnimating());
+            ConsciousnessEngine.Snapshot cs = consciousnessEngine.getSnapshot(System.currentTimeMillis());
+            o.put("consciousnessMood", cs.mood.id);
+            o.put("consciousnessFocus", cs.focus.id);
+            o.put("consciousnessImpulse", cs.activeImpulse.id);
+            o.put("consciousnessThought", cs.innerThought);
+            o.put("curiosity", Math.round(cs.curiosity * 100f));
+            o.put("energy", Math.round(cs.energy * 100f));
+            o.put("valence", Math.round((cs.valence + 1f) * 50f));
+            o.put("faceLocked", cs.faceLocked);
 
             JSONArray memArr = new JSONArray();
             JSONArray logArr = new JSONArray();
@@ -1840,6 +1960,12 @@ public final class AutonomyCenter {
     public HttpServer.ApiResponse lookUpLegsSetResponse(Map<String, String> query) {
         boolean enabled = ApiValidator.requireBoolean(query, "enabled");
         setLookUpOnLegs(enabled);
+        return statusResponse();
+    }
+
+    public HttpServer.ApiResponse livingIdleSetResponse(Map<String, String> query) {
+        boolean enabled = ApiValidator.requireBoolean(query, "enabled");
+        setLivingIdle(enabled);
         return statusResponse();
     }
 
@@ -2001,10 +2127,12 @@ public final class AutonomyCenter {
         }
 
         StringBuilder failed = new StringBuilder();
+        livingIdle.notifyExternalMotionYield();
         int slackened = ubxApi != null ? ubxApi.slackenAllServos(failed) : 0;
         servosSlackened = true;
         needStandUpOnWake = true;
         thinkingPhase = "SLACKENED";
+        consciousnessEngine.setResting(true);
         try { ledCenter.setHeadEyeLedLong(1, 2); } catch (Throwable ignored) {}
         recordThought("SLACKENED", "warn",
                 "Slacken Servos confirmed — power cut to all " + slackened + " servos.");

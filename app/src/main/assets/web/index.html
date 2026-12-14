@@ -135,8 +135,9 @@
     </div>
     <div class="cockpit-telemetry-pills">
       <span id="autonomyAiBadge" class="telemetry-pill pill-muted">連線中…</span>
+      <span id="autonomyMoodBadge" class="telemetry-pill pill-cyan">好奇中</span>
       <span id="autonomySceneBadge" class="telemetry-pill pill-muted">觀察環境中</span>
-      <span id="autonomyGaitBadge" class="telemetry-pill pill-muted">標準步行</span>
+      <span id="autonomyGaitBadge" class="telemetry-pill pill-cyan">自然步行</span>
       <button type="button" id="homeSlackenBtn" class="slacken-btn" onclick="openSlackenConfirm()">
         <svg class="slacken-icon" viewBox="0 0 18 18" fill="none" aria-hidden="true">
           <path d="M9 2.5V8.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
@@ -196,13 +197,24 @@
       </span>
     </label>
 
+    <label class="card autonomy-switch-card accent-violet" for="autonomyLivingIdleToggle">
+      <div class="autonomy-sw-copy">
+        <div class="autonomy-sw-title" data-i18n="autonomy_sw_alive_t">生命律動與意識</div>
+        <div class="autonomy-sw-desc" data-i18n="autonomy_sw_alive_d">閒置時自然呼吸、環顧四周、活動雙腿與雙臂，看見人臉即流暢跟隨</div>
+      </div>
+      <span class="cyber-switch">
+        <input id="autonomyLivingIdleToggle" type="checkbox" checked onchange="autonomyToggleLivingIdle(this.checked)">
+        <span class="cyber-switch-track"></span>
+      </span>
+    </label>
+
     <label class="card autonomy-switch-card accent-cyan" for="autonomyImprovedWalkToggle">
       <div class="autonomy-sw-copy">
         <div class="autonomy-sw-title" data-i18n="autonomy_sw_ikwalk_t">自然步行</div>
         <div class="autonomy-sw-desc" data-i18n="autonomy_sw_ikwalk_d">更流暢穩定的雙足步態，套用於漫步、跟隨與小智行走</div>
       </div>
       <span class="cyber-switch">
-        <input id="autonomyImprovedWalkToggle" type="checkbox" onchange="walkImprovedToggleChange(this.checked)">
+        <input id="autonomyImprovedWalkToggle" type="checkbox" checked onchange="walkImprovedToggleChange(this.checked)">
         <span class="cyber-switch-track"></span>
       </span>
     </label>

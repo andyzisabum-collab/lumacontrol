@@ -480,16 +480,17 @@ public final class ApiDispatcher {
                 return voskApi.voskCatalog();
             // -- 舵機 -----------------------------------------------------------------
             case "servo/one":
-                if (autonomyCenter != null) autonomyCenter.onExternalMotionStarted();
+                if (autonomyCenter != null) autonomyCenter.onManualServoActivity();
                 return ubxApi.servoOneResponse(query);
             case "servo/all":
-                if (autonomyCenter != null) autonomyCenter.onExternalMotionStarted();
+                if (autonomyCenter != null) autonomyCenter.onManualServoActivity();
                 return ubxApi.servoAllResponse(query);
             case "servo/slacken":
                 return autonomyCenter != null
                         ? autonomyCenter.slackenServosNowResponse()
                         : ubxApi.servoSlackenResponse();
             case "servo/calibrate":
+                if (autonomyCenter != null) autonomyCenter.onManualServoActivity();
                 return ubxApi.servoCalibrateResponse(query);
             case "servo/enable":
                 return ubxApi.servoEnableSetResponse(query);
@@ -876,6 +877,8 @@ public final class ApiDispatcher {
                 return autonomyCenter != null ? autonomyCenter.faceRecogSetResponse(query) : HttpServer.ApiResponse.error("autonomy not initialised");
             case "autonomy/look_up_legs/set":
                 return autonomyCenter != null ? autonomyCenter.lookUpLegsSetResponse(query) : HttpServer.ApiResponse.error("autonomy not initialised");
+            case "autonomy/living_idle/set":
+                return autonomyCenter != null ? autonomyCenter.livingIdleSetResponse(query) : HttpServer.ApiResponse.error("autonomy not initialised");
             case "autonomy/photo_ai/set":
                 return autonomyCenter != null ? autonomyCenter.photoAiSetResponse(query) : HttpServer.ApiResponse.error("autonomy not initialised");
             case "autonomy/analyze_now":
@@ -1060,6 +1063,7 @@ public final class ApiDispatcher {
                 return HttpServer.ApiResponse.ok("{\"ok\":true,\"direct\":" + direct + ",\"chest\":" + chest + ",\"head\":" + head + "}");
             }
             case "servo/one": {
+                if (autonomyCenter != null) autonomyCenter.onManualServoActivity();
                 int id = ApiValidator.requireIntRange(query, "id", ApiValidator.SERVO_ID_MIN, ApiValidator.SERVO_ID_MAX);
                 int angle = ApiValidator.requireIntRange(query, "angle", ApiValidator.SERVO_ANGLE_MIN, ApiValidator.SERVO_ANGLE_MAX);
                 int time = ApiValidator.optionalIntRange(query, "time", ApiValidator.SERVO_TIME_MIN_MS, ApiValidator.SERVO_TIME_MAX_MS, 500);
@@ -1067,6 +1071,7 @@ public final class ApiDispatcher {
                 return ubxApi.servoSendOne(id, angle, time);
             }
             case "servo/all": {
+                if (autonomyCenter != null) autonomyCenter.onManualServoActivity();
                 int[] arr = ApiValidator.requireAngles20(query);
                 int time = ApiValidator.optionalIntRange(query, "time", ApiValidator.SERVO_TIME_MIN_MS, ApiValidator.SERVO_TIME_MAX_MS, 500);
                 // setAllServos 按版本：2-mic 官方 cmd52／5-mic cmd03。
