@@ -3,6 +3,7 @@ plugins {
 }
 
 android {
+    namespace "com.open.alpha2"
     compileSdkVersion 25
 
     defaultConfig {
@@ -46,12 +47,6 @@ android {
     externalNativeBuild {
         cmake {
             path "src/main/cpp/CMakeLists.txt"
-            // AGP 4.2.2 內建的 CMake 版本 (3.10.2) 已經夠用, 不需要另外
-            // 指定 version - easyopus 這份 CMakeLists.txt 本身都寫住
-            // cmake_minimum_required(VERSION 3.10.2)。
-            // 2026-09-09 pin 死完整版號（本地 SDK 實測有 3.10.2.4988404），
-            // 免得不同機用不與 CMake 編出不同 .so。
-            version "3.10.2.4988404"
         }
     }
 

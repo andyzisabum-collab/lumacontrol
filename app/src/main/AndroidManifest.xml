@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:tools="http://schemas.android.com/tools"
-    package="com.open.alpha2">
+    xmlns:tools="http://schemas.android.com/tools">
 
     <!-- 2026-09: vosk-android 要求 minSdk 21，但這個 APK 要裝到 API 19。
          override 之後，API 19 機 runtime 絕對不可以碰 org.vosk.*（見
