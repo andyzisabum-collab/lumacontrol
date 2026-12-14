@@ -627,7 +627,6 @@ public class HttpServer implements Runnable {
         STATUS_TEXT.put(401, "Unauthorized");
         STATUS_TEXT.put(405, "Method Not Allowed");
         STATUS_TEXT.put(413, "Payload Too Large");
-        STATUS_TEXT.put(503, "Service Unavailable");
         STATUS_TEXT.put(429, "Too Many Requests");
         STATUS_TEXT.put(404, "Not Found");
         STATUS_TEXT.put(500, "Internal Server Error");

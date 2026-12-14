@@ -34,7 +34,7 @@ public final class CameraPerception {
     private static final Pattern TAG_PERSON = Pattern.compile("\\[PERSON:([^\\]]+)\\]", Pattern.CASE_INSENSITIVE);
     private static final Pattern TAG_OBJECT = Pattern.compile("\\[OBJECT:([^\\]]+)\\]", Pattern.CASE_INSENSITIVE);
     private static final Pattern ALL_TAGS = Pattern.compile(
-            "(?i)\\[(WAVE|STEP_BACK|TURN_LEFT|TURN_RIGHT|FORWARD|LEGS|WALL|CLEAR|PERSON:[^\\]]*|OBJECT:[^\\]]*)\\]");
+            "(?i)\\[(WAVE|STEP_BACK|TURN_LEFT|TURN_RIGHT|FORWARD|LEGS|WALL|CLEAR|NOTHING|PERSON:[^\\]]*|OBJECT:[^\\]]*)\\]");
 
     private CameraPerception() {}
 

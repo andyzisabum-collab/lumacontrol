@@ -503,11 +503,9 @@ public final class ImprovedGaitWalker implements WalkSession {
 
     private void sleepQuiet(long deadline) throws InterruptedException {
         while (true) {
-            if (releaseReq) return;
             long rem = deadline - nowMs();
             if (rem <= 0) return;
             synchronized (lock) {
-                if (releaseReq) return;
                 lock.wait(Math.min(rem, WAIT_SLICE_MS));
             }
         }

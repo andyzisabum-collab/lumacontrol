@@ -28,7 +28,7 @@ def main() -> int:
     base = ROOT / "sdk-module" / "hardware-direct" / "src"
     src = base / "main" / "java" / "com" / "ubtechinc" / "alpha" / "hardware" / "ubx"
     test = base / "test" / "java" / "com" / "ubtechinc" / "alpha" / "hardware" / "ubx" / "GaitWalkerTest.java"
-    files = [src / "GaitProgram.java", src / "GaitWalker.java", test]
+    files = [src / "WalkSession.java", src / "GaitProgram.java", src / "GaitWalker.java", test]
     for f in files:
         assert f.exists(), f"源檔不見了: {f}"
 

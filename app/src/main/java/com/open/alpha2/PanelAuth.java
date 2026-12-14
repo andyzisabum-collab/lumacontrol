@@ -98,7 +98,8 @@ public final class PanelAuth {
     public static synchronized boolean ensureInitialized(Context ctx) {
         try {
             SharedPreferences p = prefs(ctx);
-            if (p.contains(PREF_PANEL_TOKEN) || p.contains(PREF_PANEL_AUTH_INIT)) {
+            if (p.getString(PREF_PANEL_TOKEN, null) != null
+                    || p.getBoolean(PREF_PANEL_AUTH_INIT, false)) {
                 p.edit().remove(PREF_PANEL_TOKEN).remove(PREF_PANEL_AUTH_INIT).apply();
             }
             return true;

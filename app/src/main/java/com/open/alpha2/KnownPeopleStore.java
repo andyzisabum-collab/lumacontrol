@@ -131,7 +131,28 @@ public final class KnownPeopleStore {
         }
     }
 
-    /** Resolves an AI-returned name against enrolled profiles (case-insensitive / substring safe). */
+    private static boolean isWordChar(char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
+    }
+
+    private static boolean containsWholeName(String textLower, String nameLower) {
+        if (textLower == null || nameLower == null || nameLower.isEmpty()) return false;
+        boolean asciiEdgeStart = isWordChar(nameLower.charAt(0));
+        boolean asciiEdgeEnd = isWordChar(nameLower.charAt(nameLower.length() - 1));
+        int from = 0;
+        while (from <= textLower.length() - nameLower.length()) {
+            int idx = textLower.indexOf(nameLower, from);
+            if (idx < 0) return false;
+            boolean okStart = !asciiEdgeStart || idx == 0 || !isWordChar(textLower.charAt(idx - 1));
+            int end = idx + nameLower.length();
+            boolean okEnd = !asciiEdgeEnd || end >= textLower.length() || !isWordChar(textLower.charAt(end));
+            if (okStart && okEnd) return true;
+            from = idx + 1;
+        }
+        return false;
+    }
+
+    /** Resolves an AI-returned name against enrolled profiles (case-insensitive / word-boundary safe). */
     public synchronized PersonProfile findByName(String candidate) {
         if (candidate == null || candidate.trim().isEmpty()) return null;
         String low = candidate.trim().toLowerCase(Locale.US);
@@ -140,18 +161,19 @@ public final class KnownPeopleStore {
         }
         for (PersonProfile p : people) {
             String pn = p.name.toLowerCase(Locale.US);
-            if (pn.length() >= 2 && (low.contains(pn) || pn.contains(low))) return p;
+            if (pn.length() >= 2 && containsWholeName(low, pn)) return p;
+            if (low.length() >= 2 && containsWholeName(pn, low)) return p;
         }
         return null;
     }
 
-    /** Scans a free-form AI text response for any enrolled person's exact name. */
+    /** Scans a free-form AI text response for any enrolled person's exact name (word-boundary safe). */
     public synchronized PersonProfile findMentionedInText(String text) {
         if (text == null || text.isEmpty()) return null;
         String low = text.toLowerCase(Locale.US);
         for (PersonProfile p : people) {
             String pn = p.name.toLowerCase(Locale.US);
-            if (pn.length() >= 2 && low.contains(pn)) {
+            if (pn.length() >= 2 && containsWholeName(low, pn)) {
                 return p;
             }
         }

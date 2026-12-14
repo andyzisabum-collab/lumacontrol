@@ -133,6 +133,8 @@ public final class AutonomyCenter {
     // Boredom & servo power-cut resting state
     private volatile boolean servosSlackened = false;
     private volatile boolean needStandUpOnWake = false;
+    private final java.util.concurrent.atomic.AtomicBoolean crouchInProgress =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
     private volatile int boredomLevel = 0;
     private volatile long lastInterestingAtMs = System.currentTimeMillis();
     private volatile int boringInspectStreak = 0;
@@ -329,6 +331,7 @@ public final class AutonomyCenter {
     }
 
     public void triggerAnalyzeNow(final String mode) {
+        markInteresting();
         photoExecutor.execute(new Runnable() {
             @Override public void run() {
                 String m = (mode == null || mode.isEmpty()) ? "general" : mode;
@@ -344,6 +347,27 @@ public final class AutonomyCenter {
                 }
             }
         });
+    }
+
+    /** Called when external servo/walk/action commands re-energize servos so slackened/resting state stays accurate. */
+    public void onExternalMotionStarted() {
+        boolean changed = false;
+        synchronized (modeLock) {
+            if (servosSlackened || needStandUpOnWake
+                    || "SLACKENED".equals(thinkingPhase) || "RESTING".equals(thinkingPhase)) {
+                servosSlackened = false;
+                needStandUpOnWake = false;
+                if ("SLACKENED".equals(thinkingPhase) || "RESTING".equals(thinkingPhase)) {
+                    thinkingPhase = "IDLE";
+                }
+                changed = true;
+            }
+            markInteresting();
+        }
+        if (changed) {
+            publishAutonomyUpdate();
+            notifyChanged();
+        }
     }
 
     /** Hook called when user saves/captures any camera photo so all photos reach AI. */
@@ -1087,41 +1111,49 @@ public final class AutonomyCenter {
      * settles, and cuts torque / loosens ALL servos into a calm resting state.
      */
     private void performBoredCrouchAndSlacken() {
-        try { walkCenter.release(); } catch (Throwable ignored) {}
-        thinkingPhase = "BORED_RESTING";
-        recordThought("BORED_RESTING", "action",
-                "Getting bored with nothing new around — crouching down smoothly and loosening all servos to rest.");
-        xiaozhiBridge.speakAutonomyText(
-                "It is pretty quiet around here. I am getting bored, so I will crouch down and relax all my servos.");
-        try { ledCenter.setHeadEyeLedLong(1, 2); } catch (Throwable ignored) {}
-        if (!sleepInterruptibly(560)) return;
-
-        // Smooth 3-stage crouch from current posture down to balanced IK squat pose
-        int[] basePose = ubxApi != null ? ubxApi.currentPose20() : IkPose.BOOT_POSE;
-        int[] stages = {35, 72, 100};
-        int[] timesMs = {520, 540, 580};
-        for (int i = 0; i < stages.length && !shutdownRequested; i++) {
-            int[] pose = IkPose.compute("squat", stages[i], IkPose.BOOT_POSE, basePose);
-            if (ubxApi != null) {
-                ubxApi.sendPose20(pose, timesMs[i]);
-            }
-            if (!sleepInterruptibly(timesMs[i] + 50L)) return;
+        if (servosSlackened || shutdownRequested || !crouchInProgress.compareAndSet(false, true)) {
+            return;
         }
-        // Brief settle at full crouch before cutting servo power so weight rests cleanly
-        if (!sleepInterruptibly(420)) return;
+        try {
+            try { walkCenter.release(); } catch (Throwable ignored) {}
+            thinkingPhase = "BORED_RESTING";
+            recordThought("BORED_RESTING", "action",
+                    "Getting bored with nothing new around — crouching down smoothly and loosening all servos to rest.");
+            xiaozhiBridge.speakAutonomyText(
+                    "It is pretty quiet around here. I am getting bored, so I will crouch down and relax all my servos.");
+            try { ledCenter.setHeadEyeLedLong(1, 2); } catch (Throwable ignored) {}
+            if (!sleepInterruptibly(560) || servosSlackened) return;
 
-        StringBuilder failed = new StringBuilder();
-        int slackened = ubxApi != null ? ubxApi.slackenAllServos(failed) : 0;
-        servosSlackened = true;
-        needStandUpOnWake = true;
-        thinkingEnabled = false;
-        headTiltedUp = false;
-        headLookUpUntilMs = 0L;
-        thinkingPhase = "RESTING";
-        recordThought("RESTING", "action",
-                "Crouched down and loosened all servos (" + slackened + " servos resting). Toggle Thinking Mode to wake up.");
-        publishAutonomyUpdate();
-        notifyChanged();
+            // Smooth 3-stage crouch from current posture down to balanced IK squat pose
+            int[] basePose = ubxApi != null ? ubxApi.currentPose20() : IkPose.BOOT_POSE;
+            int[] stages = {35, 72, 100};
+            int[] timesMs = {520, 540, 580};
+            for (int i = 0; i < stages.length && !shutdownRequested && !servosSlackened; i++) {
+                int[] pose = IkPose.compute("squat", stages[i], IkPose.BOOT_POSE, basePose);
+                if (ubxApi != null) {
+                    ubxApi.sendPose20(pose, timesMs[i]);
+                }
+                if (!sleepInterruptibly(timesMs[i] + 50L)) return;
+            }
+            if (servosSlackened || shutdownRequested) return;
+            // Brief settle at full crouch before cutting servo power so weight rests cleanly
+            if (!sleepInterruptibly(420) || servosSlackened) return;
+
+            StringBuilder failed = new StringBuilder();
+            int slackened = ubxApi != null ? ubxApi.slackenAllServos(failed) : 0;
+            servosSlackened = true;
+            needStandUpOnWake = true;
+            thinkingEnabled = false;
+            headTiltedUp = false;
+            headLookUpUntilMs = 0L;
+            thinkingPhase = "RESTING";
+            recordThought("RESTING", "action",
+                    "Crouched down and loosened all servos (" + slackened + " servos resting). Toggle Thinking Mode to wake up.");
+            publishAutonomyUpdate();
+            notifyChanged();
+        } finally {
+            crouchInProgress.set(false);
+        }
     }
 
     private void performDetailedInspection(boolean initialScan) {
@@ -1417,7 +1449,7 @@ public final class AutonomyCenter {
                                 "Nothing happening for " + (quietPhotoStreak * 30) + "s — Xiaozhi is acting bored.");
                     }
                     // If standing idle with nothing happening long enough, crouch & loosen all servos
-                    if (quietPhotoStreak == CROUCH_QUIET_PHOTOS_THRESHOLD
+                    if (quietPhotoStreak >= CROUCH_QUIET_PHOTOS_THRESHOLD
                             && !thinkingEnabled && !isFollowHumanEnabled()
                             && !servosSlackened && !isRobotBusyWithMotion()) {
                         performBoredCrouchAndSlacken();
@@ -1438,7 +1470,7 @@ public final class AutonomyCenter {
                 recordThought(thinkingPhase, "reflect",
                         "Quiet for " + (quietPhotoStreak * 30) + "s — Xiaozhi is acting bored.");
             }
-            if (quietPhotoStreak == CROUCH_QUIET_PHOTOS_THRESHOLD
+            if (quietPhotoStreak >= CROUCH_QUIET_PHOTOS_THRESHOLD
                     && !thinkingEnabled && !isFollowHumanEnabled()
                     && !servosSlackened && !isRobotBusyWithMotion()) {
                 performBoredCrouchAndSlacken();
@@ -1847,8 +1879,12 @@ public final class AutonomyCenter {
         String note = query != null && query.get("note") != null ? query.get("note").trim() : "";
 
         // If camera is currently seeing legs, tilt head up briefly before snapping enrollment portrait
-        if (lookUpOnLegsEnabled && legsDetected && lastDetectedFaces == 0 && !isRobotBusyWithMotion()) {
+        boolean tiltedForEnroll = false;
+        if (lookUpOnLegsEnabled && legsDetected && lastDetectedFaces == 0
+                && !servosSlackened && !isRobotBusyWithMotion()) {
+            tiltedForEnroll = true;
             moveHeadSmooth(WalkFollower.PAN_HOME, TILT_LOOK_UP_DEG, 320);
+            headLookUpUntilMs = System.currentTimeMillis() + LEG_LOOKUP_HOLD_MS;
             sleepInterruptibly(500);
         }
 
@@ -1862,6 +1898,11 @@ public final class AutonomyCenter {
             byte[] thumbJpeg = XiaozhiBridge.resizeJpegMaxEdge(jpeg, 140, 68);
             thumbB64 = android.util.Base64.encodeToString(thumbJpeg, android.util.Base64.NO_WRAP);
         }
+        if (tiltedForEnroll && !thinkingEnabled && !isFollowHumanEnabled()) {
+            moveHeadSmooth(WalkFollower.PAN_HOME, WalkFollower.TILT_HOME, 360);
+            headLookUpUntilMs = 0L;
+        }
+        markInteresting();
 
         KnownPeopleStore.PersonProfile saved = knownPeopleStore.upsert(cleanName, note, thumbB64, sig);
         if (saved == null) {
@@ -1911,6 +1952,7 @@ public final class AutonomyCenter {
     }
 
     public HttpServer.ApiResponse peopleGreetResponse(Map<String, String> query) {
+        markInteresting();
         String rawName = query != null ? query.get("name") : null;
         final String personName = (rawName != null && !rawName.trim().isEmpty())
                 ? rawName.trim() : lastRecognizedPersonName;

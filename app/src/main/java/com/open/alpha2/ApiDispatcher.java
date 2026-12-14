@@ -229,10 +229,12 @@ public final class ApiDispatcher {
             case "action/list":
                 return actionDirect.actionListDirect();
             case "action/play":
+                if (autonomyCenter != null) autonomyCenter.onExternalMotionStarted();
                 return actionDirect.actionPlayDirect(ApiValidator.require(query, "name"));
             case "action/stop": {
                 // 用戶要求「停止」要連帶做「蹲下站起」回位動作：與手勢總停/MCP 共用
                 // stopActionWithRecovery()，回位播不播到不影響停止本身回 true。
+                if (autonomyCenter != null) autonomyCenter.onExternalMotionStarted();
                 return MainActivity.codeResponse(actionDirect.stopActionWithRecovery());
             }
             // -- 動作包下載＋替換（實驗 tab 動作包卡用；body 在 ActionsPackController，
@@ -306,6 +308,7 @@ public final class ApiDispatcher {
             case "ubx/list":
                 return ubxApi.ubxListResponse();
             case "ubx/play":
+                if (autonomyCenter != null) autonomyCenter.onExternalMotionStarted();
                 return ubxApi.ubxPlayResponse(ApiValidator.optionalNullable(query, "name"),
                         ApiValidator.optionalNullable(query, "path"));
             case "ubx/stop":
@@ -319,6 +322,7 @@ public final class ApiDispatcher {
 
             // -- 按住向前行／向後行（步態＝.ubx；租約守護，見 WalkCenter）-------------------------
             case "walk/start":
+                if (autonomyCenter != null) autonomyCenter.onExternalMotionStarted();
                 return walkCenter.startResponse(query);
             case "walk/stop":
                 return walkCenter.stopResponse(query);
@@ -476,8 +480,10 @@ public final class ApiDispatcher {
                 return voskApi.voskCatalog();
             // -- 舵機 -----------------------------------------------------------------
             case "servo/one":
+                if (autonomyCenter != null) autonomyCenter.onExternalMotionStarted();
                 return ubxApi.servoOneResponse(query);
             case "servo/all":
+                if (autonomyCenter != null) autonomyCenter.onExternalMotionStarted();
                 return ubxApi.servoAllResponse(query);
             case "servo/slacken":
                 return autonomyCenter != null

@@ -193,6 +193,7 @@ public final class XiaozhiBridge {
     private void teardownSession(boolean disconnectSocket) {
         xiaozhiAutoMode.set(false);
         xiaozhiReconnectAttempts.set(0);
+        xiaozhiTtsSpeaking = false;
         stopXiaozhiMic();
         LedCenter.stopMouthLedForTts();
         if (disconnectSocket) xiaozhiClient.disconnect();
@@ -1925,13 +1926,10 @@ public final class XiaozhiBridge {
             }
         }
 
-        // No cloud vision URL yet: report authentic real status and notify WS session if open.
+        // No cloud vision URL yet: report authentic real status without injecting raw vision tag prompts over the live audio stream.
         String reason;
         if (xiaozhiClient != null && xiaozhiClient.isOpen()) {
-            try {
-                xiaozhiClient.sendListenDetectText("[Camera snapshot from " + src + "] " + prompt);
-            } catch (Throwable ignored) {}
-            reason = "Xiaozhi connected without cloud vision URL (server did not advertise capabilities.vision) — photo queued (" + uploadJpeg.length + "B).";
+            reason = "Xiaozhi connected without cloud vision URL (server did not advertise capabilities.vision) — photo captured (" + uploadJpeg.length + "B).";
         } else {
             XiaozhiActivationStatus st = xiaozhiActivationStatus.get();
             if (st != null && st.activationCode != null && !st.activationCode.isEmpty()) {
