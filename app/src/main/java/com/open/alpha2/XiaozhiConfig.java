@@ -39,14 +39,15 @@ public final class XiaozhiConfig {
     // 見 getTtsEngine() 的 javadoc。
     public static final String PREF_XIAOZHI_TTS_ENGINE = "xiaozhi_tts_engine";
     /** 開機語音模式三選一（實驗 tab 卡，見 boot_voice/get|set）：off＝什麼都不自動起、
-     *  xiaozhi＝開app自動連接小智、vosk＝開app自動載 model 起 Vosk 聆聽。預設 off。 */
+     *  xiaozhi＝開app自動連接小智與麥克風、vosk＝開app自動載 model 起 Vosk 聆聽。預設 xiaozhi。 */
     public static final String PREF_BOOT_VOICE_MODE = "boot_voice_mode";
     public static final String BOOT_VOICE_OFF = "off";
     public static final String BOOT_VOICE_XIAOZHI = "xiaozhi";
     public static final String BOOT_VOICE_VOSK = "vosk";
-    /** 舊版小智 tab「開app自動連接」boolean（已由上面三態取代）。key 保留只為
-     *  開機遷移：未存過新值、舊值是 true 就當 xiaozhi 並寫回去，之後不再讀。 */
+    /** 舊版小智 tab「開app自動連接」boolean（已由上面三態取代）。 */
     public static final String PREF_XIAOZHI_AUTO_CONNECT = "xiaozhi_auto_connect";
+    /** 自動把所有拍攝照片傳送給 AI 分析，預設為 true。 */
+    public static final String PREF_AUTO_PHOTO_AI = "auto_photo_ai_enabled";
     /** 小智 TTS「start」時的隨機填充手勢（見 XiaozhiBridge TtsStateListener）。
      * 預設為 true，維持舊行為。false = TTS 開始時只點亮嘴部 LED，機器人不動。
      * 見 filler_action/get|set。 */
@@ -110,23 +111,35 @@ public final class XiaozhiConfig {
                 customEnabled ? p.getString(PREF_XIAOZHI_TOKEN_OVERRIDE, "") : "");
     }
 
-    /** 開機語音模式（off/xiaozhi/vosk），帶舊 boolean 遷移，未存過一律 off。 */
+    /** 開機語音模式（off/xiaozhi/vosk），未設定時預設啟用 xiaozhi（AI＋麥克風開機自動啟動）。 */
     public String getBootVoiceMode() {
         try {
             String mode = prefs().getString(PREF_BOOT_VOICE_MODE, null);
             if (mode == null) {
-                boolean legacy = prefs().getBoolean(PREF_XIAOZHI_AUTO_CONNECT, false);
-                mode = legacy ? BOOT_VOICE_XIAOZHI : BOOT_VOICE_OFF;
+                mode = BOOT_VOICE_XIAOZHI;
                 prefs().edit().putString(PREF_BOOT_VOICE_MODE, mode).apply();
             }
             if (!BOOT_VOICE_OFF.equals(mode) && !BOOT_VOICE_XIAOZHI.equals(mode)
                     && !BOOT_VOICE_VOSK.equals(mode)) {
-                mode = BOOT_VOICE_OFF;
+                mode = BOOT_VOICE_XIAOZHI;
             }
             return mode;
         } catch (Exception e) {
-            return BOOT_VOICE_OFF;
+            return BOOT_VOICE_XIAOZHI;
         }
+    }
+
+    /** 自動將所有相機相片傳送至 AI 視覺分析，預設為 true。 */
+    public boolean isAutoAnalyzePhotosEnabled() {
+        try {
+            return prefs().getBoolean(PREF_AUTO_PHOTO_AI, true);
+        } catch (Exception e) {
+            return true;
+        }
+    }
+
+    public void setAutoAnalyzePhotosEnabled(boolean enabled) {
+        prefs().edit().putBoolean(PREF_AUTO_PHOTO_AI, enabled).apply();
     }
 
     /** 小智 TTS 填充手勢開關，預設為 true。 */

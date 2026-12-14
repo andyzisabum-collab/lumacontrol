@@ -1,14 +1,19 @@
 :root {
-  --bg: #f5f7fa;
-  --card-bg: #ffffff;
-  --border: #e2e6ec;
-  --text: #1c2126;
-  --muted: #6b7280;
-  --accent: #3b7dff;
-  --accent-hover: #2563eb;
-  --ok: #16a34a;
-  --err: #dc2626;
-  --track: #e5e9f0;
+  --bg: #060a14;
+  --bg-elevated: #0b1222;
+  --card-bg: #0e1629;
+  --card-bg-2: #131d35;
+  --border: #1e2d4a;
+  --border-glow: rgba(56, 189, 248, 0.35);
+  --text: #f8fafc;
+  --muted: #94a3b8;
+  --accent: #38bdf8;
+  --accent-hover: #0ea5e9;
+  --violet: #a78bfa;
+  --ok: #34d399;
+  --warn: #fbbf24;
+  --err: #f43f5e;
+  --track: #17223b;
 }
 
 * { box-sizing: border-box; }
@@ -19,18 +24,15 @@ html, body {
 
 body {
   margin: 0;
-  background: var(--bg);
+  background: radial-gradient(circle at 14% 0%, rgba(56, 189, 248, 0.12), transparent 42%),
+              radial-gradient(circle at 92% 100%, rgba(167, 139, 250, 0.10), transparent 45%),
+              var(--bg);
   color: var(--text);
   font-family: -apple-system, "Segoe UI", Roboto, "Noto Sans CJK TC", sans-serif;
   line-height: 1.5;
-  /* 彈性欄位版面：固定的標題／分頁列，下方是一個可捲動的 <main>，因此捲動
-     永遠不會移動分頁列，切換分頁也永遠不會繼承你離開的那個分頁的過期捲動位
-     置。 */
   display: flex;
   flex-direction: column;
   height: 100vh;
-  /* 手機瀏覽器工具列會食咗 100vh 底部：有 dvh 就用真正可視高度，
-     舊 WebView 唔識 dvh 會沿用上面 100vh。 */
   height: 100dvh;
   overflow: hidden;
 }
@@ -39,9 +41,9 @@ body {
   display: none;
   margin: 0;
   padding: 10px 24px;
-  background: #fef2f2;
+  background: rgba(159, 18, 57, 0.25);
   border-bottom: 1px solid var(--err);
-  color: #b91c1c;
+  color: #fecdd3;
   font-size: 13px;
   word-break: break-word;
   flex: 0 0 auto;
@@ -82,11 +84,11 @@ body {
 
 .tab-bar {
   flex: 0 0 auto;
-  padding: 0 20px;
-  background: var(--card-bg);
+  padding: 0 16px;
+  background: rgba(9, 14, 28, 0.94);
   border-bottom: 1px solid var(--border);
   display: flex;
-  gap: 4px;
+  gap: 6px;
   flex-wrap: nowrap;
   overflow-x: auto;
   overflow-y: hidden;
@@ -99,11 +101,13 @@ body {
   color: var(--muted);
   border: none;
   border-bottom: 2px solid transparent;
-  padding: 12px 16px;
+  padding: 12px 15px;
   font-size: 14px;
+  font-weight: 500;
   cursor: pointer;
   flex: 0 0 auto;
   white-space: nowrap;
+  transition: color 0.15s ease, background 0.15s ease, border-color 0.15s ease;
 }
 .tab-btn:hover {
   color: var(--text);
@@ -111,7 +115,7 @@ body {
 .tab-btn.active {
   color: var(--accent);
   border-bottom-color: var(--accent);
-  font-weight: 600;
+  font-weight: 700;
 }
 
 .tab-btn-link {
@@ -153,11 +157,11 @@ main {
    的寬度／邊距覆寫。 */
 
 .card {
-  background: var(--card-bg);
+  background: linear-gradient(180deg, rgba(18, 29, 54, 0.92), rgba(12, 20, 38, 0.96));
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: 14px;
   padding: 16px 18px;
-  box-shadow: 0 1px 2px rgba(16, 24, 40, 0.04);
+  box-shadow: 0 8px 24px rgba(2, 6, 23, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.04);
 }
 
 .card h2 {
@@ -165,6 +169,7 @@ main {
   font-size: 15px;
   color: var(--text);
   font-weight: 700;
+  letter-spacing: 0.01em;
 }
 
 .card h3 {
@@ -183,23 +188,28 @@ main {
 }
 
 button {
-  background: var(--accent);
-  color: white;
+  background: linear-gradient(135deg, #38bdf8, #0284c7);
+  color: #04101e;
   border: none;
-  border-radius: 8px;
-  padding: 8px 14px;
+  border-radius: 10px;
+  padding: 9px 15px;
+  min-height: 40px;
   font-size: 13px;
-  font-weight: 500;
+  font-weight: 700;
   cursor: pointer;
+  transition: filter 0.15s ease, transform 0.1s ease, box-shadow 0.15s ease;
+  box-shadow: 0 2px 10px rgba(56, 189, 248, 0.2);
 }
-button:hover { background: var(--accent-hover); }
+button:hover { filter: brightness(1.08); }
 button:active { transform: translateY(1px); }
 
 button.secondary {
   background: var(--track);
   color: var(--text);
+  border: 1px solid var(--border);
+  box-shadow: none;
 }
-button.secondary:hover { background: #dbe1ea; }
+button.secondary:hover { background: #1e2d4d; border-color: #2f4570; }
 
 /* 危險/停止類操作專用 — 小智面板「全部停止」用，跟 .fab-btn.talking 同一紅色調，保持危險操作視覺一致。 */
 button.danger-btn {
@@ -233,12 +243,17 @@ button .btn-icon {
 }
 
 input, select {
-  background: #ffffff;
+  background: #080e1c;
   border: 1px solid var(--border);
   color: var(--text);
-  border-radius: 8px;
-  padding: 7px 10px;
+  border-radius: 9px;
+  padding: 8px 11px;
   font-size: 13px;
+}
+input:focus, select:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.18);
 }
 
 label {
@@ -255,9 +270,6 @@ label {
   margin: 4px 0 0 0;
 }
 
-/* 進階分頁原始 API 結果（例如 isActioning、序號、English-understand 文字）
-   的行內等寬顯示——與 .device-value 概念相同，但尺寸調整為適合放在 .row
-   內，而不是裝置資訊格線中。 */
 .mono-out {
   font-family: ui-monospace, "SFMono-Regular", Consolas, monospace;
   font-size: 13px;
@@ -266,9 +278,9 @@ label {
 }
 
 pre {
-  background: #f8fafc;
+  background: #080e1c;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: 10px;
   padding: 10px;
   font-size: 12px;
   overflow-x: auto;
@@ -327,20 +339,22 @@ pre {
 }
 
 .category-btn {
-  background: #ffffff;
+  background: #0b1324;
   border: 1px solid var(--border);
   border-radius: 8px;
   padding: 6px 14px;
   font-size: 12px;
   cursor: pointer;
   color: var(--muted);
+  box-shadow: none;
 }
 .category-btn:hover {
   border-color: var(--accent);
+  color: var(--text);
 }
 .category-btn.active {
   background: var(--accent);
-  color: white !important;
+  color: #04101e !important;
   border-color: var(--accent);
 }
 
@@ -350,10 +364,10 @@ pre {
   background: var(--track);
   color: var(--text);
 }
-.vosk-model-btn:hover { background: #dbe1ea; }
+.vosk-model-btn:hover { background: #1e2d4d; }
 .vosk-model-btn.active {
   background: var(--accent);
-  color: white !important;
+  color: #04101e !important;
   border-color: var(--accent);
 }
 .vosk-model-btn.active:hover { background: var(--accent-hover); }
@@ -369,12 +383,9 @@ pre {
   opacity: 0.75;
 }
 .vosk-model-btn.active:disabled {
-  opacity: 1; /* 有效那顆鎖住當時都保持藍色，不要灰埋 */
+  opacity: 1;
 }
 
-/* 動作子分頁（basic/dance/story/yoga/others）：每個按鈕都帶有在 JS 中以
-   內嵌方式設定的 --sub-tab-color 自訂屬性，使每個類別都有獨特的主題色，
-   而不是共用的 --accent 藍色。 */
 .sub-tab-bar {
   display: flex;
   flex-wrap: wrap;
@@ -383,7 +394,7 @@ pre {
 }
 
 .sub-tab-btn {
-  background: #ffffff;
+  background: #0b1324;
   border: 1px solid var(--border);
   border-radius: 8px;
   padding: 7px 16px;
@@ -391,6 +402,7 @@ pre {
   font-weight: 600;
   cursor: pointer;
   color: var(--sub-tab-color, var(--muted));
+  box-shadow: none;
 }
 .sub-tab-btn:hover {
   border-color: var(--sub-tab-color, var(--accent));
@@ -401,9 +413,6 @@ pre {
   border-color: var(--sub-tab-color, var(--accent));
 }
 
-/* Second-level sub-category tabs (e.g. 移動類/手勢類/... within 基本) - visually one
-   比其上方的主類別分頁小一級、淡一級。只有在
-   目前使用中的主類別於 action_classification.json 中有子分類時才會填入。 */
 .sub-sub-tab-bar {
   margin-top: -4px;
 }
@@ -416,18 +425,21 @@ pre {
 .lang-toggle {
   display: inline-flex;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: 9px;
   overflow: hidden;
   margin-left: 8px;
 }
 .lang-toggle button {
-  background: #ffffff;
+  background: #0b1324;
   border: none;
+  border-radius: 0;
   padding: 7px 14px;
+  min-height: 36px;
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
   color: var(--muted);
+  box-shadow: none;
 }
 .lang-toggle button + button {
   border-left: 1px solid var(--border);
@@ -437,21 +449,21 @@ pre {
 }
 .lang-toggle button.active {
   background: var(--accent);
-  color: white;
+  color: #04101e;
 }
 
 .chip {
-  background: var(--chip-color, #ffffff);
+  background: var(--chip-color, #111b33);
   border: 1px solid var(--chip-color, var(--border));
+  color: var(--text);
   border-radius: 8px;
-  padding: 4px 10px;
+  padding: 5px 11px;
   font-size: 12px;
   cursor: pointer;
-  /* 成粒上分類色、白字（JS 經 --chip-color 逐粒落：有子分類跟子分類 tab 與色，
-     無就跟大分類主色；無色即白底預設字，與以前一樣） */
+  box-shadow: none;
 }
 .chip[style*="--chip-color"] { color: #fff; }
-.chip:hover { filter: brightness(0.92); }
+.chip:hover { filter: brightness(1.1); }
 
 /* ---------------- 舵機：依肢體分組的滑桿 ---------------- */
 
@@ -771,10 +783,10 @@ button.eq-preset-sq.selected {
 }
 
 .device-tile {
-  background: #f8fafc;
+  background: #0a1222;
   border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 10px 12px;
+  border-radius: 10px;
+  padding: 11px 12px;
   text-align: center;
 }
 
@@ -1233,9 +1245,9 @@ button.eq-preset-sq.selected {
   margin-top: 10px;
 }
 .capture-item {
-  background: #f8fafc;
+  background: #0a1222;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: 9px;
   padding: 6px;
   width: 120px;
   text-align: center;
@@ -1397,17 +1409,19 @@ button.eq-preset-sq.selected {
   margin-top: 10px;
 }
 .photo-9-btn {
-  background: #f8fafc;
+  background: #0b1324;
+  color: var(--text);
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: 9px;
   padding: 10px 8px;
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
   text-align: center;
   user-select: none;
+  box-shadow: none;
 }
-.photo-9-btn:hover { border-color: var(--accent); background: #eef2ff; }
+.photo-9-btn:hover { border-color: var(--accent); background: #13203d; }
 .photo-9-btn:active { transform: translateY(1px); }
 .photo-9-btn small { display: block; font-size: 11px; color: var(--muted); font-weight: 400; margin-top: 2px; }
 
@@ -1520,9 +1534,9 @@ button.eq-preset-sq.selected {
 .accel-chart {
   width: 100%;
   height: 180px;
-  background: #f8fafc;
+  background: #080e1c;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: 9px;
   margin-top: 8px;
   display: block;
 }
@@ -1579,14 +1593,11 @@ button.eq-preset-sq.selected {
 }
 .music-drop-zone.dragover {
   border-color: var(--accent);
-  background: #eef2ff;
+  background: rgba(56, 189, 248, 0.12);
   color: var(--text);
 }
 
 .music-list {
-  /* 每格最少 190px，窄螢幕自動減欄；唔夠 190px 時 min(190px, 100%)
-     會令佢變單欄。每格可以縮過內容最小闊度，唔會撐闊 grid 出橫向
-     捲軸、推走改名／刪除嘅取消鍵。 */
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(190px, 100%), 1fr));
   gap: 6px;
@@ -1601,7 +1612,7 @@ button.eq-preset-sq.selected {
   align-items: stretch;
   gap: 2px;
   min-width: 0;
-  background: #f8fafc;
+  background: #0a1222;
   border: 1px solid var(--border);
   border-radius: 8px;
   padding: 6px 8px;
@@ -1610,7 +1621,7 @@ button.eq-preset-sq.selected {
 }
 .music-track-row.active {
   border-color: var(--accent);
-  background: #eef2ff;
+  background: rgba(56, 189, 248, 0.14);
 }
 .music-track-name {
   flex: 1 1 auto;
@@ -1626,7 +1637,6 @@ button.eq-preset-sq.selected {
   font-size: 11px;
   color: var(--muted);
 }
-/* 本地音樂改名：第二行（大小＋✏️）同改名模式（輸入框＋儲存／取消） */
 .music-track-meta {
   display: flex;
   align-items: center;
@@ -1635,10 +1645,8 @@ button.eq-preset-sq.selected {
   min-width: 0;
 }
 .music-track-actions { display: inline-flex; gap: 6px; flex: 0 0 auto; }
-/* 改名／刪除留在原本格內（唔再 grid-column: 1 / -1），避免成個清單
-   跳位、成首歌「用哂成行」，同埋取消鍵被推去畫面外。 */
-.music-track-row.renaming { border-color: var(--accent); background: #eef2ff; }
-.music-track-row.deleting { border-color: rgba(220, 38, 38, 0.6); background: rgba(220, 38, 38, 0.06); }
+.music-track-row.renaming { border-color: var(--accent); background: rgba(56, 189, 248, 0.14); }
+.music-track-row.deleting { border-color: rgba(244, 63, 94, 0.6); background: rgba(244, 63, 94, 0.10); }
 .music-track-row.renaming .music-track-meta,
 .music-track-row.deleting .music-track-meta { justify-content: flex-end; }
 .music-rename-btn {
@@ -2663,8 +2671,9 @@ body.gp-fs-open { overflow: hidden; }
     grid-row: 1 / -1;
     flex-direction: column;
     flex-wrap: nowrap;
-    gap: 4px;
-    padding: 14px 10px;
+    gap: 5px;
+    padding: 16px 12px;
+    background: linear-gradient(180deg, #080d1a, #0a1122);
     border-bottom: none;
     border-right: 1px solid var(--border);
     overflow-x: hidden;
@@ -2680,14 +2689,15 @@ body.gp-fs-open { overflow: hidden; }
   }
   .side-brand-logo {
     flex: 0 0 auto;
-    width: 36px;
-    height: 36px;
+    width: 38px;
+    height: 38px;
     display: inline-flex;
     align-items: center;
     justify-content: center;
     font-size: 20px;
-    border-radius: 10px;
-    background: rgba(59, 125, 255, 0.12);
+    border-radius: 11px;
+    background: linear-gradient(135deg, rgba(56, 189, 248, 0.22), rgba(167, 139, 250, 0.2));
+    border: 1px solid rgba(56, 189, 248, 0.35);
   }
   .side-brand-text { display: flex; flex-direction: column; line-height: 1.25; min-width: 0; }
   .side-brand-name { font-size: 15px; font-weight: 700; color: var(--text); }
@@ -2703,18 +2713,14 @@ body.gp-fs-open { overflow: hidden; }
   }
   .tab-btn:hover { background: var(--track); }
   .tab-btn.active {
-    background: rgba(59, 125, 255, 0.12);
+    background: linear-gradient(90deg, rgba(56, 189, 248, 0.18), rgba(56, 189, 248, 0.04));
+    border: 1px solid rgba(56, 189, 248, 0.32);
     color: var(--accent);
-    border-bottom-color: transparent;
+    border-bottom-color: rgba(56, 189, 248, 0.32);
   }
   .tab-btn-link { display: block; margin-top: auto; }
 }
 
-/* ---------------- WebSocket 事件日誌：固定貼底 dock ----------------
-   <section.card.event-log-card> 係 <main> 的最後一個 flex item，佔用固定高度；
-   上面 .main-pane 自己捲動。咁樣 dock 永遠貼住 <main> 底部，唔靠 position:sticky，
-   所以 Android 5.1 舊 WebView（Chromium 37，唔支援 sticky）都睇得到。
-   預設縮到最細（只有標題列）；按標題列加 .open 放大，再按縮返。 */
 .main-pane {
   flex: 1 1 auto;
   min-height: 0;
@@ -2727,13 +2733,12 @@ body.gp-fs-open { overflow: hidden; }
 
 body.has-log-dock main {
   padding-bottom: 10px;
-  /* 新式手機（瀏海／手勢列）留安全區；舊 WebView 唔識 env() 會用上面 10px。 */
   padding-bottom: calc(10px + env(safe-area-inset-bottom, 0px));
 }
 .event-log-card {
   flex: 0 0 auto;
   z-index: 5;
-  box-shadow: 0 4px 16px rgba(16, 24, 40, 0.14);
+  box-shadow: 0 -4px 20px rgba(2, 6, 23, 0.55);
 }
 .event-log-head {
   display: flex;
@@ -2750,3 +2755,312 @@ body.has-log-dock main {
 .event-log-body { display: none; margin-top: 12px; }
 .event-log-card.open .event-log-body { display: block; }
 .event-log-card .event-log { height: 36vh; max-height: none; margin: 0; }
+
+/* ---------------- Obsidian Cybernetic Dark Surfaces (All Tabs) ---------------- */
+.yt-row, .yt-suggest-box, .yt-track-card, .yt-browse-header,
+.radio-card, .radio-row, .gamepad-map-row, .gprow,
+.kb-key, .gp-btn, .gp-dpad button {
+  background: #0a1222;
+  border-color: var(--border);
+  color: var(--text);
+}
+.yt-dl-btn, .yt-filter-chip, .yt-fav-btn, .yt-back-btn {
+  background: var(--track);
+  color: var(--text);
+  border-color: var(--border);
+}
+.yt-dl-btn:hover, .yt-filter-chip:hover, .yt-fav-btn:hover, .yt-back-btn:hover {
+  background: #1e2d4d;
+}
+.yt-suggest-item:hover, .yt-suggest-item.active,
+.radio-row:hover {
+  background: rgba(56, 189, 248, 0.14);
+}
+.panel-lock-card {
+  background: var(--card-bg);
+  border: 1px solid var(--border);
+  color: var(--text);
+}
+
+/* ---------------- Autonomous Cortex Cockpit (#tab-autonomy) ---------------- */
+.cockpit-hero {
+  background: linear-gradient(135deg, rgba(14, 27, 53, 0.96), rgba(10, 18, 36, 0.98));
+  border-color: rgba(56, 189, 248, 0.38);
+  box-shadow: 0 12px 32px rgba(2, 6, 23, 0.55), 0 0 28px rgba(56, 189, 248, 0.08);
+}
+.cockpit-hero-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.cockpit-orb-wrap {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+}
+.cockpit-pulse-orb {
+  width: 50px;
+  height: 50px;
+  border-radius: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 24px;
+  background: radial-gradient(circle at 30% 30%, rgba(56, 189, 248, 0.28), rgba(15, 23, 42, 0.95));
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  box-shadow: 0 0 18px rgba(56, 189, 248, 0.22);
+  flex: 0 0 auto;
+}
+.cockpit-pulse-orb.thinking {
+  border-color: var(--accent);
+  animation: cortex-orb-pulse 1.8s ease-in-out infinite;
+}
+.cockpit-pulse-orb.following {
+  border-color: var(--violet);
+  box-shadow: 0 0 20px rgba(167, 139, 250, 0.4);
+}
+@keyframes cortex-orb-pulse {
+  0%, 100% { box-shadow: 0 0 16px rgba(56, 189, 248, 0.35); transform: scale(1); }
+  50% { box-shadow: 0 0 28px rgba(56, 189, 248, 0.7); transform: scale(1.04); }
+}
+.cockpit-title {
+  margin: 0;
+  font-size: 19px;
+  font-weight: 800;
+  letter-spacing: 0.01em;
+  color: var(--text);
+}
+.cockpit-sub {
+  margin: 3px 0 0 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+.cockpit-telemetry-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
+}
+.telemetry-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 5px 11px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  border: 1px solid var(--border);
+  background: #080e1c;
+  color: var(--muted);
+}
+.pill-cyan { color: var(--accent); border-color: rgba(56, 189, 248, 0.45); background: rgba(56, 189, 248, 0.12); }
+.pill-violet { color: var(--violet); border-color: rgba(167, 139, 250, 0.45); background: rgba(167, 139, 250, 0.12); }
+.pill-emerald { color: var(--ok); border-color: rgba(52, 211, 153, 0.45); background: rgba(52, 211, 153, 0.12); }
+.pill-warn { color: var(--warn); border-color: rgba(251, 191, 36, 0.45); background: rgba(251, 191, 36, 0.12); }
+.pill-rose { color: var(--err); border-color: rgba(244, 63, 94, 0.5); background: rgba(244, 63, 94, 0.14); }
+.pill-muted { color: var(--muted); }
+
+.autonomy-pairing-banner {
+  margin-top: 12px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: rgba(251, 191, 36, 0.12);
+  border: 1px solid rgba(251, 191, 36, 0.45);
+  color: #fde68a;
+  font-size: 13px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.pairing-code-chip {
+  font-family: ui-monospace, monospace;
+  font-size: 16px;
+  letter-spacing: 0.16em;
+  padding: 4px 10px;
+  border-radius: 8px;
+  background: rgba(6, 10, 20, 0.8);
+  color: var(--warn);
+  border: 1px solid rgba(251, 191, 36, 0.5);
+}
+
+.autonomy-switches-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 12px;
+}
+.autonomy-switch-card {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  cursor: pointer;
+  min-height: 76px;
+  margin: 0;
+  transition: border-color 0.18s ease, box-shadow 0.18s ease, transform 0.12s ease;
+}
+.autonomy-switch-card:hover {
+  border-color: #334c7a;
+}
+.autonomy-switch-card.is-on.accent-cyan {
+  border-color: rgba(56, 189, 248, 0.6);
+  box-shadow: 0 0 22px rgba(56, 189, 248, 0.14);
+}
+.autonomy-switch-card.is-on.accent-violet {
+  border-color: rgba(167, 139, 250, 0.6);
+  box-shadow: 0 0 22px rgba(167, 139, 250, 0.14);
+}
+.autonomy-switch-card.is-on.accent-emerald {
+  border-color: rgba(52, 211, 153, 0.6);
+  box-shadow: 0 0 22px rgba(52, 211, 153, 0.14);
+}
+.autonomy-switch-card.is-on.accent-amber {
+  border-color: rgba(251, 191, 36, 0.6);
+  box-shadow: 0 0 22px rgba(251, 191, 36, 0.12);
+}
+.autonomy-sw-copy { flex: 1 1 auto; min-width: 0; }
+.autonomy-sw-title { font-size: 14px; font-weight: 700; color: var(--text); }
+.autonomy-sw-desc { font-size: 11px; color: var(--muted); margin-top: 3px; line-height: 1.4; }
+
+.cyber-switch {
+  position: relative;
+  display: inline-block;
+  width: 54px;
+  height: 30px;
+  flex: 0 0 auto;
+}
+.cyber-switch input { opacity: 0; width: 0; height: 0; position: absolute; }
+.cyber-switch-track {
+  position: absolute;
+  inset: 0;
+  background: #17233d;
+  border: 1px solid #2b3f66;
+  border-radius: 999px;
+  transition: background 0.18s ease, border-color 0.18s ease;
+}
+.cyber-switch-track::before {
+  content: "";
+  position: absolute;
+  width: 22px;
+  height: 22px;
+  left: 3px;
+  top: 3px;
+  border-radius: 50%;
+  background: #cbd5e1;
+  transition: transform 0.18s ease, background 0.18s ease;
+}
+.cyber-switch input:checked + .cyber-switch-track {
+  background: linear-gradient(135deg, #38bdf8, #0284c7);
+  border-color: #7dd3fc;
+}
+.accent-violet .cyber-switch input:checked + .cyber-switch-track {
+  background: linear-gradient(135deg, #a78bfa, #7c3aed);
+  border-color: #c4b5fd;
+}
+.accent-emerald .cyber-switch input:checked + .cyber-switch-track {
+  background: linear-gradient(135deg, #34d399, #059669);
+  border-color: #6ee7b7;
+}
+.accent-amber .cyber-switch input:checked + .cyber-switch-track {
+  background: linear-gradient(135deg, #fbbf24, #d97706);
+  border-color: #fde68a;
+}
+.cyber-switch input:checked + .cyber-switch-track::before {
+  transform: translateX(24px);
+  background: #ffffff;
+}
+
+.autonomy-panels-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(310px, 1fr));
+  gap: 14px;
+  align-items: stretch;
+}
+.autonomy-col-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.autonomy-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.autonomy-card-head h2 { margin: 0; }
+.autonomy-stream-box {
+  background: #070d1a;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 12px;
+  font-size: 13px;
+  color: var(--text);
+  line-height: 1.5;
+  min-height: 54px;
+  word-break: break-word;
+}
+.autonomy-stream-box.is-warn {
+  color: #fde68a;
+  border-color: rgba(251, 191, 36, 0.4);
+}
+.autonomy-countdown-track {
+  width: 100%;
+  height: 7px;
+  border-radius: 999px;
+  background: #080e1c;
+  border: 1px solid var(--border);
+  overflow: hidden;
+  margin-bottom: 10px;
+}
+.autonomy-countdown-fill {
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, #34d399, #38bdf8);
+  transition: width 0.35s ease;
+}
+.autonomy-media-split {
+  display: flex;
+  gap: 12px;
+  align-items: stretch;
+  flex-wrap: wrap;
+}
+.autonomy-thumb-frame {
+  width: 112px;
+  height: 92px;
+  border-radius: 10px;
+  background: #060a14;
+  border: 1px solid var(--border);
+  overflow: hidden;
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.autonomy-thumb-frame.autonomy-thumb-large {
+  width: 100%;
+  height: 220px;
+}
+.autonomy-thumb-frame img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.autonomy-thumb-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  color: var(--muted);
+  font-size: 12px;
+  text-align: center;
+  padding: 8px;
+}
+

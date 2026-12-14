@@ -24,6 +24,11 @@ public final class CameraApi {
     /** 三個追蹤 start 共用：「停另外兩邊＋start 自己」要原子，免兩個客戶端（網頁／手柄）同時 start 兩邊齊行。 */
     private final Object trackLock = new Object();
     private volatile VideoCenter videoCenter;
+    private volatile AutonomyCenter autonomyCenter;
+
+    public void setAutonomyCenter(AutonomyCenter center) {
+        this.autonomyCenter = center;
+    }
 
     /** GamepadCenter 追蹤 toggle 共用：讀真態（不經自記 flag，兩邊互斥都對）。 */
     public boolean isFaceTrackRunning() {
@@ -417,6 +422,9 @@ public final class CameraApi {
             try (java.io.FileOutputStream fos = new java.io.FileOutputStream(outFile)) { fos.write(jpegToSave); }
             // 同時觸發媒體掃描，讓相簿即時可見
             try { appContext.sendBroadcast(new Intent(Intent.ACTION_MEDIA_SCANNER_SCAN_FILE, android.net.Uri.fromFile(outFile))); } catch (Exception ignored) {}
+            if (autonomyCenter != null) {
+                autonomyCenter.onExternalPhotoCaptured(jpegToSave, "camera_snapshot");
+            }
             // 恢復之前解像度（若有切換）
             if (hasSize && (prevW != reqW || prevH != reqH)) {
                 cameraController.setRequestedResolution(prevW, prevH);
@@ -457,6 +465,9 @@ public final class CameraApi {
             java.io.File outFile = new java.io.File(dir, name);
             try (java.io.FileOutputStream fos = new java.io.FileOutputStream(outFile)) { fos.write(outJpeg); }
             try { appContext.sendBroadcast(new Intent(Intent.ACTION_MEDIA_SCANNER_SCAN_FILE, android.net.Uri.fromFile(outFile))); } catch (Exception ignored) {}
+            if (autonomyCenter != null) {
+                autonomyCenter.onExternalPhotoCaptured(outJpeg, "camera_photo");
+            }
             StringBuilder json = new StringBuilder();
             json.append("{\"ok\":true,\"path\":\"").append(MainActivity.jsonSafe(outFile.getAbsolutePath()))
                     .append("\",\"width\":").append(reqW)

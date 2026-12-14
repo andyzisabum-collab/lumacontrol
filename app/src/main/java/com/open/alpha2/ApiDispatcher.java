@@ -66,6 +66,11 @@ public final class ApiDispatcher {
     private final WalkCenter walkCenter;
     private final PolicyCenter policyCenter;
     private final FallRecoveryCenter fallRecoveryCenter;
+    private volatile AutonomyCenter autonomyCenter;
+
+    public void setAutonomyCenter(AutonomyCenter center) {
+        this.autonomyCenter = center;
+    }
 
     public ApiDispatcher(Context context, Host host, XiaozhiBridge.HostState sensorState,
             ActionDirect actionDirect, UbxApi ubxApi, ChestQuery chestQuery,
@@ -849,6 +854,19 @@ public final class ApiDispatcher {
             case "accelerometer/get":
                 return deviceStatus.accelerometerGet();
 
+            case "autonomy/status":
+                return autonomyCenter != null ? autonomyCenter.statusResponse() : HttpServer.ApiResponse.error("autonomy not initialised");
+            case "autonomy/thinking/set":
+                return autonomyCenter != null ? autonomyCenter.thinkingSetResponse(query) : HttpServer.ApiResponse.error("autonomy not initialised");
+            case "autonomy/follow/set":
+                return autonomyCenter != null ? autonomyCenter.followSetResponse(query) : HttpServer.ApiResponse.error("autonomy not initialised");
+            case "autonomy/face_recog/set":
+                return autonomyCenter != null ? autonomyCenter.faceRecogSetResponse(query) : HttpServer.ApiResponse.error("autonomy not initialised");
+            case "autonomy/photo_ai/set":
+                return autonomyCenter != null ? autonomyCenter.photoAiSetResponse(query) : HttpServer.ApiResponse.error("autonomy not initialised");
+            case "autonomy/analyze_now":
+                return autonomyCenter != null ? autonomyCenter.analyzeNowResponse(query) : HttpServer.ApiResponse.error("autonomy not initialised");
+
             // 已移除：service_config/get|set（alpha2services 專用 config，機身已無此
             // 服務，對 open alpha2 無用）。reboot 亦已
             // 移除：App 無 REBOOT 權限 (uid 無 grant，實機 verified 永遠
@@ -1080,6 +1098,9 @@ public final class ApiDispatcher {
 
     /** Activity 收工：關掉 YouTube audio proxy 的 loopback server／worker threads。 */
     public void shutdown() {
+        if (autonomyCenter != null) {
+            try { autonomyCenter.shutdown(); } catch (Throwable ignored) {}
+        }
         try {
             youTubeMusic.shutdown();
         } catch (Throwable ignored) {

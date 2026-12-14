@@ -105,7 +105,7 @@ function setChestRcvToggle(on) {
 // payload 要靠 logcat 的 Log.i, 不是靠這個 WebSocket event)。與 accel 一樣,
 // 跳過 log DOM, 但不阻擋這個 event 本身經 EventBus 繼續 publish - 這裡僅
 // 前端不顯示, RobotEventReceiver.java 那邊的收集機制完全沒有改。
-const SILENCED_LOG_TYPES = ["accel", "chest_broadcast_debug", "mic_broadcast_debug"];
+const SILENCED_LOG_TYPES = ["accel", "chest_broadcast_debug", "mic_broadcast_debug", "autonomy_update"];
 
 // 解釋型 event 對應的來源 chest cmd：顯示在 type 前面，方便與 raw frame 對照。
 // 升級類 event 橫跨多個 cmd，所以用範圍／斜線表示。
@@ -141,11 +141,13 @@ const LOG_TYPE_LABELS = {
   accel: { zh: "加速度", en: "Accelerometer" },
   action_stop: { zh: "動作停止", en: "Action stopped" },
   actions_pack: { zh: "動作包", en: "Actions pack" },
+  ai_vision: { zh: "AI 視覺分析", en: "AI vision" },
   alpha2_pir_state: { zh: "PIR 感應", en: "PIR sensor" },
   apk: { zh: "APK 下載", en: "APK download" },
   asr_partial: { zh: "語音辨識中", en: "ASR partial" },
   asr_result: { zh: "語音辨識結果", en: "ASR result" },
   authorize: { zh: "授權", en: "Authorize" },
+  autonomy_update: { zh: "自主神經狀態", en: "Autonomy state" },
   battery: { zh: "電池", en: "Battery" },
   battery_fw: { zh: "電池固件", en: "Battery firmware" },
   bt_connection: { zh: "藍牙連線", en: "Bluetooth connection" },
@@ -162,6 +164,7 @@ const LOG_TYPE_LABELS = {
   chest_upgrade_done: { zh: "胸板升級完成", en: "Chest upgrade done" },
   chest_upgrade_progress: { zh: "胸板升級進度", en: "Chest upgrade progress" },
   connection: { zh: "WebSocket 連線", en: "WebSocket connection" },
+  face_recognition: { zh: "人臉識別", en: "Face recognition" },
   fall_recovery: { zh: "跌倒恢復", en: "Fall recovery" },
   gamepad_axis: { zh: "手柄搖桿", en: "Gamepad axis" },
   gamepad_bt: { zh: "手柄藍牙", en: "Gamepad Bluetooth" },
@@ -602,6 +605,11 @@ function appendLog(msg) {
   if (msg.type === "tts_end") {
     xiaozhiHandleEvent(msg.type, msg.data);
   }
+  if ((msg.type === "autonomy_update" || msg.type === "ai_vision" || msg.type === "face_recognition"
+      || msg.type === "xiaozhi_state" || msg.type === "xiaozhi_mic_state")
+      && msg.data && typeof autonomyHandleEvent === "function") {
+    try { autonomyHandleEvent(msg.type, msg.data); } catch (e) {}
+  }
 }
 
 function clearLog() {
@@ -706,6 +714,7 @@ window.addEventListener("DOMContentLoaded", function () {
   if (typeof syncPirUi === "function") syncPirUi();
   if (typeof syncAccelToggle === "function") syncAccelToggle();
   if (typeof fallInit === "function") fallInit();
+  if (typeof autonomyInit === "function") autonomyInit();
   const chestRcvToggle = document.getElementById("chestRcvToggle");
   if (chestRcvToggle) chestRcvToggle.checked = chestRcvVisible;
   connectWs();

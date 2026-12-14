@@ -649,4 +649,16 @@ public final class FaceTrackCenter {
         sb.append("}}");
         return sb.toString();
     }
+
+    public int getLastFaces() {
+        return lastFaces;
+    }
+
+    public float getLastConfidence() {
+        return lastConfidence;
+    }
+
+    public boolean isWalkFollowEnabled() {
+        return follower.isFollow();
+    }
 }

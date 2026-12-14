@@ -10323,6 +10323,119 @@ paths:
               schema:
                 type: string
       operationId: blocklyhtml_get
+  /api/autonomy/status:
+    get:
+      tags:
+      - autonomy
+      summary: 取得自主意識／思維模式／人臉辨識／AI 視覺狀態
+      responses:
+        '200':
+          description: Autonomy cortex status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OkWrapper'
+      operationId: autonomyStatus_get
+  /api/autonomy/thinking/set:
+    get:
+      tags:
+      - autonomy
+      summary: 開關「思維模式」(自主行走、聲納避障、細看物品、影相送 AI、邊行邊講)
+      parameters:
+      - name: enabled
+        in: query
+        required: true
+        schema:
+          type: boolean
+      responses:
+        '200':
+          description: Updated autonomy status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OkWrapper'
+      operationId: autonomyThinkingSet_get
+  /api/autonomy/follow/set:
+    get:
+      tags:
+      - autonomy
+      summary: 開關「跟隨人類」(人臉追蹤＋WalkFollower 自動跟行)
+      parameters:
+      - name: enabled
+        in: query
+        required: true
+        schema:
+          type: boolean
+      responses:
+        '200':
+          description: Updated autonomy status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OkWrapper'
+      operationId: autonomyFollowSet_get
+  /api/autonomy/face_recog/set:
+    get:
+      tags:
+      - autonomy
+      summary: 開關「人臉識別」(偵測到人臉即拍＋每 30 秒送 AI 辨識身分)
+      parameters:
+      - name: enabled
+        in: query
+        required: true
+        schema:
+          type: boolean
+      responses:
+        '200':
+          description: Updated autonomy status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OkWrapper'
+      operationId: autonomyFaceRecogSet_get
+  /api/autonomy/photo_ai/set:
+    get:
+      tags:
+      - autonomy
+      summary: 開關「所有相片自動送交 AI 分析」
+      parameters:
+      - name: enabled
+        in: query
+        required: true
+        schema:
+          type: boolean
+      responses:
+        '200':
+          description: Updated autonomy status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OkWrapper'
+      operationId: autonomyPhotoAiSet_get
+  /api/autonomy/analyze_now:
+    get:
+      tags:
+      - autonomy
+      summary: 立即擷取相機畫面並送交 AI 視覺分析
+      parameters:
+      - name: mode
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - general
+          - thinking
+          - face
+          default: general
+      responses:
+        '200':
+          description: Analysis queued
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OkWrapper'
+      operationId: autonomyAnalyzeNow_get
 components:
   parameters:
     TimeoutMs:

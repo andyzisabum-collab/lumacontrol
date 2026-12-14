@@ -28,6 +28,7 @@ let uiLang = localStorage.getItem("ui_lang") || "zh";
 // 為透過屬性（title／placeholder）翻譯。
 const I18N = {
   // -- 導覽列 --
+  nav_autonomy:           { zh: "🧠 智能自主",      en: "🧠 Autonomy" },
   nav_status:             { zh: "📊 狀態",          en: "📊 Status" },
   nav_actions:            { zh: "🕺 動作",          en: "🕺 Actions" },
   nav_servo:              { zh: "⚙️ 舵機",          en: "⚙️ Servo" },
@@ -1100,6 +1101,40 @@ const I18N = {
   xz_ph_ws_url:          { zh: "ws://your-server:8000/xiaozhi/v1/（留空自動）", en: "ws://your-server:8000/xiaozhi/v1/ (leave empty for auto)" },
   xz_ph_device_id:       { zh: "aa:bb:cc:dd:ee:ff（留空自動）", en: "aa:bb:cc:dd:ee:ff (leave empty for auto)" },
   xz_ph_token:           { zh: "Access Token（留空自動）", en: "Access Token (leave empty for auto)" },
+
+  // -- 智能自主 / Thinking Mode / 人臉識別 --
+  autonomy_hero_title:    { zh: "Open Alpha2 · 自主神經中樞", en: "Open Alpha2 · Autonomous Cortex" },
+  autonomy_hero_sub:      { zh: "思維探索、聲納避障、人臉識別 (30s) 與全視覺 AI 意識總控",
+                            en: "Consciousness walking, obstacle avoidance, 30s face ID & live AI vision" },
+  autonomy_pairing_hint:  { zh: "XiaoZhi 尚未配對：請於 xiaozhi.me 輸入配對碼：",
+                            en: "XiaoZhi pairing required — enter code on xiaozhi.me:" },
+  autonomy_sw_thinking_t: { zh: "思維模式 (Thinking Mode)", en: "Thinking Mode" },
+  autonomy_sw_thinking_d: { zh: "自主行走探索、聲納自動避牆、細看環境物品、拍攝並送交 AI 及邊行邊講",
+                            en: "Walks autonomously, avoids walls, inspects objects closely, sends photos to AI & talks" },
+  autonomy_sw_follow_t:   { zh: "跟隨人類 (Follow Human)", en: "Follow Human" },
+  autonomy_sw_follow_d:   { zh: "偵測人臉並協調頭部與雙足步態自動跟隨",
+                            en: "Tracks detected people with head servos and bipedal walking" },
+  autonomy_sw_face_t:     { zh: "人臉識別 (每 30 秒 → AI)", en: "Face Recognition (30s → AI)" },
+  autonomy_sw_face_d:     { zh: "偵測到人臉即拍攝，並每隔 30 秒送交 AI 辨識身分與問候",
+                            en: "Detects faces on camera and sends a photo to AI every 30s to identify who it is" },
+  autonomy_sw_aimic_t:    { zh: "開機 AI 語音＋即時麥克風", en: "Boot AI & Live Mic" },
+  autonomy_sw_aimic_d:    { zh: "開機預設啟用 XiaoZhi AI 與連續 Opus 語音聆聽",
+                            en: "Enabled by default on boot for continuous conversation & vision" },
+  autonomy_sw_photo_t:    { zh: "所有相片自動送交 AI", en: "Send All Photos to AI" },
+  autonomy_sw_photo_d:    { zh: "自動將思維探索、人臉及相機拍攝的每張照片傳送至 AI 解析",
+                            en: "Automatically routes every captured photo through AI vision analysis" },
+  autonomy_thought_h:     { zh: "💭 意識思維與聲納避障", en: "💭 Thought Stream & Navigation" },
+  autonomy_avoid_label:   { zh: "避障轉向次數：", en: "Avoidance turns:" },
+  autonomy_inspect_btn:   { zh: "🔍 細看眼前環境 → AI", en: "🔍 Inspect Surroundings → AI" },
+  autonomy_face_h:        { zh: "🪪 人臉識別 (30 秒週期)", en: "🪪 Face Recognition (30s Loop)" },
+  autonomy_face_scans_l:  { zh: "已送出辨識：", en: "AI face scans:" },
+  autonomy_face_btn:      { zh: "🪪 立即辨識人臉", en: "🪪 Identify Face Now" },
+  autonomy_vision_h:      { zh: "👁️ AI 視覺串流 (All Photos → AI)", en: "👁️ Live AI Vision Stream" },
+  autonomy_vision_cnt_l:  { zh: "已分析相片：", en: "Photos analyzed:" },
+  autonomy_vision_src_l:  { zh: "來源：", en: "Source:" },
+  autonomy_no_photo_yet:  { zh: "等待相機影像…", en: "Awaiting camera capture…" },
+  autonomy_open_cam_btn:  { zh: "📷 開啟相機面板", en: "📷 Open Camera Tab" },
+  autonomy_open_chat_btn: { zh: "🤖 前往小智對話", en: "🤖 Open XiaoZhi Chat" },
 };
 
 /** 查詢目前 uiLang 的翻譯字串，若缺少鍵或語言則退回 zh。用於不屬於靜態
@@ -1220,6 +1255,7 @@ function setUiLanguage(lang) {
   try { if (typeof buildHeadColorPicker === "function") buildHeadColorPicker(); } catch (e) {}
   try { if (typeof buildEyeColorPicker === "function") buildEyeColorPicker(); } catch (e) {}
   try { if (typeof drawSonarChart === "function") drawSonarChart(); } catch (e) {}
+  try { if (typeof autonomyApplyUiLanguage === "function") autonomyApplyUiLanguage(); } catch (e) {}
   // 電池／藍牙狀態字由後端數據拼出，重讀一次就帶住新語言。
   try { if (typeof refreshDeviceInfo === "function") refreshDeviceInfo(); } catch (e) {}
   // Event Log 的 cmd 解釋跟語言重畫（用記住的 raw msg，不重跑 side effects）。

@@ -1,5 +1,6 @@
 package com.open.alpha2;
 
+import android.Manifest;
 import android.app.Activity;
 import android.app.AlarmManager;
 import android.app.PendingIntent;
@@ -10,6 +11,8 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
@@ -20,6 +23,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.Build;
+import android.text.TextUtils;
 import android.util.Log;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -27,8 +31,10 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.widget.Button;
+import android.widget.CompoundButton;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -60,21 +66,24 @@ public class MainActivity extends Activity implements XiaozhiBridge.HostState, G
 
     static final String PREFS_NAME = "robotpanel";
 
-    // 機身狀態頁配色：與 web panel 的 style.css 一致（--bg/--card-bg/--border/--text/
-    // --muted/--accent/--err），令機身畫面與瀏覽器面板看落是同一個產品。
-    private static final int UI_BG = 0xFFF5F7FA;
-    private static final int UI_CARD = 0xFFFFFFFF;
-    private static final int UI_BORDER = 0xFFE2E6EC;
-    private static final int UI_TEXT = 0xFF1C2126;
-    private static final int UI_MUTED = 0xFF6B7280;
-    private static final int UI_ACCENT = 0xFF3B7DFF;
-    private static final int UI_ACCENT_DOWN = 0xFF2563EB;
-    private static final int UI_ERR = 0xFFDC2626;
-    private static final int UI_ERR_BG = 0xFFFEF2F2;
-    private static final int UI_ERR_BORDER = 0xFFFCA5A5;
-    private static final int UI_TOKEN_BG = 0xFFF8FAFC;
-    /** URL 同 password 用同一個字級、同一種字體。 */
-    private static final float UI_VALUE_TEXT_SP = 32f;
+    // Obsidian Cybernetic Cockpit palette (synced with web panel style.css)
+    private static final int UI_BG = 0xFF060A14;
+    private static final int UI_CARD = 0xFF0E1629;
+    private static final int UI_CARD_ALT = 0xFF131D35;
+    private static final int UI_BORDER = 0xFF22304A;
+    private static final int UI_TEXT = 0xFFF8FAFC;
+    private static final int UI_MUTED = 0xFF94A3B8;
+    private static final int UI_ACCENT = 0xFF38BDF8;
+    private static final int UI_ACCENT_DOWN = 0xFF0284C7;
+    private static final int UI_VIOLET = 0xFFA78BFA;
+    private static final int UI_OK = 0xFF34D399;
+    private static final int UI_WARN = 0xFFFBBF24;
+    private static final int UI_ERR = 0xFFF43F5E;
+    private static final int UI_ERR_BG = 0xFF2A121B;
+    private static final int UI_ERR_BORDER = 0xFF9F1239;
+    private static final int UI_TOKEN_BG = 0xFF09101E;
+    private static final float UI_VALUE_TEXT_SP = 24f;
+    private static final int REQ_RUNTIME_PERMS = 0x7201;
 
     // (蹲下站起；停止語義不變，見 actionDirect.stopActionWithRecovery())。
 
@@ -198,6 +207,32 @@ public class MainActivity extends Activity implements XiaozhiBridge.HostState, G
     private WalkCenter walkCenter;
     private PolicyCenter policyCenter;
     private FallRecoveryCenter fallRecoveryCenter;
+    private AutonomyCenter autonomyCenter;
+
+    // Native Obsidian Cockpit live views
+    private TextView nativeAiBadge;
+    private TextView nativeMicBadge;
+    private TextView nativeSonarBadge;
+    private TextView nativePhaseBadge;
+    private Switch nativeThinkingSwitch;
+    private Switch nativeFollowSwitch;
+    private Switch nativeFaceRecogSwitch;
+    private Switch nativePhotoAiSwitch;
+    private Switch nativeAiBootSwitch;
+    private TextView nativeFaceCountdownView;
+    private TextView nativeThoughtView;
+    private TextView nativeFaceIdentityView;
+    private TextView nativeVisionView;
+    private TextView nativeVisionMetaView;
+    private Button nativeInspectBtn;
+    private volatile boolean updatingNativeUi = false;
+    private final Runnable autonomyTickerRunnable = new Runnable() {
+        @Override public void run() {
+            if (isFinishing() || isDestroyed()) return;
+            refreshNativeCockpitUi();
+            mainHandler.postDelayed(this, 1000L);
+        }
+    };
 
     // -- XiaozhiBridge.HostState (宿主縫)：TTS 兩法轉交 SpeechCenter，sonar 四法
     // 轉交 SonarCenter（delegate＋null-guard；MCP 4 tool 經這裡照讀）。 --
@@ -343,7 +378,7 @@ public class MainActivity extends Activity implements XiaozhiBridge.HostState, G
                 }
             }
         }, "LocalServicesInit").start();
-        mainHandler.postDelayed(bootVoiceRunnable, 15000);
+        mainHandler.postDelayed(bootVoiceRunnable, 2000);
         semanticMatcherZh = new SemanticMatcherZh(this);
         semanticMatcherEn = new SemanticMatcherEn(this);
         semanticMatcherEs = new SemanticMatcherEs(this);
@@ -468,11 +503,16 @@ public class MainActivity extends Activity implements XiaozhiBridge.HostState, G
         if (objectTrackCenter != null) {
             try { objectTrackCenter.setFallMonitor(fallRecoveryCenter); } catch (Throwable ignored) {}
         }
+        autonomyCenter = new AutonomyCenter(this, cameraController, cameraApi, walkCenter,
+                faceTrackCenter, colorTrackCenter, objectTrackCenter, sonarCenter,
+                actionDirect, ubxApi, ledCenter, xiaozhiBridge);
+        cameraApi.setAutonomyCenter(autonomyCenter);
         // 低電量兩級鎖的「全部停」動作（DeviceStatus 偵測電量，這裡負責停各個 Center）。
         // 全部 null-guard＋各自 try/catch；在 DeviceStatus 的 worker 線程跑，不是 main thread。
         deviceStatus.setLowBatteryHooks(new DeviceStatus.LowBatteryHooks() {
             @Override public void onMotionLock() {
                 // ≤10%：停追蹤／行路 follower／行路／policy（舵機層已被 MotionLock 擋住，這裡停埋上層迴圈）。
+                if (autonomyCenter != null) { try { autonomyCenter.stopAllMotion(); } catch (Throwable ignored) {} }
                 if (faceTrackCenter != null) { try { faceTrackCenter.stop(); } catch (Throwable ignored) {} }
                 if (colorTrackCenter != null) { try { colorTrackCenter.stop(); } catch (Throwable ignored) {} }
                 if (objectTrackCenter != null) { try { objectTrackCenter.stop(); } catch (Throwable ignored) {} }
@@ -519,6 +559,7 @@ public class MainActivity extends Activity implements XiaozhiBridge.HostState, G
                 cameraApi, audioCenter, ringtoneCenter, micCenter, robot, grammarCenter,
                 ubxPlayer, musicController, localServices, sonarCenter, actionsPackController,
                 apkDownloadController, gamepadCenter, walkCenter, policyCenter, fallRecoveryCenter);
+        apiDispatcher.setAutonomyCenter(autonomyCenter);
         // YouTube Music MCP tool 與面板 HTTP 共用 dispatcher 內嗰個單例 controller。
         xiaozhiBridge.setYouTubeMusic(apiDispatcher.youTubeMusic());
 
@@ -627,7 +668,8 @@ public class MainActivity extends Activity implements XiaozhiBridge.HostState, G
         currentPanelUrl = scheme + "://" + ip + ":" + HttpServer.PORT + "/";
 
         if (Build.VERSION.SDK_INT >= 21) {
-            getWindow().setStatusBarColor(UI_ACCENT);
+            getWindow().setStatusBarColor(UI_BG);
+            getWindow().setNavigationBarColor(UI_BG);
         }
 
         ScrollView scrollView = new ScrollView(this);
@@ -637,27 +679,185 @@ public class MainActivity extends Activity implements XiaozhiBridge.HostState, G
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(UI_BG);
-        root.setPadding(dp(18), dp(18), dp(18), dp(24));
+        root.setPadding(dp(16), dp(16), dp(16), dp(24));
+
+        // ---- Obsidian Cockpit Hero Header ----
+        LinearLayout heroCard = new LinearLayout(this);
+        heroCard.setOrientation(LinearLayout.VERTICAL);
+        heroCard.setBackground(makeRoundedRect(UI_CARD_ALT, UI_ACCENT, 16));
+        heroCard.setPadding(dp(16), dp(14), dp(16), dp(14));
+        LinearLayout.LayoutParams heroLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        heroLp.bottomMargin = dp(12);
+        heroCard.setLayoutParams(heroLp);
+
+        LinearLayout headerTop = new LinearLayout(this);
+        headerTop.setOrientation(LinearLayout.HORIZONTAL);
+        headerTop.setGravity(Gravity.CENTER_VERTICAL);
+
+        LinearLayout titleCol = new LinearLayout(this);
+        titleCol.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams titleColLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        titleCol.setLayoutParams(titleColLp);
 
         TextView titleView = new TextView(this);
-        titleView.setText("Open Alpha2");
-        titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 26);
+        titleView.setText("OPEN ALPHA2 · CORTEX");
+        titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
         titleView.setTextColor(UI_TEXT);
         titleView.setTypeface(Typeface.DEFAULT_BOLD);
-        root.addView(titleView);
+        titleCol.addView(titleView);
 
         TextView subtitleView = new TextView(this);
-        subtitleView.setText("請以同一網絡上的瀏覽器開啟以下網址\n"
-                + "Open this URL in a browser on the same network");
-        subtitleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        subtitleView.setTextColor(UI_MUTED);
-        subtitleView.setLineSpacing(dp(2), 1f);
-        subtitleView.setPadding(0, dp(4), 0, dp(14));
-        root.addView(subtitleView);
+        subtitleView.setText("Autonomous AI Consciousness & Web Telemetry");
+        subtitleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        subtitleView.setTextColor(UI_ACCENT);
+        titleCol.addView(subtitleView);
+        headerTop.addView(titleCol);
+
+        nativePhaseBadge = makeBadge("IDLE", UI_TOKEN_BG, UI_BORDER, UI_MUTED);
+        headerTop.addView(nativePhaseBadge);
+        heroCard.addView(headerTop);
+
+        LinearLayout badgeRow = new LinearLayout(this);
+        badgeRow.setOrientation(LinearLayout.HORIZONTAL);
+        badgeRow.setPadding(0, dp(10), 0, 0);
+        nativeAiBadge = makeBadge("AI: BOOTING", UI_TOKEN_BG, UI_BORDER, UI_WARN);
+        nativeMicBadge = makeBadge("MIC: OFF", UI_TOKEN_BG, UI_BORDER, UI_MUTED);
+        nativeSonarBadge = makeBadge("SONAR: -- cm", UI_TOKEN_BG, UI_BORDER, UI_ACCENT);
+        LinearLayout.LayoutParams b1 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        b1.rightMargin = dp(6);
+        LinearLayout.LayoutParams b2 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        b2.rightMargin = dp(6);
+        LinearLayout.LayoutParams b3 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        badgeRow.addView(nativeAiBadge, b1);
+        badgeRow.addView(nativeMicBadge, b2);
+        badgeRow.addView(nativeSonarBadge, b3);
+        heroCard.addView(badgeRow);
+        root.addView(heroCard);
+
+        // ---- Autonomous Intelligence Switches ----
+        LinearLayout autonomyCard = makeCard();
+        autonomyCard.addView(makeCardLabel("AUTONOMOUS CORTEX CONTROLS"));
+
+        nativeThinkingSwitch = addSwitchRow(autonomyCard,
+                "Thinking Mode (Consciousness)",
+                "Walks autonomously, avoids walls, inspects items, sends photos to AI & talks",
+                UI_ACCENT,
+                new CompoundButton.OnCheckedChangeListener() {
+                    @Override public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
+                        if (updatingNativeUi || autonomyCenter == null) return;
+                        autonomyCenter.setThinkingMode(isChecked);
+                    }
+                });
+
+        nativeFollowSwitch = addSwitchRow(autonomyCard,
+                "Follow Human Mode",
+                "Tracks detected faces with head + bipedal walking",
+                UI_VIOLET,
+                new CompoundButton.OnCheckedChangeListener() {
+                    @Override public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
+                        if (updatingNativeUi || autonomyCenter == null) return;
+                        final boolean target = isChecked;
+                        new Thread(new Runnable() {
+                            @Override public void run() {
+                                final String err = autonomyCenter.setFollowHuman(target);
+                                if (err != null) {
+                                    runOnUiThread(new Runnable() {
+                                        @Override public void run() {
+                                            Toast.makeText(MainActivity.this, err, Toast.LENGTH_SHORT).show();
+                                            refreshNativeCockpitUi();
+                                        }
+                                    });
+                                }
+                            }
+                        }, "NativeFollowToggle").start();
+                    }
+                });
+
+        nativeFaceRecogSwitch = addSwitchRow(autonomyCard,
+                "Face Recognition (Every 30s)",
+                "Detects faces on camera and sends a photo to AI every 30s",
+                UI_OK,
+                new CompoundButton.OnCheckedChangeListener() {
+                    @Override public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
+                        if (updatingNativeUi || autonomyCenter == null) return;
+                        autonomyCenter.setFaceRecognition(isChecked);
+                    }
+                });
+
+        nativeAiBootSwitch = addSwitchRow(autonomyCard,
+                "Xiaozhi AI & Live Mic",
+                "Enabled automatically on boot for voice & vision",
+                UI_ACCENT,
+                new CompoundButton.OnCheckedChangeListener() {
+                    @Override public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
+                        if (updatingNativeUi || xiaozhiBridge == null) return;
+                        if (isChecked) {
+                            xiaozhiBridge.ensureConnectedWithAutoMic("native_switch");
+                        } else if (xiaozhiBridge.isConnected() || xiaozhiBridge.isAutoMode()) {
+                            xiaozhiBridge.toggleConnection();
+                        }
+                        if (autonomyCenter != null) autonomyCenter.publishAutonomyUpdate();
+                        refreshNativeCockpitUi();
+                    }
+                });
+
+        nativePhotoAiSwitch = addSwitchRow(autonomyCard,
+                "Send All Photos to AI",
+                "Routes every manual, autonomous & face snapshot to AI vision",
+                UI_WARN,
+                new CompoundButton.OnCheckedChangeListener() {
+                    @Override public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
+                        if (updatingNativeUi || xiaozhiBridge == null) return;
+                        xiaozhiBridge.getConfig().setAutoAnalyzePhotosEnabled(isChecked);
+                        if (autonomyCenter != null) autonomyCenter.publishAutonomyUpdate();
+                        refreshNativeCockpitUi();
+                    }
+                });
+
+        root.addView(autonomyCard);
+
+        // ---- Live Thought, Face ID & Vision Telemetry Card ----
+        LinearLayout telemetryCard = makeCard();
+        telemetryCard.addView(makeCardLabel("THOUGHT STREAM · FACE ID · AI VISION"));
+
+        nativeThoughtView = makeTelemetryBox("Autonomous cortex ready.");
+        telemetryCard.addView(nativeThoughtView);
+
+        nativeFaceCountdownView = new TextView(this);
+        nativeFaceCountdownView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        nativeFaceCountdownView.setTextColor(UI_OK);
+        nativeFaceCountdownView.setPadding(0, dp(8), 0, dp(4));
+        telemetryCard.addView(nativeFaceCountdownView);
+
+        nativeFaceIdentityView = makeTelemetryBox("Watching for faces (30s interval)...");
+        telemetryCard.addView(nativeFaceIdentityView);
+
+        nativeVisionMetaView = new TextView(this);
+        nativeVisionMetaView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        nativeVisionMetaView.setTextColor(UI_ACCENT);
+        nativeVisionMetaView.setPadding(0, dp(8), 0, dp(4));
+        telemetryCard.addView(nativeVisionMetaView);
+
+        nativeVisionView = makeTelemetryBox("AI vision standby — photos captured will be analyzed here.");
+        telemetryCard.addView(nativeVisionView);
+
+        nativeInspectBtn = makePrimaryButton("Inspect Surroundings -> AI");
+        nativeInspectBtn.setContentDescription("Capture a camera photo and analyze it with AI now");
+        nativeInspectBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                if (autonomyCenter != null) {
+                    autonomyCenter.triggerAnalyzeNow("general");
+                    Toast.makeText(MainActivity.this, "Capturing photo for AI vision...", Toast.LENGTH_SHORT).show();
+                }
+            }
+        });
+        telemetryCard.addView(makeCardActionRow(nativeInspectBtn));
+        root.addView(telemetryCard);
 
         // ---- 面板網址 card：label → 數值 → Copy 掣 ----
         LinearLayout urlCard = makeCard();
-        urlCard.addView(makeCardLabel("面板網址 · PANEL URL"));
+        urlCard.addView(makeCardLabel("WEB COCKPIT URL · 瀏覽器控制面板"));
 
         panelLinkView = new TextView(this);
         panelLinkView.setText(currentPanelUrl);
@@ -665,13 +865,15 @@ public class MainActivity extends Activity implements XiaozhiBridge.HostState, G
         panelLinkView.setTextColor(UI_ACCENT);
         panelLinkView.setTypeface(Typeface.DEFAULT_BOLD);
         panelLinkView.setGravity(Gravity.CENTER);
-        panelLinkView.setPadding(dp(12), dp(16), dp(12), dp(16));
+        panelLinkView.setPadding(dp(12), dp(14), dp(12), dp(14));
         panelLinkView.setBackground(makeRoundedRect(UI_TOKEN_BG, UI_BORDER, 10));
         panelLinkView.setLineSpacing(dp(4), 1f);
+        panelLinkView.setContentDescription("Web control panel URL, tap to copy");
         urlCard.addView(panelLinkView, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        Button copyUrlBtn = makePrimaryButton("複製 / Copy");
+        Button copyUrlBtn = makePrimaryButton("複製網址 / Copy URL");
+        copyUrlBtn.setContentDescription("Copy web control panel URL");
         View.OnClickListener copyAction = new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -703,17 +905,18 @@ public class MainActivity extends Activity implements XiaozhiBridge.HostState, G
         };
 
         LinearLayout authCard = makeCard();
-        authCard.addView(makeCardLabel("面板密碼 · PANEL PASSWORD"));
+        authCard.addView(makeCardLabel("PANEL PASSWORD · 面板認證碼"));
 
         panelAuthView = new TextView(this);
         panelAuthView.setGravity(Gravity.CENTER);
         panelAuthView.setTextSize(TypedValue.COMPLEX_UNIT_SP, UI_VALUE_TEXT_SP);
         panelAuthView.setTypeface(Typeface.DEFAULT_BOLD);
         panelAuthView.setTextColor(UI_ACCENT);
-        panelAuthView.setPadding(dp(12), dp(16), dp(12), dp(16));
+        panelAuthView.setPadding(dp(12), dp(14), dp(12), dp(14));
         panelAuthView.setBackground(makeRoundedRect(UI_TOKEN_BG, UI_BORDER, 10));
         panelAuthView.setLineSpacing(dp(4), 1f);
         panelAuthView.setOnClickListener(copyTokenAction);
+        panelAuthView.setContentDescription("Panel password, tap to copy");
         authCard.addView(panelAuthView, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -726,7 +929,8 @@ public class MainActivity extends Activity implements XiaozhiBridge.HostState, G
         panelAuthHintView.setVisibility(View.GONE);
         authCard.addView(panelAuthHintView);
 
-        panelAuthCopyBtn = makePrimaryButton("複製 / Copy");
+        panelAuthCopyBtn = makePrimaryButton("複製密碼 / Copy Key");
+        panelAuthCopyBtn.setContentDescription("Copy panel password");
         panelAuthCopyBtn.setOnClickListener(copyTokenAction);
         authCard.addView(makeCardActionRow(panelAuthCopyBtn));
 
@@ -738,6 +942,18 @@ public class MainActivity extends Activity implements XiaozhiBridge.HostState, G
         // Theme.Material.Light 預設有 ActionBar；requestWindowFeature(FEATURE_NO_TITLE)
         // 只保證沒有標題，不一定拆走 ActionBar，所以再明確 hide 一次。
         if (getActionBar() != null) getActionBar().hide();
+
+        autonomyCenter.setStateListener(new AutonomyCenter.StateListener() {
+            @Override public void onAutonomyStateChanged() {
+                runOnUiThread(new Runnable() {
+                    @Override public void run() {
+                        refreshNativeCockpitUi();
+                    }
+                });
+            }
+        });
+        refreshNativeCockpitUi();
+        ensureRuntimePermissions();
 
         Log.i(TAG, "Open Alpha2 - reachable at " + scheme + "://" + ip
                 + ":" + HttpServer.PORT + "/ from any browser on the same network");
@@ -1407,7 +1623,11 @@ public class MainActivity extends Activity implements XiaozhiBridge.HostState, G
         }
         // 逐個 null-guard（onCreate 中途炸/早退再 destroy）。
         mainHandler.removeCallbacks(bootVoiceRunnable);
+        mainHandler.removeCallbacks(autonomyTickerRunnable);
         unregisterPanelAuthPrefListener();
+        if (autonomyCenter != null) {
+            try { autonomyCenter.shutdown(); } catch (Throwable ignored) {}
+        }
         if (gestureCenter != null) gestureCenter.shutdown();
         if (gamepadCenter != null) gamepadCenter.shutdown();
         if (ubxPlayer != null) ubxPlayer.stopVoice();
@@ -1497,10 +1717,13 @@ public class MainActivity extends Activity implements XiaozhiBridge.HostState, G
         // Wi-Fi IP 可能喺 pause 期間轉咗而 receiver 冇補到，入返畫面再對一次。
         updatePanelUrlDisplay();
         updatePanelAuthDisplay();
+        mainHandler.removeCallbacks(autonomyTickerRunnable);
+        mainHandler.post(autonomyTickerRunnable);
     }
 
     @Override
     protected void onPause() {
+        mainHandler.removeCallbacks(autonomyTickerRunnable);
         unregisterPanelAuthPrefListener();
         super.onPause();
     }
@@ -1580,10 +1803,208 @@ public class MainActivity extends Activity implements XiaozhiBridge.HostState, G
         return d;
     }
 
+    private TextView makeBadge(String text, int bg, int border, int textColor) {
+        TextView tv = new TextView(this);
+        tv.setText(text);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        tv.setTypeface(Typeface.DEFAULT_BOLD);
+        tv.setTextColor(textColor);
+        tv.setGravity(Gravity.CENTER);
+        tv.setPadding(dp(10), dp(6), dp(10), dp(6));
+        tv.setBackground(makeRoundedRect(bg, border, 999));
+        tv.setSingleLine(true);
+        tv.setEllipsize(TextUtils.TruncateAt.END);
+        return tv;
+    }
+
+    private void styleBadge(TextView tv, String text, int bg, int border, int textColor) {
+        if (tv == null) return;
+        tv.setText(text);
+        tv.setTextColor(textColor);
+        tv.setBackground(makeRoundedRect(bg, border, 999));
+    }
+
+    private TextView makeTelemetryBox(String initialText) {
+        TextView tv = new TextView(this);
+        tv.setText(initialText);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        tv.setTextColor(UI_TEXT);
+        tv.setBackground(makeRoundedRect(UI_TOKEN_BG, UI_BORDER, 10));
+        tv.setPadding(dp(12), dp(10), dp(12), dp(10));
+        tv.setLineSpacing(dp(2), 1f);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tv.setLayoutParams(lp);
+        return tv;
+    }
+
+    private Switch addSwitchRow(LinearLayout parent, String title, String desc, int accentColor,
+            CompoundButton.OnCheckedChangeListener listener) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setMinimumHeight(dp(56));
+        row.setPadding(dp(12), dp(10), dp(12), dp(10));
+        row.setBackground(makeRoundedRect(UI_TOKEN_BG, UI_BORDER, 12));
+        LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rowLp.bottomMargin = dp(8);
+        row.setLayoutParams(rowLp);
+
+        View dot = new View(this);
+        dot.setBackground(makeRoundedRect(accentColor, 0, 4));
+        LinearLayout.LayoutParams dotLp = new LinearLayout.LayoutParams(dp(4), dp(30));
+        dotLp.rightMargin = dp(10);
+        row.addView(dot, dotLp);
+
+        LinearLayout textCol = new LinearLayout(this);
+        textCol.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams colLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        colLp.rightMargin = dp(8);
+        textCol.setLayoutParams(colLp);
+
+        TextView titleTv = new TextView(this);
+        titleTv.setText(title);
+        titleTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        titleTv.setTextColor(UI_TEXT);
+        titleTv.setTypeface(Typeface.DEFAULT_BOLD);
+        textCol.addView(titleTv);
+
+        TextView descTv = new TextView(this);
+        descTv.setText(desc);
+        descTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        descTv.setTextColor(UI_MUTED);
+        textCol.addView(descTv);
+        row.addView(textCol);
+
+        final Switch sw = new Switch(this);
+        sw.setContentDescription(title);
+        sw.setMinimumHeight(dp(48));
+        sw.setMinimumWidth(dp(48));
+        if (Build.VERSION.SDK_INT >= 23) {
+            sw.setThumbTintList(ColorStateList.valueOf(UI_TEXT));
+            sw.setTrackTintList(new ColorStateList(
+                    new int[][]{new int[]{android.R.attr.state_checked}, new int[]{}},
+                    new int[]{accentColor, UI_BORDER}));
+        }
+        sw.setOnCheckedChangeListener(listener);
+        row.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { sw.toggle(); }
+        });
+        row.addView(sw);
+        parent.addView(row);
+        return sw;
+    }
+
+    private void refreshNativeCockpitUi() {
+        if (isFinishing() || isDestroyed()) return;
+        updatingNativeUi = true;
+        try {
+            if (autonomyCenter != null) {
+                if (nativeThinkingSwitch != null) nativeThinkingSwitch.setChecked(autonomyCenter.isThinkingEnabled());
+                if (nativeFollowSwitch != null) nativeFollowSwitch.setChecked(autonomyCenter.isFollowHumanEnabled());
+                if (nativeFaceRecogSwitch != null) nativeFaceRecogSwitch.setChecked(autonomyCenter.isFaceRecogEnabled());
+                if (nativePhaseBadge != null) {
+                    String phase = autonomyCenter.getThinkingPhase();
+                    boolean active = autonomyCenter.isThinkingEnabled();
+                    int c = active ? ("AVOIDING_WALL".equals(phase) ? UI_WARN : UI_ACCENT) : UI_MUTED;
+                    styleBadge(nativePhaseBadge, phase, UI_TOKEN_BG, active ? c : UI_BORDER, c);
+                }
+                if (nativeThoughtView != null) {
+                    nativeThoughtView.setText("Thought: " + autonomyCenter.getLastThought()
+                            + "\nAvoidance turns: " + autonomyCenter.getAvoidanceTurns());
+                }
+                if (nativeFaceCountdownView != null) {
+                    long nextSec = (autonomyCenter.getNextFaceScanInMs() + 999L) / 1000L;
+                    String cd = autonomyCenter.isFaceRecogEnabled()
+                            ? ("FACE ID · Faces: " + autonomyCenter.getLastDetectedFaces()
+                                    + " · Scans: " + autonomyCenter.getFaceScansSent()
+                                    + (nextSec > 0 ? " · Next 30s scan in " + nextSec + "s" : " · Armed"))
+                            : "FACE ID · PAUSED";
+                    nativeFaceCountdownView.setText(cd);
+                    nativeFaceCountdownView.setTextColor(autonomyCenter.isFaceRecogEnabled() ? UI_OK : UI_MUTED);
+                }
+                if (nativeFaceIdentityView != null) {
+                    nativeFaceIdentityView.setText(autonomyCenter.getLastFaceIdentity());
+                }
+            }
+            if (xiaozhiBridge != null) {
+                boolean aiUp = xiaozhiBridge.isConnected();
+                boolean autoUp = xiaozhiBridge.isAutoMode();
+                boolean micUp = xiaozhiBridge.isMicActive();
+                XiaozhiActivationStatus act = xiaozhiBridge.getActivationStatusSnapshot();
+                if (nativeAiBootSwitch != null) nativeAiBootSwitch.setChecked(aiUp || autoUp);
+                if (nativePhotoAiSwitch != null) nativePhotoAiSwitch.setChecked(xiaozhiBridge.getConfig().isAutoAnalyzePhotosEnabled());
+                if (nativeAiBadge != null) {
+                    String st = aiUp ? "AI: ONLINE"
+                            : (act != null && act.activationCode != null && !act.activationCode.isEmpty()
+                                    ? "PAIR: " + act.activationCode : "AI: CONNECTING");
+                    styleBadge(nativeAiBadge, st, UI_TOKEN_BG, aiUp ? UI_OK : UI_WARN, aiUp ? UI_OK : UI_WARN);
+                }
+                if (nativeMicBadge != null) {
+                    styleBadge(nativeMicBadge, micUp ? "MIC: LIVE" : "MIC: STANDBY",
+                            UI_TOKEN_BG, micUp ? UI_ACCENT : UI_BORDER, micUp ? UI_ACCENT : UI_MUTED);
+                }
+                if (nativeVisionMetaView != null) {
+                    nativeVisionMetaView.setText("AI VISION · Photos analyzed: "
+                            + xiaozhiBridge.getTotalAiPhotosAnalyzed()
+                            + (xiaozhiBridge.getLastAiVisionSource().isEmpty() ? ""
+                                    : " · Source: " + xiaozhiBridge.getLastAiVisionSource()));
+                }
+                if (nativeVisionView != null) {
+                    String err = xiaozhiBridge.getLastAiVisionError();
+                    String txt = xiaozhiBridge.getLastAiVisionText();
+                    if (!err.isEmpty()) {
+                        nativeVisionView.setText(err);
+                        nativeVisionView.setTextColor(UI_WARN);
+                    } else if (!txt.isEmpty()) {
+                        nativeVisionView.setText(txt);
+                        nativeVisionView.setTextColor(UI_TEXT);
+                    } else {
+                        nativeVisionView.setText("AI vision ready — all captured photos route to AI.");
+                        nativeVisionView.setTextColor(UI_MUTED);
+                    }
+                }
+            }
+            if (sonarCenter != null && nativeSonarBadge != null) {
+                int cm = sonarCenter.getSonarDistanceCm();
+                int thresh = sonarCenter.getSonarThreshold();
+                boolean close = cm >= 0 && cm <= thresh;
+                styleBadge(nativeSonarBadge,
+                        cm >= 0 ? ("SONAR: " + cm + " cm") : "SONAR: CLEAR",
+                        UI_TOKEN_BG, close ? UI_ERR : UI_BORDER, close ? UI_ERR : UI_ACCENT);
+            }
+        } finally {
+            updatingNativeUi = false;
+        }
+    }
+
+    private void ensureRuntimePermissions() {
+        if (Build.VERSION.SDK_INT < 23) return;
+        boolean needMic = checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED;
+        boolean needCam = checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED;
+        if (needMic && needCam) {
+            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA}, REQ_RUNTIME_PERMS);
+        } else if (needMic) {
+            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_RUNTIME_PERMS);
+        } else if (needCam) {
+            requestPermissions(new String[]{Manifest.permission.CAMERA}, REQ_RUNTIME_PERMS);
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQ_RUNTIME_PERMS && xiaozhiBridge != null) {
+            xiaozhiBridge.maybeBootVoice("permission_granted");
+            refreshNativeCockpitUi();
+        }
+    }
+
     private LinearLayout makeCard() {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackground(makeRoundedRect(UI_CARD, UI_BORDER, 12));
+        card.setBackground(makeRoundedRect(UI_CARD, UI_BORDER, 14));
         card.setPadding(dp(16), dp(14), dp(16), dp(14));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -1595,10 +2016,11 @@ public class MainActivity extends Activity implements XiaozhiBridge.HostState, G
     private TextView makeCardLabel(String text) {
         TextView label = new TextView(this);
         label.setText(text);
-        label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
         label.setTextColor(UI_MUTED);
+        label.setTypeface(Typeface.DEFAULT_BOLD);
         label.setAllCaps(false);
-        label.setPadding(0, 0, 0, dp(6));
+        label.setPadding(0, 0, 0, dp(8));
         return label;
     }
 
@@ -1616,17 +2038,15 @@ public class MainActivity extends Activity implements XiaozhiBridge.HostState, G
         b.setText(text);
         b.setAllCaps(false);
         b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-        b.setTextColor(Color.WHITE);
+        b.setTextColor(0xFF04101E);
         b.setTypeface(Typeface.DEFAULT_BOLD);
         b.setBackground(primaryButtonBackground());
-        b.setMinWidth(0);
-        b.setMinHeight(0);
-        b.setMinimumWidth(0);
-        b.setMinimumHeight(0);
-        b.setPadding(dp(14), dp(8), dp(14), dp(8));
+        b.setMinWidth(dp(48));
+        b.setMinHeight(dp(48));
+        b.setMinimumWidth(dp(48));
+        b.setMinimumHeight(dp(48));
+        b.setPadding(dp(16), dp(10), dp(16), dp(10));
         if (Build.VERSION.SDK_INT >= 21) {
-            // 用自訂 flat background，不要 framework Button 的 tint／升降陰影，
-            // 否則與旁邊的卡片不一致。
             b.setBackgroundTintList(null);
             b.setStateListAnimator(null);
             b.setElevation(0f);
@@ -1637,8 +2057,8 @@ public class MainActivity extends Activity implements XiaozhiBridge.HostState, G
     private Drawable primaryButtonBackground() {
         StateListDrawable states = new StateListDrawable();
         states.addState(new int[]{android.R.attr.state_pressed},
-                makeRoundedRect(UI_ACCENT_DOWN, 0, 8));
-        states.addState(new int[]{}, makeRoundedRect(UI_ACCENT, 0, 8));
+                makeRoundedRect(UI_ACCENT_DOWN, 0, 10));
+        states.addState(new int[]{}, makeRoundedRect(UI_ACCENT, 0, 10));
         return states;
     }
 

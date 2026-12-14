@@ -277,6 +277,38 @@ const Alpha2Api = (function() {
     return api('audio/youtube/suggest', params);
   }
 
+  // ── autonomy ──────────────────────────────────────────────
+  function autonomyAnalyzeNow(params) {
+    if (params && params.mode != null) assertEnum(params.mode, ['general', 'thinking', 'face'], 'mode');
+    // 立即擷取相機畫面並送交 AI 視覺分析
+    return api('autonomy/analyze_now', params);
+  }
+
+  function autonomyFaceRecogSet(params) {
+    // 開關「人臉識別」(偵測到人臉即拍＋每 30 秒送 AI 辨識身分)
+    return api('autonomy/face_recog/set', params);
+  }
+
+  function autonomyFollowSet(params) {
+    // 開關「跟隨人類」(人臉追蹤＋WalkFollower 自動跟行)
+    return api('autonomy/follow/set', params);
+  }
+
+  function autonomyPhotoAiSet(params) {
+    // 開關「所有相片自動送交 AI 分析」
+    return api('autonomy/photo_ai/set', params);
+  }
+
+  function autonomyStatus(params) {
+    // 取得自主意識／思維模式／人臉辨識／AI 視覺狀態
+    return api('autonomy/status', params);
+  }
+
+  function autonomyThinkingSet(params) {
+    // 開關「思維模式」(自主行走、聲納避障、細看物品、影相送 AI、邊行邊講)
+    return api('autonomy/thinking/set', params);
+  }
+
   // ── camera ──────────────────────────────────────────────
   function cameraFps(params) {
     // 查詢相機 FPS 與是否串流中
@@ -1608,6 +1640,12 @@ const Alpha2Api = (function() {
     audioYoutubeStatus,
     audioYoutubeStop,
     audioYoutubeSuggest,
+    autonomyAnalyzeNow,
+    autonomyFaceRecogSet,
+    autonomyFollowSet,
+    autonomyPhotoAiSet,
+    autonomyStatus,
+    autonomyThinkingSet,
     cameraFps,
     cameraInfo,
     cameraPhoto,

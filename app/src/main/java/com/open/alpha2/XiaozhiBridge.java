@@ -1,13 +1,17 @@
 package com.open.alpha2;
 
 import android.content.Context;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.Handler;
+import android.util.Base64;
 import android.util.Log;
 
 import com.ubtechinc.alpha.hardware.HardwareDirectManager;
 
+import java.io.ByteArrayOutputStream;
 import java.util.Map;
 
 /**
@@ -147,6 +151,22 @@ public final class XiaozhiBridge {
     /** PIR 入口用：連線才值得送 detect text。 */
     public boolean isConnected() {
         return xiaozhiClient != null && xiaozhiClient.isOpen();
+    }
+
+    public XiaozhiConfig getConfig() {
+        return xiaozhiConfig;
+    }
+
+    public boolean isAutoMode() {
+        return xiaozhiAutoMode.get();
+    }
+
+    public boolean isMicActive() {
+        return xiaozhiAudioController.isCapturing();
+    }
+
+    public XiaozhiActivationStatus getActivationStatusSnapshot() {
+        return xiaozhiActivationStatus.get();
     }
 
     /** 與 MainActivity.releaseMicForAudioIo() 一字不差的副本 (speech_SetMIC(true) +
@@ -1255,10 +1275,41 @@ public final class XiaozhiBridge {
      */
     public void maybeAutoConnect(String why) {
         if (!xiaozhiConfig.isAutoConnectEnabled()) return;
-        if (xiaozhiClient == null || xiaozhiClient.isOpen()) return;
+        if (xiaozhiClient == null) return;
+        xiaozhiAutoMode.set(true);
+        if (xiaozhiClient.isOpen()) {
+            if (!xiaozhiAudioController.isCapturing() && (vosk == null || !vosk.isListening())) {
+                new Thread(new Runnable() {
+                    @Override public void run() {
+                        startXiaozhiMic();
+                    }
+                }, "XiaozhiAutoMicResume").start();
+            }
+            return;
+        }
         if (!xiaozhiActivationInFlight.compareAndSet(false, true)) return;
-        Log.i(TAG, "xiaozhi auto-connect (" + why + ")");
+        Log.i(TAG, "xiaozhi auto-connect + auto-mic (" + why + ")");
         launchActivationFlow("XiaozhiAutoConnect", null);
+    }
+
+    /** Ensure AI + continuous mic are started immediately (from native UI / API). */
+    public void ensureConnectedWithAutoMic(String why) {
+        if (xiaozhiClient == null) return;
+        xiaozhiAutoMode.set(true);
+        if (xiaozhiClient.isOpen()) {
+            if (!xiaozhiAudioController.isCapturing()) {
+                new Thread(new Runnable() {
+                    @Override public void run() {
+                        startXiaozhiMic();
+                    }
+                }, "XiaozhiEnsureMic").start();
+            }
+            return;
+        }
+        if (xiaozhiActivationInFlight.compareAndSet(false, true)) {
+            Log.i(TAG, "xiaozhi connect + mic (" + why + ")");
+            launchActivationFlow("XiaozhiEnsureConnect", null);
+        }
     }
 
     /** 小智常開開啟時, WebSocket 意外斷線 (見 XiaozhiClient.DisconnectListener)
@@ -1580,6 +1631,195 @@ public final class XiaozhiBridge {
         return result;
     }
 
+    public static final class VisionAnalysisResult {
+        public final boolean ok;
+        public final boolean sentViaVision;
+        public final String text;
+        public final String error;
+        public final String thumbBase64;
+        public final String source;
+        public final long timestampMs;
+
+        VisionAnalysisResult(boolean ok, boolean sentViaVision, String text, String error,
+                String thumbBase64, String source, long timestampMs) {
+            this.ok = ok;
+            this.sentViaVision = sentViaVision;
+            this.text = text;
+            this.error = error;
+            this.thumbBase64 = thumbBase64;
+            this.source = source;
+            this.timestampMs = timestampMs;
+        }
+    }
+
+    private volatile String lastAiVisionText = "";
+    private volatile String lastAiVisionError = "";
+    private volatile String lastAiVisionThumbB64 = "";
+    private volatile String lastAiVisionSource = "";
+    private volatile long lastAiVisionAtMs = 0L;
+    private final java.util.concurrent.atomic.AtomicInteger totalAiPhotosAnalyzed =
+            new java.util.concurrent.atomic.AtomicInteger(0);
+
+    public String getLastAiVisionText() { return lastAiVisionText; }
+    public String getLastAiVisionError() { return lastAiVisionError; }
+    public String getLastAiVisionThumbB64() { return lastAiVisionThumbB64; }
+    public String getLastAiVisionSource() { return lastAiVisionSource; }
+    public long getLastAiVisionAtMs() { return lastAiVisionAtMs; }
+    public int getTotalAiPhotosAnalyzed() { return totalAiPhotosAnalyzed.get(); }
+
+    /** Downscales JPEG safely to maxEdge pixels for fast upload or thumbnail preview. */
+    public static byte[] resizeJpegMaxEdge(byte[] jpeg, int maxEdge, int quality) {
+        if (jpeg == null || jpeg.length == 0) return jpeg;
+        try {
+            BitmapFactory.Options bounds = new BitmapFactory.Options();
+            bounds.inJustDecodeBounds = true;
+            BitmapFactory.decodeByteArray(jpeg, 0, jpeg.length, bounds);
+            int w = bounds.outWidth;
+            int h = bounds.outHeight;
+            if (w <= 0 || h <= 0) return jpeg;
+            if (w <= maxEdge && h <= maxEdge && quality >= 80) return jpeg;
+            int sample = 1;
+            while ((w / (sample * 2)) >= maxEdge || (h / (sample * 2)) >= maxEdge) {
+                sample *= 2;
+            }
+            BitmapFactory.Options opts = new BitmapFactory.Options();
+            opts.inSampleSize = sample;
+            Bitmap bmp = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.length, opts);
+            if (bmp == null) return jpeg;
+            try {
+                int bw = bmp.getWidth();
+                int bh = bmp.getHeight();
+                if (bw > maxEdge || bh > maxEdge) {
+                    float scale = Math.min((float) maxEdge / bw, (float) maxEdge / bh);
+                    int nw = Math.max(2, Math.round(bw * scale));
+                    int nh = Math.max(2, Math.round(bh * scale));
+                    Bitmap scaled = Bitmap.createScaledBitmap(bmp, nw, nh, true);
+                    if (scaled != null && scaled != bmp) {
+                        bmp.recycle();
+                        bmp = scaled;
+                    }
+                }
+                ByteArrayOutputStream out = new ByteArrayOutputStream();
+                bmp.compress(Bitmap.CompressFormat.JPEG, quality, out);
+                return out.toByteArray();
+            } finally {
+                try { bmp.recycle(); } catch (Throwable ignore) {}
+            }
+        } catch (Throwable t) {
+            return jpeg;
+        }
+    }
+
+    private static String extractVisionText(String resp) {
+        if (resp == null || resp.isEmpty()) return "";
+        try {
+            org.json.JSONObject obj = new org.json.JSONObject(resp);
+            String t = obj.optString("text", "");
+            if (t.isEmpty()) t = obj.optString("description", "");
+            if (t.isEmpty()) t = obj.optString("result", "");
+            if (t.isEmpty()) t = obj.optString("message", "");
+            if (!t.isEmpty()) return t;
+        } catch (org.json.JSONException ignored) {
+        }
+        return resp;
+    }
+
+    /** Speaks autonomy thoughts/vision observations cleanly via Android TTS (mouth LED synced). */
+    public boolean speakAutonomyText(String text) {
+        if (text == null || text.trim().isEmpty()) return false;
+        if (ttsCenter == null || !ttsCenter.isReady()) return false;
+        if (hostState != null && hostState.isRobotTtsSpeaking()) return false;
+        awaitTtsGap();
+        LedCenter.startMouthLedForTts();
+        boolean ok = ttsCenter.speakAndroidTts(text.trim(), java.util.Locale.ENGLISH);
+        if (!ok) {
+            LedCenter.stopMouthLedForTts();
+        }
+        return ok;
+    }
+
+    /** Sends a JPEG photo directly to Xiaozhi AI vision pipeline and publishes result to UI. */
+    public VisionAnalysisResult analyzePhotoWithAi(byte[] jpeg, String question,
+            String sourceTag, boolean speakResult) {
+        long now = System.currentTimeMillis();
+        String src = (sourceTag == null || sourceTag.isEmpty()) ? "camera" : sourceTag;
+        if (jpeg == null || jpeg.length == 0) {
+            return new VisionAnalysisResult(false, false, "", "empty photo data", "", src, now);
+        }
+        byte[] uploadJpeg = resizeJpegMaxEdge(jpeg, 640, 78);
+        byte[] thumbJpeg = resizeJpegMaxEdge(uploadJpeg, 220, 68);
+        String thumbB64 = Base64.encodeToString(thumbJpeg, Base64.NO_WRAP);
+        synchronized (photoLock) {
+            lastPhotoJpeg = uploadJpeg;
+            lastPhotoAtMs = now;
+        }
+        lastAiVisionThumbB64 = thumbB64;
+        lastAiVisionSource = src;
+        lastAiVisionAtMs = now;
+
+        String url = xiaozhiClient != null ? xiaozhiClient.getVisionUrl() : null;
+        String prompt = (question == null || question.trim().isEmpty())
+                ? "Describe clearly what you see in front of the robot." : question.trim();
+
+        if (url != null && !url.isEmpty()) {
+            String token = xiaozhiClient.getVisionToken();
+            String deviceId = xiaozhiClient.getDeviceId();
+            String clientId = xiaozhiClient.getClientId();
+            try {
+                String resp = postPhotoToVision(url, token, deviceId, clientId, uploadJpeg, prompt);
+                String text = extractVisionText(resp).trim();
+                lastAiVisionText = text;
+                lastAiVisionError = "";
+                lastVisionResponse = resp;
+                totalAiPhotosAnalyzed.incrementAndGet();
+                publishVisionEvent(true, src, text, "", thumbB64, now);
+                if (speakResult && !text.isEmpty()) {
+                    speakAutonomyText(text);
+                }
+                return new VisionAnalysisResult(true, true, text, "", thumbB64, src, now);
+            } catch (Exception e) {
+                String err = "Vision upload failed: " + e.getMessage();
+                lastAiVisionError = err;
+                publishVisionEvent(false, src, "", err, thumbB64, now);
+                return new VisionAnalysisResult(false, false, "", err, thumbB64, src, now);
+            }
+        }
+
+        // No cloud vision URL yet: report authentic real status and notify WS session if open.
+        String reason;
+        if (xiaozhiClient != null && xiaozhiClient.isOpen()) {
+            try {
+                xiaozhiClient.sendListenDetectText("[Camera snapshot from " + src + "] " + prompt);
+            } catch (Throwable ignored) {}
+            reason = "Xiaozhi connected without cloud vision URL (server did not advertise capabilities.vision) — photo queued (" + uploadJpeg.length + "B).";
+        } else {
+            XiaozhiActivationStatus st = xiaozhiActivationStatus.get();
+            if (st != null && st.activationCode != null && !st.activationCode.isEmpty()) {
+                reason = "Awaiting Xiaozhi AI activation code " + st.activationCode + " at xiaozhi.me — photo captured (" + uploadJpeg.length + "B).";
+            } else {
+                reason = "Xiaozhi AI not connected yet (" + (st != null ? st.stageJson() : "idle") + ") — photo captured (" + uploadJpeg.length + "B).";
+            }
+        }
+        lastAiVisionError = reason;
+        publishVisionEvent(false, src, "", reason, thumbB64, now);
+        return new VisionAnalysisResult(false, false, "", reason, thumbB64, src, now);
+    }
+
+    private void publishVisionEvent(boolean ok, String source, String text, String error,
+            String thumbB64, long ts) {
+        try {
+            org.json.JSONObject ev = new org.json.JSONObject();
+            ev.put("ok", ok);
+            ev.put("source", source);
+            ev.put("text", text != null ? text : "");
+            ev.put("error", error != null ? error : "");
+            ev.put("thumbBase64", thumbB64 != null ? thumbB64 : "");
+            ev.put("timestampMs", ts);
+            ev.put("count", totalAiPhotosAnalyzed.get());
+            EventBus.get().publish("ai_vision", ev.toString());
+        } catch (Throwable ignored) {}
+    }
+
     /** 有 vision URL 就 POST 上去 (對照 esp32_camera.cc Explain)，成功回 server
      *  段 response text ({"success":true,"uuid":"...","message":"..."}，
      *  成段照傳回給 LLM，它再經 image_to_text 握手完成後就會描述)。沒有 URL /
@@ -1601,6 +1841,16 @@ public final class XiaozhiBridge {
                 Log.w("XiaozhiVision", "vision 上傳回空，跌返 inline");
                 return null;
             }
+            byte[] thumbJpeg = resizeJpegMaxEdge(jpeg, 220, 68);
+            String thumbB64 = Base64.encodeToString(thumbJpeg, Base64.NO_WRAP);
+            String text = extractVisionText(resp).trim();
+            lastAiVisionText = text;
+            lastAiVisionError = "";
+            lastAiVisionThumbB64 = thumbB64;
+            lastAiVisionSource = "mcp_take_photo";
+            lastAiVisionAtMs = System.currentTimeMillis();
+            totalAiPhotosAnalyzed.incrementAndGet();
+            publishVisionEvent(true, "mcp_take_photo", text, "", thumbB64, lastAiVisionAtMs);
             Log.i("XiaozhiVision", "vision 上傳成功 (" + jpeg.length + "B -> "
                     + resp.length() + " chars)");
             return resp;

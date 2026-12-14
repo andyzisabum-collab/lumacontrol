@@ -4369,6 +4369,12 @@ paths:
           maximum: 3120
           default: 3120
         description: sensor picture 最大高度 3120 (最大 picture 尺寸)
+      - name: base64
+        in: query
+        schema:
+          type: boolean
+          default: true
+        description: false＝只存檔，不回傳 jpegBase64（網頁影相後唔再 preview 時用，省頻寬／記憶體）
       - $ref: '#/components/parameters/PanelToken'
       responses:
         '401':
@@ -4378,7 +4384,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/OkWrapper'
         '200':
-          description: 路徑與 base64
+          description: 路徑與 base64（base64=false 時冇 jpegBase64）
           content:
             application/json:
               schema:
@@ -4401,8 +4407,8 @@ paths:
     get:
       tags:
       - camera
-      summary: 列出相簿相片 (/sdcard/DCIM/Alpha2)
-      description: 只列資料夾直接底下嘅 .jpg，按修改時間新→舊；用 limit／offset 分頁。縮圖同原圖要逐張用 /api/camera/photo 攞。
+      summary: 列出相簿相片／影片 (/sdcard/DCIM/Alpha2)
+      description: 只列資料夾直接底下嘅 .jpg／.mp4，按修改時間新→舊；用 limit／offset 分頁。jpg 縮圖同原圖逐張用 /api/camera/photo 攞；mp4 用 /stream/album 播放。
       parameters:
       - name: limit
         in: query
@@ -4438,7 +4444,7 @@ paths:
                   properties:
                     total:
                       type: integer
-                      description: 相簿總張數
+                      description: 相簿總檔案數（jpg＋mp4）
                     offset:
                       type: integer
                     photos:
@@ -4448,6 +4454,9 @@ paths:
                         properties:
                           name:
                             type: string
+                          kind:
+                            type: string
+                            enum: [photo, video]
                           size:
                             type: integer
                             description: 位元組
@@ -4510,8 +4519,8 @@ paths:
     get:
       tags:
       - camera
-      summary: 刪除相簿內一張相片
-      description: 永久刪除（冇得復原）。檔名要完全相同（唔做模糊比對）；只會刪相簿資料夾直接底下嘅 .jpg。
+      summary: 刪除相簿內一張相片或影片
+      description: 永久刪除（冇得復原）。檔名要完全相同（唔做模糊比對）；只會刪相簿資料夾直接底下嘅 .jpg／.mp4。
       parameters:
       - name: name
         in: query
@@ -10174,6 +10183,60 @@ paths:
               schema:
                 type: string
       operationId: streamCamera_get
+  /stream/album:
+    get:
+      tags:
+      - stream
+      summary: 相簿檔案串流 (jpg／mp4，支援 HTTP Range)
+      description: 播放 `/sdcard/DCIM/Alpha2` 內嘅 mp4／下載檔案。`name` 要同 `/api/camera/photos`
+        回傳完全一樣；支援 `Range: bytes=...`（回 206），瀏覽器可以 seek。面板 token 啟用後要認證
+        （`<video>` 設不到 header，用 `?panel_token=` query；缺／錯回 401）。
+      parameters:
+      - name: name
+        in: query
+        required: true
+        schema:
+          type: string
+        description: 現有檔名（含副檔名，要完全相同）
+      - $ref: '#/components/parameters/PanelToken'
+      responses:
+        '200':
+          description: 完整檔案
+          content:
+            video/mp4:
+              schema:
+                type: string
+                format: binary
+            image/jpeg:
+              schema:
+                type: string
+                format: binary
+        '206':
+          description: Range 部分內容（Content-Range 回傳實際範圍）
+          content:
+            video/mp4:
+              schema:
+                type: string
+                format: binary
+        '401':
+          description: 面板 token 缺／錯（僅啟用後）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OkWrapper'
+        '404':
+          description: 檔案不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OkWrapper'
+        '416':
+          description: Range 無法滿足（Content-Range: bytes */total）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OkWrapper'
+      operationId: streamAlbum_get
   /stream/mic:
     get:
       tags:
@@ -10260,6 +10323,119 @@ paths:
               schema:
                 type: string
       operationId: blocklyhtml_get
+  /api/autonomy/status:
+    get:
+      tags:
+      - autonomy
+      summary: 取得自主意識／思維模式／人臉辨識／AI 視覺狀態
+      responses:
+        '200':
+          description: Autonomy cortex status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OkWrapper'
+      operationId: autonomyStatus_get
+  /api/autonomy/thinking/set:
+    get:
+      tags:
+      - autonomy
+      summary: 開關「思維模式」(自主行走、聲納避障、細看物品、影相送 AI、邊行邊講)
+      parameters:
+      - name: enabled
+        in: query
+        required: true
+        schema:
+          type: boolean
+      responses:
+        '200':
+          description: Updated autonomy status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OkWrapper'
+      operationId: autonomyThinkingSet_get
+  /api/autonomy/follow/set:
+    get:
+      tags:
+      - autonomy
+      summary: 開關「跟隨人類」(人臉追蹤＋WalkFollower 自動跟行)
+      parameters:
+      - name: enabled
+        in: query
+        required: true
+        schema:
+          type: boolean
+      responses:
+        '200':
+          description: Updated autonomy status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OkWrapper'
+      operationId: autonomyFollowSet_get
+  /api/autonomy/face_recog/set:
+    get:
+      tags:
+      - autonomy
+      summary: 開關「人臉識別」(偵測到人臉即拍＋每 30 秒送 AI 辨識身分)
+      parameters:
+      - name: enabled
+        in: query
+        required: true
+        schema:
+          type: boolean
+      responses:
+        '200':
+          description: Updated autonomy status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OkWrapper'
+      operationId: autonomyFaceRecogSet_get
+  /api/autonomy/photo_ai/set:
+    get:
+      tags:
+      - autonomy
+      summary: 開關「所有相片自動送交 AI 分析」
+      parameters:
+      - name: enabled
+        in: query
+        required: true
+        schema:
+          type: boolean
+      responses:
+        '200':
+          description: Updated autonomy status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OkWrapper'
+      operationId: autonomyPhotoAiSet_get
+  /api/autonomy/analyze_now:
+    get:
+      tags:
+      - autonomy
+      summary: 立即擷取相機畫面並送交 AI 視覺分析
+      parameters:
+      - name: mode
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - general
+          - thinking
+          - face
+          default: general
+      responses:
+        '200':
+          description: Analysis queued
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OkWrapper'
+      operationId: autonomyAnalyzeNow_get
 components:
   parameters:
     TimeoutMs:
