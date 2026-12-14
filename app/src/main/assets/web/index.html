@@ -8,24 +8,6 @@
 </head>
 <body class="has-log-dock">
 
-<!-- 面板鎖屏浮層：auth 啟用＋未解鎖時由 panelLockCheck() 打開（加 .open），蓋住
-     整個面板不顯示內容；浮層解鎖成功即記住 token＋reload。預設收起（display:none），
-     停用認證時永遠不出現，預設行為零影響。 -->
-<div id="panelLockOverlay">
-  <div class="panel-lock-card">
-    <h2>🔐 面板已鎖定 / Panel Locked</h2>
-    <p class="hint">認證已啟用，輸入 Token 解鎖先會顯示面板。<br>Auth is enabled — enter the token to show the panel.</p>
-    <div class="row">
-      <input id="panelLockInput" type="password" autocomplete="off" style="flex:1"
-             placeholder="Token（8–64 字元英數/-/_）/ Token (8–64 chars A-Za-z0-9/-/_)"
-             onkeydown="if(event.key==='Enter')panelLockUnlock()">
-      <button class="secondary" onclick="togglePwVisibility('panelLockInput', this)" title="顯示輸入 / Show input">👁️</button>
-      <button onclick="panelLockUnlock()">解鎖 / Unlock</button>
-    </div>
-    <p id="panelLockMsg" class="hint"></p>
-  </div>
-</div>
-
 <div id="errorBanner" class="error-banner"></div>
 
 <nav class="tab-bar" id="navAlpha2" data-backend-nav="alpha2">
@@ -411,10 +393,17 @@
                 data-i18n="walk_card_hold_back">按住向後行</button>
         <span id="walkState" class="hint"></span>
       </div>
-      <div class="row" style="align-items:center">
+      <div class="row" style="align-items:center;justify-content:space-between;flex-wrap:wrap">
         <label><span data-i18n="walk_card_speed">速度</span>
           <input type="range" id="walkSpeed" min="1" max="2" step="0.1" value="1" style="vertical-align:middle">
           <span id="walkSpeedVal">1.0x</span></label>
+        <label class="switch-label" data-i18n-title="walk_improved_desc">
+          <span data-i18n="walk_improved_label">Improved Walking</span>
+          <span class="toggle-switch">
+            <input type="checkbox" id="walkImprovedCardToggle" onchange="walkImprovedToggleChange(this.checked)">
+            <span class="toggle-track"></span>
+          </span>
+        </label>
       </div>
     </section>
   </div>
@@ -1336,38 +1325,19 @@
        高風險操作（直寫 chest EEPROM），預設收起，要開關展開後顯示；
        每次入頁預設關閉，不記狀態（見 uuidCardToggle()）。 -->
   <div id="tab-advanced" class="tab-page">
-    <!-- 面板 token 認證（預設啟用：首次啟動由機械人自動生成並顯示在機身畫面）：
-         啟用後整個面板上鎖（全部 /api/*＋/upload/* 要帶 token；僅 auth/*＋靜態頁＋
-         ws/stream 開放），其他分頁＋Blockly 照跟同一個 token（localStorage，與 browser
-         通用）。按鈕語意：未啟用＝「啟用」，已啟用＝「解鎖」，關閉認證＝「停用」。
-         後端見 PanelAuth＋system/auth/*，前端 token 自動帶見 app-core.js
-         withPanelToken（blockly-page.js 獨立一份）。這張卡預設收起，用開關
-         展開後顯示詳情（與 UUID 卡一致，每次入頁預設關閉，不記狀態）。 -->
-    <section class="card">
+    <section class="card" id="walkImprovedCard">
       <div class="row" style="justify-content:space-between;align-items:center">
-        <h2 style="margin:0" data-i18n="panel_auth_heading">🔐 面板認證</h2>
+        <h2 style="margin:0" data-i18n="walk_improved_heading">🧪 Improved Walking (Experimental)</h2>
         <label class="switch-label">
+          <span data-i18n="walk_improved_label">Improved Walking</span>
           <span class="toggle-switch">
-            <input type="checkbox" id="panelAuthCardEnabled" onchange="panelAuthCardToggle()">
+            <input type="checkbox" id="walkImprovedToggle" onchange="walkImprovedToggleChange(this.checked)">
             <span class="toggle-track"></span>
           </span>
         </label>
       </div>
-      <p id="panelAuthDisabledHint" class="hint" data-i18n="panel_auth_card_disabled_hint">開啟只會展開設定，不代表啟用／停用</p>
-      <div id="panelAuthCardBody" style="display:none">
-      <p class="hint" data-i18n="panel_auth_hint">預設已啟用：首次啟動時機械人會自動產生 token 並顯示在機身畫面。啟用後，整個面板（全部 API＋上載，含其他分頁）都要帶 token。未啟用時輸入新 token 按「啟用」；已啟用時輸入目前 token 按「解鎖」；按「停用」即關閉認證（未解鎖就先輸入目前 token）。要換 token：先停用，再用新 token 啟用。Token 記在瀏覽器，同一個面板地址跨 tab 共用。</p>
-      <div class="row">
-        <span id="panelAuthStatus" class="hint">-</span>
-      </div>
-      <div class="row">
-        <input id="panelAuthInput" type="password" autocomplete="off" style="flex:1"
-               placeholder="新 token（8–64 字元英數/-/_）" data-i18n="panel_auth_token_placeholder" data-i18n-attr="placeholder">
-        <button class="secondary" onclick="togglePwVisibility('panelAuthInput', this)" title="顯示輸入" data-i18n="panel_pw_show" data-i18n-attr="title">👁️</button>
-        <button id="panelAuthAction" onclick="panelAuthSet()" data-i18n="panel_auth_enable_btn">啟用</button>
-        <button class="danger-btn" onclick="panelAuthClear()" data-i18n="panel_auth_clear_btn">停用</button>
-      </div>
-      <p id="panelAuthMsg" class="hint"></p>
-      </div>
+      <p class="hint" data-i18n="walk_improved_desc">直接控制 20 軸舵機的實時 3D IK 步行模式：微曲膝降低重心、雙臂自然下垂微擺、柔和移重心並保持腳底貼地，前後行均支援。</p>
+      <p id="walkImprovedStatus" class="hint" data-i18n="walk_improved_off" style="margin-bottom:0">已停用（目前使用預設 .ubx 步態）</p>
     </section>
 
     <!-- 開機語音模式三選一：先用開關展開內容，radio 3 選 1（off／開機連小智／開機用 Vosk），
@@ -1887,15 +1857,15 @@
        3. 中間檔案之間沒有排序依賴（function hoisting），保持原 section 順序方便對照。
      尾段 inline <script> 會覆寫 window.onAccelSample，假設 app-accel.js 已定義原本版本——
      所以全部 <script src> 一定要行完才到那個 inline script。 -->
-<script src="app-core.js?v=20261213a"></script>
-<script src="api-client.js?v=20261213a"></script>
+<script src="app-core.js?v=20261213b"></script>
+<script src="api-client.js?v=20261213b"></script>
 <script src="app-status.js?v=20261207b"></script>
 <script src="app-actions.js?v=20261117a"></script>
 <script src="app-speech.js?v=20261117a"></script>
 <script src="app-vosk.js?v=20261001a"></script>
 <script src="app-servo.js?v=20261025b"></script>
 <script src="app-ik.js?v=20261031a"></script>
-<script src="app-gamepad.js?v=20261207a"></script>
+<script src="app-gamepad.js?v=20261213b"></script>
 <script src="app-led.js?v=20261117a"></script>
 <script src="app-camera.js?v=20261212b"></script>
 <script src="app-xiaozhi.js?v=20261017a"></script>

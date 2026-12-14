@@ -98,44 +98,23 @@ public final class PanelAuth {
     public static synchronized boolean ensureInitialized(Context ctx) {
         try {
             SharedPreferences p = prefs(ctx);
-            if (p.getBoolean(PREF_PANEL_AUTH_INIT, false)) return true;
-            String existing = p.getString(PREF_PANEL_TOKEN, "");
-            SharedPreferences.Editor ed = p.edit();
-            boolean generated = PanelToken.needsAutoEnable(false, existing);
-            if (generated) {
-                ed.putString(PREF_PANEL_TOKEN, PanelToken.generate(new java.security.SecureRandom()));
+            if (p.contains(PREF_PANEL_TOKEN) || p.contains(PREF_PANEL_AUTH_INIT)) {
+                p.edit().remove(PREF_PANEL_TOKEN).remove(PREF_PANEL_AUTH_INIT).apply();
             }
-            ed.putBoolean(PREF_PANEL_AUTH_INIT, true);
-            if (!ed.commit()) {
-                Log.w("PanelAuth", "ensureInitialized: commit failed, panel auth state unchanged");
-                return false;
-            }
-            Log.i("PanelAuth", generated ? "panel token auto-generated (shown on device screen)"
-                    : "panel token already set, kept");
             return true;
         } catch (Exception e) {
             Log.w("PanelAuth", "ensureInitialized failed: " + e.getMessage());
-            return false;
+            return true;
         }
     }
 
-    /** 機身畫面顯示用：現在的 token，沒有（停用）或讀不到回空字串。不要 log。 */
+    /** Panel password disabled: always empty. */
     public static String currentTokenOrEmpty(Context ctx) {
-        try {
-            String s = prefs(ctx).getString(PREF_PANEL_TOKEN, "");
-            return s == null ? "" : s;
-        } catch (Exception e) {
-            return "";
-        }
+        return "";
     }
 
     public static boolean isEnabled(Context ctx) {
-        try {
-            String s = prefs(ctx).getString(PREF_PANEL_TOKEN, "");
-            return s != null && !s.isEmpty();
-        } catch (Exception e) {
-            return false;
-        }
+        return false;
     }
 
     /**
@@ -199,37 +178,9 @@ public final class PanelAuth {
      * 缺 token 與錯 token 分兩句，方便前端分「未解鎖」與「解錯」。
      * Header 與 query 同時有但不同值即 401（fail closed，防混淆）。
      */
+    /** Panel password disabled: always allow open access. */
     public static HttpServer.ApiResponse requireAuth(Context ctx, Map<String, String> query,
             Map<String, String> headers) {
-        String stored;
-        try {
-            stored = prefs(ctx).getString(PREF_PANEL_TOKEN, "");
-        } catch (Exception e) {
-            // 讀不到 token 狀態：fail-closed。若當成「未啟用」會令已設 token 的面板在 prefs 異常時失守。
-            return HttpServer.ApiResponse.unauthorized("panel auth state unavailable");
-        }
-        if (stored == null || stored.isEmpty()) return null;
-        String bearer = bearerFromHeaders(headers);
-        String q = candidateFromQuery(query);
-        String cand = bearer != null ? bearer : q;
-        if (cand == null) {
-            // 沒有帶 token 不是猜測：不罰、不查鎖（正常用戶未輸入 token 前的請求會落這裡）。
-            return HttpServer.ApiResponse.unauthorized("panel token required");
-        }
-        // 被鎖的來源連正確 token 都不驗證，否則攻擊者鎖住期間仍然可以繼續猜。
-        HttpServer.ApiResponse locked = lockedResponse(headers);
-        if (locked != null) return locked;
-        String ip = ipOf(headers);
-        if (bearer != null && q != null && !constantEquals(bearer, q)) {
-            throttle.recordFailure(ip, bearer);
-            throttle.recordFailure(ip, q);
-            return HttpServer.ApiResponse.unauthorized("invalid panel token");
-        }
-        if (!constantEquals(cand, stored)) {
-            throttle.recordFailure(ip, cand);
-            return HttpServer.ApiResponse.unauthorized("invalid panel token");
-        }
-        throttle.recordSuccess(ip);
         return null;
     }
 
@@ -260,43 +211,16 @@ public final class PanelAuth {
     // -- system/auth/* endpoints（ApiDispatcher.handleSystemApi 轉調，永遠開放） --
 
     public static HttpServer.ApiResponse status(Context ctx) {
-        return HttpServer.ApiResponse.ok("{\"ok\":true,\"enabled\":" + isEnabled(ctx) + "}");
+        return HttpServer.ApiResponse.ok("{\"ok\":true,\"enabled\":false}");
     }
 
-    /**
-     * 設定／更改 token：新值經 query {@code token}（舊前端／spec 沿用）或
-     * {@code panel_token}（新，與閘口 key 一致）二選一，必填，格式見 checkFormat；
-     * 已啟用時另要舊值證明（query {@code current} 或 Bearer header，防與網段人
-     * 亂覆寫踢走物主）。未啟用時直接設；成功即啟用。回 {"ok":true,"enabled":true}。
-     * headers 傳 null 即只驗 query（舊調用位兼容）。
-     */
+    /** Panel password disabled: clears any legacy stored token and leaves auth disabled. */
     public static HttpServer.ApiResponse set(Context ctx, Map<String, String> query,
             Map<String, String> headers) {
-        String v = query != null ? query.get(QUERY_ALIAS) : null;
-        if (v == null || v.isEmpty() || v.trim().isEmpty()) {
-            v = query != null ? query.get(QUERY_KEY) : null;
-        }
-        checkFormat(v);
-        String next = v.trim();
-        String stored;
         try {
-            stored = prefs(ctx).getString(PREF_PANEL_TOKEN, "");
-        } catch (Exception e) {
-            stored = "";
-        }
-        if (stored != null && !stored.isEmpty()) {
-            HttpServer.ApiResponse locked = lockedResponse(headers);
-            if (locked != null) return locked;
-            if (!currentMatches(stored, query, headers)) {
-                return HttpServer.ApiResponse.unauthorized("current panel token required to change it");
-            }
-        }
-        try {
-            prefs(ctx).edit().putString(PREF_PANEL_TOKEN, next).apply();
-        } catch (Exception e) {
-            return HttpServer.ApiResponse.error("failed to store panel token: " + e.getMessage());
-        }
-        return HttpServer.ApiResponse.ok("{\"ok\":true,\"enabled\":true}");
+            prefs(ctx).edit().remove(PREF_PANEL_TOKEN).remove(PREF_PANEL_AUTH_INIT).apply();
+        } catch (Exception ignored) {}
+        return HttpServer.ApiResponse.ok("{\"ok\":true,\"enabled\":false}");
     }
 
     /** 舊簽名（query only），轉調新簽名。 */
@@ -304,32 +228,12 @@ public final class PanelAuth {
         return set(ctx, query, null);
     }
 
-    /**
-     * 清除 token（停用認證）：未啟用即冪等回 ok；已啟用要舊值證明
-     *（query {@code current} 或 Bearer header）。
-     * 回 {"ok":true,"enabled":false}。
-     */
+    /** Panel password disabled: clears any legacy stored token and returns enabled=false. */
     public static HttpServer.ApiResponse clear(Context ctx, Map<String, String> query,
             Map<String, String> headers) {
-        String stored;
         try {
-            stored = prefs(ctx).getString(PREF_PANEL_TOKEN, "");
-        } catch (Exception e) {
-            stored = "";
-        }
-        if (stored == null || stored.isEmpty()) {
-            return HttpServer.ApiResponse.ok("{\"ok\":true,\"enabled\":false}");
-        }
-        HttpServer.ApiResponse locked = lockedResponse(headers);
-        if (locked != null) return locked;
-        if (!currentMatches(stored, query, headers)) {
-            return HttpServer.ApiResponse.unauthorized("current panel token required to clear it");
-        }
-        try {
-            prefs(ctx).edit().remove(PREF_PANEL_TOKEN).apply();
-        } catch (Exception e) {
-            return HttpServer.ApiResponse.error("failed to clear panel token: " + e.getMessage());
-        }
+            prefs(ctx).edit().remove(PREF_PANEL_TOKEN).remove(PREF_PANEL_AUTH_INIT).apply();
+        } catch (Exception ignored) {}
         return HttpServer.ApiResponse.ok("{\"ok\":true,\"enabled\":false}");
     }
 
@@ -338,35 +242,10 @@ public final class PanelAuth {
         return clear(ctx, query, null);
     }
 
-    /**
-     * 校驗候選值（前端「解鎖」按鈕用）：永遠回 200，結果在 valid（不用 401，
-     * 等前端不用靠 parse error 字串分 success/fail）。
-     * 未啟用回 {"ok":true,"enabled":false,"valid":false}。
-     * 候選來源：Bearer header 或 query panel_token（與 requireAuth）。
-     */
+    /** Panel password disabled: always reports enabled=false. */
     public static HttpServer.ApiResponse verify(Context ctx, Map<String, String> query,
             Map<String, String> headers) {
-        String stored;
-        try {
-            stored = prefs(ctx).getString(PREF_PANEL_TOKEN, "");
-        } catch (Exception e) {
-            stored = "";
-        }
-        boolean enabled = stored != null && !stored.isEmpty();
-        boolean valid = false;
-        if (enabled) {
-            String bearer = bearerFromHeaders(headers);
-            String q = candidateFromQuery(query);
-            String cand = bearer != null ? bearer : q;
-            if (cand != null) {
-                HttpServer.ApiResponse locked = lockedResponse(headers);
-                if (locked != null) return locked;
-                valid = constantEquals(cand, stored);
-                if (valid) throttle.recordSuccess(ipOf(headers));
-                else throttle.recordFailure(ipOf(headers), cand);
-            }
-        }
-        return HttpServer.ApiResponse.ok("{\"ok\":true,\"enabled\":" + enabled + ",\"valid\":" + valid + "}");
+        return HttpServer.ApiResponse.ok("{\"ok\":true,\"enabled\":false,\"valid\":true}");
     }
 
     /** 舊簽名（query only），轉調新簽名。 */

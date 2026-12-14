@@ -56,6 +56,9 @@ public final class WalkCenter {
      */
     public static final long STALE_START_MS = 350;
 
+    private static final String PREFS_NAME = "open_alpha2_walk";
+    private static final String KEY_IMPROVED = "improved_walking";
+
     private final Context appContext;
     private final UbxPlayer ubxPlayer;
 
@@ -64,13 +67,19 @@ public final class WalkCenter {
     private volatile String loadError = "";
     private volatile String loadErrorBack = "";
     private volatile float baseSpeed = DEFAULT_SPEED;
+    private volatile boolean improvedWalking;
     private volatile String lastError = "";
     private volatile long releasedAtMs;
     private volatile String releasedName = "";
+    private int[] calLo;
+    private int[] calHi;
 
     public WalkCenter(Context context, UbxPlayer ubxPlayer) {
         this.appContext = context.getApplicationContext();
         this.ubxPlayer = ubxPlayer;
+        this.improvedWalking = this.appContext
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getBoolean(KEY_IMPROVED, false);
     }
 
     // -- 步態載入 ------------------------------------------------------------
@@ -157,6 +166,33 @@ public final class WalkCenter {
         baseSpeed = GaitWalker.clampSpeed(s);
     }
 
+    public boolean isImprovedWalking() { return improvedWalking; }
+
+    public synchronized void setImprovedWalking(boolean on) {
+        if (this.improvedWalking == on) return;
+        this.improvedWalking = on;
+        appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit().putBoolean(KEY_IMPROVED, on).apply();
+        if (ubxPlayer.isWalking()) {
+            ubxPlayer.releaseWalk();
+        }
+        Log.i(TAG, "improvedWalking=" + on);
+    }
+
+    private int[][] calBounds() {
+        if (calLo == null || calHi == null) {
+            int[] lo = new int[20];
+            int[] hi = new int[20];
+            for (int i = 0; i < 20; i++) {
+                lo[i] = ApiValidator.servoCalMin(i + 1);
+                hi[i] = ApiValidator.servoCalMax(i + 1);
+            }
+            calLo = lo;
+            calHi = hi;
+        }
+        return new int[][] { calLo, calHi };
+    }
+
     /**
      * 按住（向前）：未行就起步，正在行就續租約＋更新速度。
      * @return true＝正在行（或已起步）；false＝起不到（lastError 有原因）
@@ -201,23 +237,31 @@ public final class WalkCenter {
                 && android.os.SystemClock.elapsedRealtime() - releasedAtMs < STALE_START_MS) {
             return true; // 放手前已送出的過期續租：忽略
         }
+        boolean useImproved = improvedWalking;
         if (ubxPlayer.isWalking() && !ubxPlayer.isWalkFinishing()) {
-            if (want.equals(ubxPlayer.walkName())) {
+            if (want.equals(ubxPlayer.walkName()) && ubxPlayer.isWalkImproved() == useImproved) {
                 ubxPlayer.setWalkLeaseMs(leaseMs);
                 ubxPlayer.setWalkSpeed(sp);
                 ubxPlayer.beatWalk();
                 return true;
             }
-            // 相反方向：硬停（舵機保持末位姿），下面由當前指令姿勢重新起步。
+            // 相反方向或切換步態引擎：硬停（舵機保持末位姿），下面由當前指令姿勢重新起步。
             ubxPlayer.stop();
+        }
+        // 普通動作播放中：搶佔（與 playActionDirect 一致）。
+        if (ubxPlayer.isPlaying() && !ubxPlayer.isWalking()) ubxPlayer.stop();
+        if (useImproved) {
+            int[][] bounds = calBounds();
+            boolean ok = ubxPlayer.startImprovedWalk(HardwareDirectManager.get(appContext).chest(),
+                    bounds[0], bounds[1], back, sp, leaseMs);
+            lastError = ok ? "" : ubxPlayer.lastError();
+            return ok;
         }
         GaitProgram prog = back ? programBack() : program();
         if (prog == null) {
             lastError = "gait not loaded: " + (back ? loadErrorBack : loadError);
             return false;
         }
-        // 普通動作播放中：搶佔（與 playActionDirect 一致）。
-        if (ubxPlayer.isPlaying() && !ubxPlayer.isWalking()) ubxPlayer.stop();
         // 若正收步（已放手）：startWalk 內部會截停再起。
         boolean ok = ubxPlayer.startWalk(prog, HardwareDirectManager.get(appContext).chest(),
                 sp, leaseMs, want);
@@ -307,10 +351,21 @@ public final class WalkCenter {
         return statusResponse();
     }
 
+    /** walk/improved：查詢或切換實驗性「改進步行」直接舵機 IK 引擎。 */
+    public HttpServer.ApiResponse improvedResponse(Map<String, String> query) {
+        Boolean enabled = ApiValidator.optionalBooleanObject(query, "enabled");
+        if (enabled == null) enabled = ApiValidator.optionalBooleanObject(query, "on");
+        if (enabled != null) {
+            setImprovedWalking(enabled.booleanValue());
+        }
+        return statusResponse();
+    }
+
     public HttpServer.ApiResponse statusResponse() {
         return HttpServer.ApiResponse.ok("{\"ok\":true," + ubxPlayer.walkStatusJson()
                 + ",\"defaultSpeed\":" + baseSpeed
                 + ",\"leaseMs\":" + LEASE_MS
+                + ",\"improved\":" + improvedWalking
                 + ",\"loaded\":" + (program != null)
                 + ",\"loadedBack\":" + (programBack != null)
                 + ",\"error\":\"" + JsonUtil.esc(lastError.isEmpty() ? loadError : lastError) + "\"}");

@@ -1459,6 +1459,11 @@ const Alpha2Api = (function() {
 
   // ── upload ──────────────────────────────────────────────
   // ── walk ──────────────────────────────────────────────
+  function walkImproved(params) {
+    // 查詢或切換實驗性「改進步行」直接舵機 IK 引擎
+    return api('walk/improved', params);
+  }
+
   function walkSpeed(params) {
     if (params && params.value != null) assertRange(Number(params.value), 1.0, 2.0, 'value');
     // 設預設行路速度（同時即時套用於行緊嘅路）
@@ -1828,6 +1833,7 @@ const Alpha2Api = (function() {
     systemMusicStatus,
     systemMusicStop,
     systemMusicVolume,
+    walkImproved,
     walkSpeed,
     walkStart,
     walkStatus,

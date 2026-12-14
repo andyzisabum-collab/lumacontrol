@@ -458,13 +458,19 @@ public final class UbxPlayer {
 
     // ---- 按住連行（GaitWalker；放入 play 線程，所以 stop()／isPlaying() 搶佔語義照舊）----
 
-    private volatile GaitWalker walker;
+    private volatile WalkSession walker;
     /** 最近一次 startWalk 的方向名（WALK_FWD／WALK_BACK）。 */
     private volatile String walkName = WALK_FWD;
+    private volatile boolean walkImproved = false;
 
     /** 正在行（或最近一次）路的方向：{@link #WALK_FWD}／{@link #WALK_BACK}。 */
     public String walkName() {
         return walkName;
+    }
+
+    /** 當前／最近一次步態是否使用「改進步行」直接舵機 IK 引擎。 */
+    public boolean isWalkImproved() {
+        return walkImproved;
     }
 
     /**
@@ -487,12 +493,24 @@ public final class UbxPlayer {
      */
     public boolean startWalk(GaitProgram prog, DirectChestController chest, float speed, long leaseMs,
             String name) {
-        GaitWalker old = walker;
+        WalkSession old = walker;
         if (old != null && old.isFinishing() && playThread != null && playThread.isAlive()) {
             stop(); // 不可以在 synchronized 內 stop()（join 會與收尾線程互等）
         }
         return startWalkLocked(prog, chest, speed, leaseMs,
                 WALK_BACK.equals(name) ? WALK_BACK : WALK_FWD);
+    }
+
+    /**
+     * 實驗性「改進步行」：實時 3D IK 直接舵機控制，支援前進／後退。
+     */
+    public boolean startImprovedWalk(DirectChestController chest, int[] lo20, int[] hi20,
+            boolean backward, float speed, long leaseMs) {
+        WalkSession old = walker;
+        if (old != null && old.isFinishing() && playThread != null && playThread.isAlive()) {
+            stop();
+        }
+        return startImprovedWalkLocked(chest, lo20, hi20, backward, speed, leaseMs);
     }
 
     private synchronized boolean startWalkLocked(GaitProgram prog, final DirectChestController chest,
@@ -516,6 +534,7 @@ public final class UbxPlayer {
         framesTotal = 0;
         currentName = name;
         walkName = name;
+        walkImproved = false;
         lastError = "";
         voiceSong = "";
         final int gen = ++playbackGen;
@@ -549,6 +568,66 @@ public final class UbxPlayer {
         }, "ubx-walk");
         playThread.start();
         Log.i(TAG, "walk start speed=" + speed + "x lease=" + leaseMs + "ms");
+        return true;
+    }
+
+    private synchronized boolean startImprovedWalkLocked(final DirectChestController chest,
+            int[] lo20, int[] hi20, boolean backward, float speed, long leaseMs) {
+        if (MotionLock.isLocked()) {
+            lastError = "low battery motion lock";
+            return false;
+        }
+        if ((playThread != null && playThread.isAlive())
+                || (voiceThread != null && voiceThread.isAlive())) {
+            lastError = "already playing " + currentName;
+            return false;
+        }
+        if (chest == null || !chest.isAvailable()) {
+            lastError = "chest not available";
+            return false;
+        }
+        String name = backward ? WALK_BACK : WALK_FWD;
+        stopReq = false;
+        voiceStopReq = false;
+        framesSent = 0;
+        framesTotal = 0;
+        currentName = name;
+        walkName = name;
+        walkImproved = true;
+        lastError = "";
+        voiceSong = "";
+        final int gen = ++playbackGen;
+        final ImprovedGaitWalker w = new ImprovedGaitWalker(backward, new GaitWalker.Sender() {
+            @Override public boolean send(int[] angles, int timeMs) {
+                try {
+                    if (chest.playAllServos(angles, (short) timeMs)) {
+                        poseTracker.update(angles);
+                        framesSent++;
+                        return true;
+                    }
+                    Log.w(TAG, "improved walk send rejected (playAllServos=false)");
+                } catch (Exception e) {
+                    Log.w(TAG, "improved walk send failed: " + e.getMessage());
+                }
+                return false;
+            }
+        }, poseTracker.snapshot(), lo20, hi20, speed, leaseMs);
+        walker = w;
+        playThread = new Thread(new Runnable() {
+            @Override public void run() {
+                chest.setQuietTx(true);
+                try {
+                    w.run();
+                } finally {
+                    chest.setQuietTx(false);
+                    Log.i(TAG, "improved walk end reason=" + w.endReason() + " cycles=" + w.cycles()
+                            + " gen=" + gen);
+                }
+            }
+        }, "ubx-walk");
+        playThread.start();
+        Log.i(TAG, "improved walk start dir=" + (backward ? "back" : "fwd")
+                + " speed=" + speed + "x lease=" + leaseMs + "ms");
         return true;
     }
 
@@ -597,43 +676,43 @@ public final class UbxPlayer {
 
     /** 正在行路？（含收步中；收步完線程結束即 false）。 */
     public boolean isWalking() {
-        GaitWalker w = walker;
+        WalkSession w = walker;
         Thread t = playThread;
         return w != null && t != null && t.isAlive();
     }
 
     /** 行路已放手／收步中（此時再按會截停後重起）。 */
     public boolean isWalkFinishing() {
-        GaitWalker w = walker;
+        WalkSession w = walker;
         return w != null && w.isFinishing();
     }
 
     /** 放手：優雅收步回站定（線程自己結束）。沒有正在行即 no-op。 */
     public void releaseWalk() {
-        GaitWalker w = walker;
+        WalkSession w = walker;
         if (w != null) w.release();
     }
 
     /** 行路變速（即時、逐格平滑）。 */
     public void setWalkSpeed(float s) {
-        GaitWalker w = walker;
+        WalkSession w = walker;
         if (w != null) w.setSpeed(s);
     }
 
     /** 租約續期。 */
     public void beatWalk() {
-        GaitWalker w = walker;
+        WalkSession w = walker;
         if (w != null) w.beat();
     }
 
     public void setWalkLeaseMs(long ms) {
-        GaitWalker w = walker;
+        WalkSession w = walker;
         if (w != null) w.setLeaseMs(ms);
     }
 
     /** 行路狀態 JSON 片段（無行路時 walking=false）。 */
     public String walkStatusJson() {
-        GaitWalker w = walker;
+        WalkSession w = walker;
         boolean walking = isWalking();
         String phase = "idle";
         if (walking && w != null) {

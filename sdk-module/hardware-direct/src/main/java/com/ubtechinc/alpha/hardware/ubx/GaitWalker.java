@@ -22,7 +22,7 @@ package com.ubtechinc.alpha.hardware.ubx;
  *   <li><b>送出失敗</b>連續 5 次即放棄（串口關了），不會死循環。</li>
  * </ul>
  */
-public final class GaitWalker implements Runnable {
+public final class GaitWalker implements WalkSession {
     /** 送一格：20 軸角度＋move 時間（ms）。回 true＝已送出。 */
     public interface Sender {
         boolean send(int[] angles20, int timeMs);

@@ -3658,7 +3658,46 @@ function walkBindBtn(id, dir) {
   btn.addEventListener("contextmenu", function (e) { e.preventDefault(); });
 }
 
+function walkImprovedApplyUi(on) {
+  var val = !!on;
+  var t1 = document.getElementById("walkImprovedToggle");
+  var t2 = document.getElementById("walkImprovedCardToggle");
+  if (t1) t1.checked = val;
+  if (t2) t2.checked = val;
+  var st = document.getElementById("walkImprovedStatus");
+  if (st) {
+    var key = val ? "walk_improved_on" : "walk_improved_off";
+    st.setAttribute("data-i18n", key);
+    st.textContent = t(key);
+  }
+}
+
+function walkImprovedSync() {
+  if (!window.Alpha2Api || typeof Alpha2Api.walkStatus !== "function") return;
+  Alpha2Api.walkStatus({}).then(function (r) {
+    if (r && r.ok !== false && typeof r.improved === "boolean") {
+      walkImprovedApplyUi(r.improved);
+    }
+  }).catch(function () {});
+}
+
+function walkImprovedToggleChange(checked) {
+  var next = !!checked;
+  walkImprovedApplyUi(next);
+  if (!window.Alpha2Api || typeof Alpha2Api.walkImproved !== "function") return;
+  Alpha2Api.walkImproved({ enabled: next ? "true" : "false" }).then(function (r) {
+    if (r && r.ok !== false && typeof r.improved === "boolean") {
+      walkImprovedApplyUi(r.improved);
+    } else {
+      walkImprovedApplyUi(!next);
+    }
+  }).catch(function () {
+    walkImprovedApplyUi(!next);
+  });
+}
+
 function walkCardInit() {
+  walkImprovedSync();
   var fwdBtn = document.getElementById("walkHoldBtn");
   if (!fwdBtn) return;
   walkBindBtn("walkHoldBtn", "fwd");

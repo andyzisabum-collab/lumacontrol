@@ -925,6 +925,14 @@ const I18N = {
 
   // -- 進階分頁 --
   nav_advanced:              { zh: "🧪 實驗",              en: "🧪 Experimental" },
+  walk_improved_heading:     { zh: "🧪 改進步行（實驗性）", en: "🧪 Improved Walking (Experimental)" },
+  walk_improved_label:       { zh: "改進步行",             en: "Improved Walking" },
+  walk_improved_desc:        { zh: "直接控制 20 軸舵機的實時 3D IK 步行模式：微曲膝降低重心、雙臂自然下垂微擺、柔和移重心並保持腳底貼地，前後行均支援。",
+                               en: "Real-time direct-servo 3D IK gait: crouched knees, relaxed low arms with subtle counterbalance swing, compact lateral weight shift, and flat soles for forward and backward walking." },
+  walk_improved_on:          { zh: "✅ 已啟用改進步行（前進／後退將使用直接舵機 3D IK 步態）",
+                               en: "✅ Improved Walking enabled (forward/backward uses direct-servo 3D IK gait)" },
+  walk_improved_off:         { zh: "已停用（目前使用預設 .ubx 步態）",
+                               en: "Disabled (currently using default .ubx gait)" },
   advanced_uuid_heading:     { zh: "🤖 機械人 ID 變更器",   en: "🤖 Robot ID Changer" },
   uuid_card_disabled_hint:   { zh: "開啟先會顯示機械人 ID 變更功能", en: "Turn on to show the robot ID changer" },
   uuid_preview_hint_short:   { zh: "預覽新 QR（未寫入 EEPROM）",
@@ -1557,26 +1565,17 @@ function directApi(path, params) {
 // 設不到 header 的 <img>／WebSocket 先用 ?panel_token= query fallback（見 withPanelToken）。
 // 舊 ?token= 別名已移除（與小智 ota token 撞名，見 PanelAuth），curl 請用 header 或 panel_token。
 function panelTokenGet() {
-  try { return localStorage.getItem("panel_token") || ""; } catch (e) { return ""; }
+  return "";
 }
 
-function panelTokenSet(t) {
-  try {
-    if (t) localStorage.setItem("panel_token", t);
-    else localStorage.removeItem("panel_token");
-  } catch (e) { /* private mode 等寫不入就當無記住，不阻操作 */ }
+function panelTokenSet() {
+  try { localStorage.removeItem("panel_token"); } catch (e) {}
 }
 
-/** 記住的 token 轉 Authorization header（無 token 即 {}，fetch 照發）。
- *  params 顯式帶 panel_token 時優先用它（舊調用位向後兼容；query 本身會經 strip 剝走）。 */
-function panelAuthHeaders(params) {
-  const tok = (params && params.panel_token) ? params.panel_token : panelTokenGet();
-  if (!tok) return {};
-  return { "Authorization": "Bearer " + tok };
+function panelAuthHeaders() {
+  return {};
 }
 
-/** 去掉 params 裡面的 panel_token 認證 key（轉了行 header，不再放 URL；token／current
- *  業務參數不動——auth/set 新值、ota token、current 證明照行 query）。 */
 function stripPanelToken(params) {
   if (!params) return params;
   if (params.panel_token == null) return params;
@@ -1585,129 +1584,20 @@ function stripPanelToken(params) {
   return out;
 }
 
-/** /api query string（panel_token 剝走行 header，見上）。 */
 function apiQuery(params) {
   const clean = stripPanelToken(params);
   return clean ? "?" + new URLSearchParams(clean).toString() : "";
 }
 
-/** 將記住的 token 混入 params query（只給設不到 header 的 <img>／WebSocket／舊調用位用；
- *  /api／upload 新 code 請用 panelAuthHeaders()＋apiQuery()，不經這裡。
- *  無 token 即原樣；已有 panel_token 不覆寫）。 */
 function withPanelToken(params) {
-  const tok = panelTokenGet();
-  if (!tok) return params;
-  const out = {};
-  if (params) { for (const k in params) { out[k] = params[k]; } }
-  if (out.panel_token == null) out.panel_token = tok;
-  return out;
+  return params;
 }
 
-// ---------------- 認證卡開關（與 UUID 卡 uuidCardToggle 一致寫法） ----------------
-// 預設收起詳情，用戶揭開先看到／用到；不記狀態，每次入頁預設關。
-function panelAuthCardToggle() {
-  const enabled = document.getElementById("panelAuthCardEnabled");
-  const body = document.getElementById("panelAuthCardBody");
-  const hint = document.getElementById("panelAuthDisabledHint");
-  const on = !!(enabled && enabled.checked);
-  if (body) body.style.display = on ? "block" : "none";
-  if (hint) hint.style.display = on ? "none" : "block";
-}
+function panelAuthCardToggle() {}
+function panelAuthRefreshStatus() {}
+function panelAuthSet() {}
+function panelAuthClear() {}
 
-// 最近一次 auth/status 結果：決定動作按鈕是「啟用」定「解鎖」。
-let panelAuthEnabledState = false;
-
-function panelAuthElements() {
-  return {
-    status: document.getElementById("panelAuthStatus"),
-    input: document.getElementById("panelAuthInput"),
-    msg: document.getElementById("panelAuthMsg"),
-    action: document.getElementById("panelAuthAction"),
-  };
-}
-
-/** 未啟用＝啟用；已啟用＝解鎖（同一個輸入框，見 panelAuthSet）。 */
-function panelAuthActionKey(enabled) {
-  return enabled ? "panel_auth_unlock_btn" : "panel_auth_enable_btn";
-}
-
-function panelAuthSay(key, extra) {
-  const els = panelAuthElements();
-  if (els.msg) els.msg.textContent = t(key) + (extra ? " " + extra : "");
-}
-
-/** Page load／操作後刷新狀態行（未啟用／已啟用未解鎖／已啟用已解鎖）。 */
-function panelAuthRefreshStatus() {
-  const els = panelAuthElements();
-  if (!els.status) return;
-  Alpha2Api.systemAuthStatus({}).then(function (res) {
-    if (!res || !res.ok) return;
-    panelAuthEnabledState = !!res.enabled;
-    if (els.action) {
-      els.action.setAttribute("data-i18n", panelAuthActionKey(panelAuthEnabledState));
-      els.action.textContent = t(panelAuthActionKey(panelAuthEnabledState));
-    }
-    if (els.input) {
-      const phKey = panelAuthEnabledState
-        ? "panel_auth_token_current_placeholder" : "panel_auth_token_placeholder";
-      els.input.setAttribute("data-i18n", phKey);
-      els.input.placeholder = t(phKey);
-    }
-    if (!panelAuthEnabledState) {
-      els.status.textContent = t("panel_auth_disabled");
-      return;
-    }
-    const has = panelTokenGet();
-    if (!has) {
-      els.status.textContent = t("panel_auth_enabled_locked");
-      return;
-    }
-    // 有記住 token 都要 verify（可能在另一 tab 清了／改了）。
-    Alpha2Api.systemAuthVerify({}).then(function (v) {
-      els.status.textContent = t(v && v.ok && v.valid
-        ? "panel_auth_enabled_unlocked" : "panel_auth_enabled_locked");
-    });
-  });
-}
-
-/** 啟用（未啟用時）／解鎖（已啟用時）。單一輸入框：
- * 送 token（新值）＋current（舊值證明，同一個值）：未啟用→後端忽略 current，
- * 直接啟用；已啟用＋相符現有值→後端當無改（set 與值）回 ok，前端記住＝解鎖；
- * 已啟用＋打錯→401。要換新值就先停用再啟用。成功即記住（localStorage）。 */
-function panelAuthSet() {
-  const els = panelAuthElements();
-  const token = els.input ? (els.input.value || "").trim() : "";
-  if (!token) { panelAuthSay("panel_auth_need_token"); return; }
-  const wasEnabled = panelAuthEnabledState;
-  Alpha2Api.systemAuthSet({ token: token, current: token }).then(function (res) {
-    if (res && res.ok) {
-      panelTokenSet(token);
-      panelAuthSay(wasEnabled ? "panel_auth_unlock_ok" : "panel_auth_enable_ok");
-    } else {
-      panelAuthSay("panel_auth_failed_prefix", res && res.error ? res.error : "?");
-    }
-    panelAuthRefreshStatus();
-  });
-}
-
-/** 停用（清除 token）。單一輸入框：打現有值證明擁有權（防與網段人亂停用）；
- * 已解鎖時可留空（自動用記住的 token 做 Bearer 證明）。 */
-function panelAuthClear() {
-  const els = panelAuthElements();
-  const current = els.input ? (els.input.value || "").trim() : "";
-  Alpha2Api.systemAuthClear(current ? { current: current } : {}).then(function (res) {
-    if (res && res.ok) {
-      panelTokenSet(null);
-      if (els.input) els.input.value = "";
-      panelAuthSay("panel_auth_disable_ok");
-    } else {
-      panelAuthSay("panel_auth_failed_prefix", res && res.error ? res.error : "?");
-    }
-    panelAuthRefreshStatus();
-  });
-}
-
-/** 中英雙語（鎖屏浮層＋眼仔 title 用：語言按鈕收起在面版後面，不知正在看哪種文，兩種一次性 show）。 */
 function tBoth(key) {
   const entry = (typeof I18N !== "undefined" && I18N[key]) || null;
   if (!entry) return key;
@@ -1715,7 +1605,6 @@ function tBoth(key) {
   return entry.zh + " / " + entry.en;
 }
 
-/** 密碼框「眼仔」開關：按一下看到正在打什麼，再按收到（token 輸入框用，見 index.html）。 */
 function togglePwVisibility(inputId, btn) {
   const el = document.getElementById(inputId);
   if (!el) return;
@@ -1727,48 +1616,11 @@ function togglePwVisibility(inputId, btn) {
   }
 }
 
-// ---------------- 面板鎖屏浮層（見 index.html #panelLockOverlay） ----------------
-// auth 啟用＋記住的 token 驗不過→開浮層蓋住整個面版不 show 內容。浮層解鎖與儲存
-// 同一個語義（token＋current 與值），得即記住＋reload，成頁用正常流程重行。
-// 注意：HTML／JS 靜態檔本身擋不住下載（瀏覽器要載入先行到），真正敏感數據靠後端
-// 全面板閘口（未解鎖 API 一律 401）；浮層只是不 show 操作面。
 function panelLockCheck() {
-  if (typeof Alpha2Api === "undefined" || !Alpha2Api.systemAuthStatus) return;
-  Alpha2Api.systemAuthStatus({}).then(function (res) {
-    if (!res || !res.ok || !res.enabled) return;  // 停用＝全開，什麼都不做
-    const open = function () {
-      window.__panelLocked = true;  // 壓住 showError：後面 init 的 401 不洗版
-      const ov = document.getElementById("panelLockOverlay");
-      if (ov && ov.classList) ov.classList.add("open");
-    };
-    if (!panelTokenGet()) { open(); return; }  // 記住都無，直接鎖
-    // 有記住都要 verify（可能在另一 tab 清了／改了）。
-    Alpha2Api.systemAuthVerify({}).then(function (v) {
-      if (!(v && v.ok && v.valid)) open();
-    });
-  });
+  window.__panelLocked = false;
+  try { localStorage.removeItem("panel_token"); } catch (e) {}
 }
 
-/** 浮層解鎖按鈕（＋Enter）：得即記住＋reload；不得留在鎖屏 show 錯。 */
-function panelLockUnlock() {
-  const input = document.getElementById("panelLockInput");
-  const msg = document.getElementById("panelLockMsg");
-  const say = function (key, extra) {
-    if (msg) msg.textContent = tBoth(key) + (extra ? " " + extra : "");
-  };
-  const token = input ? (input.value || "").trim() : "";
-  if (!token) { say("panel_auth_need_token"); return; }
-  Alpha2Api.systemAuthSet({ token: token, current: token }).then(function (res) {
-    if (res && res.ok) {
-      panelTokenSet(token);
-      location.reload();
-    } else if (res && res.error && /too many/i.test(res.error)) {
-      // 被節流（HTTP 429）：照實顯示要等幾耐，不要誤報「Token 不正確」。
-      say("panel_auth_failed_prefix", res.error);
-    } else {
-      say("panel_lock_fail");
-    }
-  });
-}
+function panelLockUnlock() {}
 
 

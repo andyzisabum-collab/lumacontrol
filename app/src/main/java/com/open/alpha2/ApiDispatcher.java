@@ -324,6 +324,8 @@ public final class ApiDispatcher {
                 return walkCenter.stopResponse(query);
             case "walk/speed":
                 return walkCenter.speedResponse(query);
+            case "walk/improved":
+                return walkCenter.improvedResponse(query);
             case "walk/status":
                 return walkCenter.statusResponse();
 
