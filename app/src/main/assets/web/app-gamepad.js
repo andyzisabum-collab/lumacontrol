@@ -3673,7 +3673,7 @@ function walkImprovedApplyUi(on) {
   var badge = document.getElementById("autonomyGaitBadge");
   if (badge) {
     var en = typeof uiLang !== "undefined" && uiLang === "en";
-    badge.textContent = val ? (en ? "GAIT: 3D IK" : "步態: 3D IK") : (en ? "GAIT: UBX" : "步態: 預設 UBX");
+    badge.textContent = val ? (en ? "Natural walk" : "自然步行") : (en ? "Standard walk" : "標準步行");
     badge.className = "telemetry-pill " + (val ? "pill-cyan" : "pill-muted");
   }
   var st = document.getElementById("walkImprovedStatus");

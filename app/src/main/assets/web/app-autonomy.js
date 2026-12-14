@@ -28,51 +28,51 @@
     if (card) card.classList.toggle("is-on", !!checked);
   }
 
-  function phaseLabel(phase) {
+  function phaseLabel(phase, state) {
     const p = phase || "IDLE";
-    if (!isEn()) {
-      if (p === "AWAKENING") return "喚醒掃描環境";
-      if (p === "WALKING" || p === "EXPLORING") return "自主探索行走中";
-      if (p === "BACKING_UP") return "近距倒退騰空間";
-      if (p === "AVOIDING_WALL") return "聲納／視覺避牆轉向";
-      if (p === "LOOKING_UP") return "看到雙腿·抬頭看臉 ↑";
-      if (p === "INSPECTING_ITEM") return "多角度細看並交 AI";
-      if (p === "GREETING_HUMAN") return "發現人類·通知小智問候";
-      if (p === "REFLECTING") return "語音反思與記憶";
-      if (p === "FOLLOWING") return "跟隨人類中";
-      return "待命";
-    }
-    if (p === "LOOKING_UP") return "LOOKING UP ↑";
-    return p.replace(/_/g, " ");
+    const en = isEn();
+    if (p === "AWAKENING") return en ? "Waking up and looking around" : "剛醒來，正在看看四周";
+    if (p === "WALKING" || p === "EXPLORING") return en ? "Exploring the room" : "正在輕鬆探索空間";
+    if (p === "BACKING_UP") return en ? "Stepping back gently" : "輕輕後退騰出空間";
+    if (p === "AVOIDING_WALL") return en ? "Stepping around a wall" : "繞開前方的牆壁";
+    if (p === "LOOKING_UP") return en ? "Looking up to see you" : "抬頭看看你是誰";
+    if (p === "INSPECTING_ITEM") return en ? "Taking a closer look" : "正仔細觀察眼前的事物";
+    if (p === "GREETING_HUMAN") return en ? "Saying hello" : "正在親切打招呼";
+    if (p === "REFLECTING") return en ? "Sharing a thought" : "正在分享剛才的想法";
+    if (p === "FOLLOWING") return en ? "Following along with you" : "正在跟在你的身邊";
+    if (state && state.headTiltedUp) return en ? "Looking up to see you" : "正抬頭看著你";
+    if (state && state.followHuman) return en ? "Following along with you" : "正在跟在你的身邊";
+    if (state && state.thinkingMode) return en ? "Exploring the room" : "正在輕鬆探索空間";
+    return en ? "Ready whenever you are" : "隨時準備好陪伴你";
   }
 
   function sceneLabel(s) {
     const sc = (s.detectedScene || "clear").toLowerCase();
     const who = s.lastRecognizedPersonName || "";
     if (sc === "person") {
-      if (who) return (isEn() ? "SEES: " : "看見: ") + who;
-      return isEn() ? "SEES: PERSON" : "看見: 人類";
+      if (who) return (isEn() ? "Sees " : "看見 ") + who;
+      return isEn() ? "Sees someone" : "看見有人在前面";
     }
-    if (sc === "legs" || s.legsDetected) {
-      return isEn() ? "SEES: LEGS → LOOK UP ↑" : "看見: 雙腿 → 抬頭 ↑";
+    if (sc === "legs" || s.legsDetected || s.headTiltedUp) {
+      return isEn() ? "Looking up" : "抬頭看人中";
     }
     if (sc === "wall" || s.wallDetected) {
-      return isEn() ? "SEES: WALL" : "看見: 牆壁";
+      return isEn() ? "Wall nearby" : "附近有牆壁";
     }
     if (sc === "obstacle") {
-      return isEn() ? "SEES: OBSTACLE" : "看見: 障礙物";
+      return isEn() ? "Something ahead" : "前方有物品";
     }
     if (sc === "objects") {
-      return isEn() ? "SEES: OBJECTS" : "看見: 室內物件";
+      return isEn() ? "Spotted something" : "留意到周圍物件";
     }
-    return isEn() ? "SCENE: CLEAR" : "場景: 暢通";
+    return isEn() ? "Watching room" : "觀察環境中";
   }
 
   function formatClock(ms) {
     if (!ms) return "--:--";
     const d = new Date(ms);
     const pad = function (n) { return n < 10 ? ("0" + n) : String(n); };
-    return pad(d.getHours()) + ":" + pad(d.getMinutes()) + ":" + pad(d.getSeconds());
+    return pad(d.getHours()) + ":" + pad(d.getMinutes());
   }
 
   function renderAutonomyState(s) {
@@ -93,20 +93,21 @@
       }
     }
 
+    const socialActive = s.thinkingPhase === "GREETING_HUMAN"
+      || s.thinkingPhase === "LOOKING_UP"
+      || !!s.headTiltedUp
+      || !!s.lastRecognizedPersonName;
+
     const orb = el("autonomyOrb");
     if (orb) {
-      orb.classList.toggle("thinking", !!s.thinkingMode);
-      orb.classList.toggle("following", !s.thinkingMode && !!s.followHuman);
+      orb.classList.toggle("social", socialActive);
+      orb.classList.toggle("thinking", !socialActive && !!s.thinkingMode);
+      orb.classList.toggle("following", !socialActive && !s.thinkingMode && !!s.followHuman);
     }
 
     const phaseBadge = el("autonomyPhaseBadge");
     if (phaseBadge) {
-      phaseBadge.textContent = phaseLabel(s.thinkingPhase);
-      const warnPhase = s.thinkingPhase === "AVOIDING_WALL" || s.thinkingPhase === "BACKING_UP";
-      const socialPhase = s.thinkingPhase === "GREETING_HUMAN" || s.thinkingPhase === "LOOKING_UP";
-      phaseBadge.className = "telemetry-pill " + (s.thinkingMode
-        ? (warnPhase ? "pill-warn" : (socialPhase ? "pill-emerald" : "pill-cyan"))
-        : (s.followHuman ? "pill-violet" : "pill-muted"));
+      phaseBadge.textContent = phaseLabel(s.thinkingPhase, s);
     }
 
     const sceneBadge = el("autonomySceneBadge");
@@ -115,62 +116,34 @@
       const sc = (s.detectedScene || "clear").toLowerCase();
       let cls = "pill-muted";
       if (sc === "person") cls = "pill-emerald";
-      else if (sc === "legs" || s.legsDetected) cls = "pill-cyan";
+      else if (sc === "legs" || s.legsDetected || s.headTiltedUp) cls = "pill-cyan";
       else if (sc === "wall" || s.wallDetected || sc === "obstacle") cls = "pill-rose";
       else if (sc === "objects") cls = "pill-violet";
       sceneBadge.className = "telemetry-pill " + cls;
     }
 
-    const gazeBadge = el("autonomyGazeBadge");
-    if (gazeBadge) {
-      const deg = typeof s.headTiltDeg === "number" ? s.headTiltDeg : 120;
-      if (s.headTiltedUp) {
-        gazeBadge.textContent = (isEn() ? "HEAD: LOOKING UP ↑ (" : "頭部: 抬頭中 ↑ (") + deg + "°)";
-        gazeBadge.className = "telemetry-pill pill-cyan";
-      } else {
-        gazeBadge.textContent = (isEn() ? "HEAD: LEVEL (" : "頭部: 平視 (") + deg + "°)";
-        gazeBadge.className = "telemetry-pill pill-muted";
-      }
-    }
-
     const gaitBadge = el("autonomyGaitBadge");
     if (gaitBadge && typeof s.improvedWalking === "boolean") {
       gaitBadge.textContent = s.improvedWalking
-        ? (isEn() ? "GAIT: 3D IK" : "步態: 3D IK")
-        : (isEn() ? "GAIT: UBX" : "步態: 預設 UBX");
+        ? (isEn() ? "Natural walk" : "自然步行")
+        : (isEn() ? "Standard walk" : "標準步行");
       gaitBadge.className = "telemetry-pill " + (s.improvedWalking ? "pill-cyan" : "pill-muted");
     }
 
     const aiBadge = el("autonomyAiBadge");
     if (aiBadge) {
       if (s.aiConnected) {
-        aiBadge.textContent = isEn() ? "AI: ONLINE" : "AI: 已連線";
+        aiBadge.textContent = s.aiMicActive
+          ? (isEn() ? "Listening" : "聆聽中")
+          : (isEn() ? "Voice ready" : "語音已就緒");
         aiBadge.className = "telemetry-pill pill-emerald";
       } else if (s.aiPairingCode) {
-        aiBadge.textContent = (isEn() ? "PAIR CODE: " : "配對碼: ") + s.aiPairingCode;
+        aiBadge.textContent = (isEn() ? "Pair: " : "配對碼: ") + s.aiPairingCode;
         aiBadge.className = "telemetry-pill pill-warn";
       } else {
-        aiBadge.textContent = isEn() ? "AI: STANDBY / CONNECTING" : "AI: 待命／連線中";
+        aiBadge.textContent = isEn() ? "Connecting…" : "連線中…";
         aiBadge.className = "telemetry-pill pill-muted";
       }
-    }
-
-    const micBadge = el("autonomyMicBadge");
-    if (micBadge) {
-      micBadge.textContent = s.aiMicActive
-        ? (isEn() ? "MIC: LIVE" : "麥克風: 開啟")
-        : (s.aiAutoMode ? (isEn() ? "MIC: ARMED" : "麥克風: 常駐待機") : (isEn() ? "MIC: OFF" : "麥克風: 關閉"));
-      micBadge.className = "telemetry-pill " + (s.aiMicActive ? "pill-cyan" : (s.aiAutoMode ? "pill-emerald" : "pill-muted"));
-    }
-
-    const sonarBadge = el("autonomySonarBadge");
-    if (sonarBadge) {
-      const cm = typeof s.sonarCm === "number" ? s.sonarCm : -1;
-      const th = typeof s.sonarThresholdCm === "number" ? s.sonarThresholdCm : 45;
-      sonarBadge.textContent = cm >= 0
-        ? ((isEn() ? "SONAR: " : "聲納: ") + cm + " cm")
-        : (isEn() ? "SONAR: CLEAR" : "聲納: 暢通");
-      sonarBadge.className = "telemetry-pill " + (cm >= 0 && cm <= th ? "pill-rose" : "pill-muted");
     }
 
     const pairBanner = el("autonomyPairingBanner");
@@ -186,15 +159,7 @@
 
     const thoughtText = el("autonomyThoughtText");
     if (thoughtText) {
-      thoughtText.textContent = s.lastThought || (isEn() ? "Autonomous cortex ready." : "自主神經系統已就緒。");
-    }
-    const avoidCount = el("autonomyAvoidTurns");
-    if (avoidCount) {
-      avoidCount.textContent = String(s.avoidanceTurns || 0);
-    }
-    const inspectedCount = el("autonomyInspectedCount");
-    if (inspectedCount) {
-      inspectedCount.textContent = String(s.itemsInspected || 0);
+      thoughtText.textContent = s.lastThought || (isEn() ? "Quietly waiting to explore." : "隨時準備開始探索。");
     }
 
     const memBox = el("autonomyMemoryChips");
@@ -205,7 +170,7 @@
         const empty = document.createElement("span");
         empty.className = "hint";
         empty.style.margin = "0";
-        empty.textContent = isEn() ? "No room memories captured yet." : "尚未記錄空間記憶。";
+        empty.textContent = isEn() ? "Nothing remembered yet." : "暫時還沒有記住的物品。";
         memBox.appendChild(empty);
       } else {
         mems.forEach(function (m) {
@@ -225,7 +190,7 @@
         const empty = document.createElement("div");
         empty.className = "hint";
         empty.style.margin = "0";
-        empty.textContent = isEn() ? "Toggle Thinking Mode to start the live consciousness stream." : "開啟思維模式後將顯示即時意識紀錄。";
+        empty.textContent = isEn() ? "Turn on Thinking Mode to see Alpha2's moments here." : "開啟思維模式後，這裡會記下 Alpha2 的片刻。";
         logBox.appendChild(empty);
       } else {
         entries.slice(0, 8).forEach(function (entry) {
@@ -233,8 +198,7 @@
           row.className = "autonomy-tl-row kind-" + (entry.kind || "action");
           const meta = document.createElement("div");
           meta.className = "autonomy-tl-meta";
-          const sonarSuffix = (typeof entry.sonarCm === "number" && entry.sonarCm > 0) ? (" · " + entry.sonarCm + " cm") : "";
-          meta.textContent = formatClock(entry.timeMs) + " · " + phaseLabel(entry.phase) + sonarSuffix;
+          meta.textContent = formatClock(entry.timeMs) + " · " + phaseLabel(entry.phase);
           const body = document.createElement("div");
           body.className = "autonomy-tl-text";
           body.textContent = entry.text || "";
@@ -245,23 +209,12 @@
       }
     }
 
-    const faceCountBadge = el("autonomyFaceCountBadge");
-    if (faceCountBadge) {
-      const n = s.detectedFaces || 0;
-      faceCountBadge.textContent = (isEn() ? "Faces: " : "人臉: ") + n;
-      faceCountBadge.className = "telemetry-pill " + (n > 0 ? "pill-emerald" : "pill-muted");
-    }
-    const legsLookUps = el("autonomyLegsLookUps");
-    if (legsLookUps) legsLookUps.textContent = String(s.legsLookUpsCount || 0);
-    const faceScans = el("autonomyFaceScans");
-    if (faceScans) faceScans.textContent = String(s.faceScansSent || 0);
-
     const greetBanner = el("autonomyXiaozhiGreetBanner");
     if (greetBanner) {
       if (s.lastXiaozhiGreeting) {
         greetBanner.style.display = "block";
-        const ts = s.lastXiaozhiGreetingAtMs ? (" (" + formatClock(s.lastXiaozhiGreetingAtMs) + ")") : "";
-        greetBanner.textContent = "👋 " + s.lastXiaozhiGreeting + ts;
+        const ts = s.lastXiaozhiGreetingAtMs ? (" · " + formatClock(s.lastXiaozhiGreetingAtMs)) : "";
+        greetBanner.textContent = s.lastXiaozhiGreeting + ts;
       } else {
         greetBanner.style.display = "none";
       }
@@ -275,9 +228,9 @@
       if (!s.faceRecognition) {
         faceCountdown.textContent = isEn() ? "Paused" : "已暫停";
       } else if (nextMs > 0) {
-        faceCountdown.textContent = (isEn() ? "Next 30s AI check in " : "下次 30 秒 AI 辨識倒數：") + formatRelSec(nextMs);
+        faceCountdown.textContent = (isEn() ? "Next check in " : "下次留意：") + formatRelSec(nextMs);
       } else {
-        faceCountdown.textContent = isEn() ? "Armed — waiting for face or legs" : "已就緒 — 偵測到人臉或雙腿即反應";
+        faceCountdown.textContent = isEn() ? "Watching gently" : "準備就緒";
       }
     }
     if (faceBar) {
@@ -287,7 +240,7 @@
 
     const faceIdentity = el("autonomyFaceIdentity");
     if (faceIdentity) {
-      faceIdentity.textContent = s.lastFaceIdentity || (isEn() ? "Watching for faces..." : "等待偵測人臉…");
+      faceIdentity.textContent = s.lastFaceIdentity || (isEn() ? "Looking out for familiar faces…" : "正在留意有沒有認識的人…");
     }
     const faceThumb = el("autonomyFaceThumb");
     const faceEmpty = el("autonomyFaceThumbEmpty");
@@ -312,8 +265,8 @@
         empty.className = "hint";
         empty.style.margin = "4px 0 0";
         empty.textContent = isEn()
-          ? "No people remembered yet. Stand in front of Alpha2, type a name above, and click Remember Person."
-          : "尚未記住任何人物。請站在鏡頭前輸入人名並按「記住此人」，之後辨識到就會通知小智指名問候。";
+          ? "Stand in front of Alpha2, enter a name above, and tap Remember."
+          : "站在鏡頭前輸入名字並按「記住」，Alpha2 下次見到就會請小智打招呼。";
         peopleBox.appendChild(empty);
       } else {
         people.forEach(function (p) {
@@ -339,8 +292,8 @@
           const nt = document.createElement("div");
           nt.className = "autonomy-person-note";
           nt.textContent = p.note || (p.hasSignature
-            ? (isEn() ? "Camera face signature saved" : "已儲存相機特徵")
-            : (isEn() ? "Name saved" : "已儲存姓名"));
+            ? (isEn() ? "Face remembered" : "已記住樣貌")
+            : (isEn() ? "Saved" : "已儲存"));
           info.appendChild(nm);
           info.appendChild(nt);
           row.appendChild(info);
@@ -350,7 +303,7 @@
           const greetBtn = document.createElement("button");
           greetBtn.type = "button";
           greetBtn.className = "secondary autonomy-person-btn";
-          greetBtn.textContent = isEn() ? "👋 Greet" : "👋 問候";
+          greetBtn.textContent = isEn() ? "Say hi" : "打招呼";
           greetBtn.onclick = function () { autonomyGreetPerson(p.name); };
           const delBtn = document.createElement("button");
           delBtn.type = "button";
@@ -367,12 +320,13 @@
     }
 
     const visionCount = el("autonomyVisionCount");
-    if (visionCount) visionCount.textContent = String(s.totalAiPhotos || 0);
-
-    const visionSource = el("autonomyVisionSource");
-    if (visionSource) {
-      visionSource.textContent = s.lastAiSource ? s.lastAiSource : (isEn() ? "standby" : "待命");
+    if (visionCount) {
+      const n = s.totalAiPhotos || 0;
+      visionCount.textContent = n > 0
+        ? (isEn() ? (n + (n === 1 ? " photo" : " photos")) : ("已看 " + n + " 張"))
+        : "";
     }
+
     const visionText = el("autonomyVisionText");
     if (visionText) {
       if (s.lastAiError) {
@@ -383,8 +337,8 @@
         visionText.classList.remove("is-warn");
       } else {
         visionText.textContent = isEn()
-          ? "Every captured photo (Thinking Mode, Face ID, or Camera tab) is forwarded to AI here."
-          : "所有拍攝相片（思維模式、人臉識別或相機拍照）都會即時送交 AI 分析並顯示於此。";
+          ? "Photos Alpha2 takes will appear here with what it notices."
+          : "Alpha2 拍下的畫面與所見所感會靜靜顯示在這裡。";
         visionText.classList.remove("is-warn");
       }
     }
@@ -394,28 +348,20 @@
     if (objBox) {
       objBox.innerHTML = "";
       const tags = [];
-      if (s.lastRecognizedPersonName) tags.push({ text: "👤 " + s.lastRecognizedPersonName, kind: "person" });
-      else if (s.detectedFaces > 0) tags.push({ text: isEn() ? "👤 Person" : "👤 人類", kind: "person" });
-      if (s.legsDetected) tags.push({ text: isEn() ? "🦵 Person's Legs" : "🦵 人的雙腿", kind: "legs" });
-      if (s.wallDetected) tags.push({ text: isEn() ? "🧱 Wall Ahead" : "🧱 前方牆壁", kind: "wall" });
+      if (s.lastRecognizedPersonName) tags.push({ text: s.lastRecognizedPersonName, kind: "person" });
+      else if (s.detectedFaces > 0) tags.push({ text: isEn() ? "Person" : "人類", kind: "person" });
+      if (s.legsDetected) tags.push({ text: isEn() ? "Someone standing nearby" : "有人站在身旁", kind: "legs" });
+      if (s.wallDetected) tags.push({ text: isEn() ? "Wall ahead" : "前方有牆", kind: "wall" });
       const objs = Array.isArray(s.detectedObjects) ? s.detectedObjects : [];
       objs.forEach(function (o) {
-        tags.push({ text: "📦 " + String(o), kind: "obj" });
+        tags.push({ text: String(o), kind: "obj" });
       });
-      if (tags.length === 0) {
-        const empty = document.createElement("span");
-        empty.className = "hint";
-        empty.style.margin = "0";
-        empty.textContent = isEn() ? "Scanning for people, legs, walls & room objects…" : "正在掃描人物、雙腿、牆壁與物件…";
-        objBox.appendChild(empty);
-      } else {
-        tags.forEach(function (tItem) {
-          const chip = document.createElement("span");
-          chip.className = "autonomy-memory-chip chip-" + tItem.kind;
-          chip.textContent = tItem.text;
-          objBox.appendChild(chip);
-        });
-      }
+      tags.forEach(function (tItem) {
+        const chip = document.createElement("span");
+        chip.className = "autonomy-memory-chip chip-" + tItem.kind;
+        chip.textContent = tItem.text;
+        objBox.appendChild(chip);
+      });
     }
 
     const visionThumb = el("autonomyVisionThumb");
