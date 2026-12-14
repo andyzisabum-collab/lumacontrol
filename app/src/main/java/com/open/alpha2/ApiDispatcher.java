@@ -479,6 +479,10 @@ public final class ApiDispatcher {
                 return ubxApi.servoOneResponse(query);
             case "servo/all":
                 return ubxApi.servoAllResponse(query);
+            case "servo/slacken":
+                return autonomyCenter != null
+                        ? autonomyCenter.slackenServosNowResponse()
+                        : ubxApi.servoSlackenResponse();
             case "servo/calibrate":
                 return ubxApi.servoCalibrateResponse(query);
             case "servo/enable":

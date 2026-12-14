@@ -13,7 +13,7 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "open-alpha2"
+rootProject.name = "luma-control"
 include ':app'
 include ':sdk-module:hardware-direct'
 // 2026-09: ':sdk-module:ubtechalpha2robot' (Alpha2OpenSdk binder) 已刪除 ——

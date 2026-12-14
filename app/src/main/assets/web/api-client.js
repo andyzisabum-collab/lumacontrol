@@ -1209,6 +1209,11 @@ const Alpha2Api = (function() {
     return api('servo/read-all', params);
   }
 
+  function servoSlacken(params) {
+    // 立即停止運動並切斷全部舵機（含雙腳 7-16）動力／脫力
+    return api('servo/slacken', params);
+  }
+
   function servoSonar(params) {
     if (params && params.distance != null) assertRange(Number(params.distance), 0, 100, 'distance');
     // 設定聲納觸發距離閾值 (chest cmd 4 / 0x04 sub 10 / 0x0A，真機已確認；0＝關)
@@ -1811,6 +1816,7 @@ const Alpha2Api = (function() {
     servoOne,
     servoRead,
     servoReadAll,
+    servoSlacken,
     servoSonar,
     servoSonarGet,
     servoUpgrade,

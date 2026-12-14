@@ -37,7 +37,7 @@ const I18N = {
   nav_led:                { zh: "💡 LED",           en: "💡 LED" },
   nav_camera:             { zh: "📷 相機",          en: "📷 Camera" },
   nav_blockly:            { zh: "🧩 積木編程 ↗",   en: "🧩 Blockly ↗" },
-  nav_brand_sub:          { zh: "機械人控制台",    en: "Robot Console" },
+  nav_brand_sub:          { zh: "Luma Control",    en: "Luma Control" },
   nav_blockly_title:      { zh: "在新分頁開啟 Blockly 積木編程", en: "Open Blockly visual programming in a new tab" },
 
   // -- 狀態分頁 --
@@ -1111,7 +1111,7 @@ const I18N = {
   xz_ph_token:           { zh: "Access Token（留空自動）", en: "Access Token (leave empty for auto)" },
 
   // -- 主頁 / 思維模式 / 人物與問候 --
-  autonomy_hero_title:    { zh: "Alpha2", en: "Alpha2" },
+  autonomy_hero_title:    { zh: "Luma", en: "Luma" },
   autonomy_hero_sub:      { zh: "隨時準備好陪伴你", en: "Ready whenever you are" },
   autonomy_pairing_hint:  { zh: "請於 xiaozhi.me 輸入配對碼以啟用語音：",
                             en: "Enter this code on xiaozhi.me to enable voice:" },
@@ -1121,9 +1121,9 @@ const I18N = {
   autonomy_sw_follow_t:   { zh: "跟隨我", en: "Follow Me" },
   autonomy_sw_follow_d:   { zh: "注視你的身影並自然地跟在身邊行走",
                             en: "Keeps an eye on you and walks along beside you" },
-  autonomy_sw_face_t:     { zh: "辨識人物", en: "Recognize People" },
-  autonomy_sw_face_d:     { zh: "定期留意眼前的人，認出熟人後請小智親切問候",
-                            en: "Checks who is nearby every 30s and greets familiar faces" },
+  autonomy_sw_face_t:     { zh: "每 30 秒看世界與認人", en: "30s Vision & People" },
+  autonomy_sw_face_d:     { zh: "每 30 秒拍一張相片傳給小智回應、認人問候，太久沒事做會表現無聊",
+                            en: "Takes a photo every 30s for Xiaozhi to react & greet people, and acts bored when quiet" },
   autonomy_sw_aimic_t:    { zh: "隨時聆聽", en: "Always Listening" },
   autonomy_sw_aimic_d:    { zh: "保持語音助理與麥克風開啟，隨時可以自然對話",
                             en: "Keeps voice assistant and microphone ready on startup" },
@@ -1142,12 +1142,17 @@ const I18N = {
   autonomy_inspect_btn:   { zh: "看看周圍", en: "Look Around" },
   autonomy_face_h:        { zh: "人物與問候", en: "People & Greetings" },
   autonomy_face_btn:      { zh: "看看是誰", en: "Check Who's Here" },
-  autonomy_people_h:      { zh: "認識的人", en: "People Alpha2 Knows" },
+  autonomy_people_h:      { zh: "認識的人", en: "People Luma Knows" },
   autonomy_enroll_name_ph: { zh: "名字 (例: Andy)", en: "Name (e.g. Andy)" },
   autonomy_enroll_note_ph: { zh: "特徵備註 (選填)", en: "Short note (optional)" },
   autonomy_enroll_btn:    { zh: "記住", en: "Remember" },
-  autonomy_vision_h:      { zh: "Alpha2 眼中的世界", en: "Through Alpha2's Eyes" },
+  autonomy_vision_h:      { zh: "Luma 眼中的世界", en: "Through Luma's Eyes" },
   autonomy_no_photo_yet:  { zh: "等待畫面…", en: "Waiting for view…" },
+  slacken_servos_btn:     { zh: "放鬆所有舵機", en: "Slacken Servos" },
+  slacken_modal_title:    { zh: "放鬆所有舵機", en: "Slacken Servos" },
+  slacken_modal_warning:  { zh: "這將會切斷機械人所有舵機的電源，請小心扶持。", en: "This will cut power to your robot's servos, be careful." },
+  slacken_modal_deny:     { zh: "取消", en: "Deny" },
+  slacken_modal_confirm:  { zh: "確認斷電", en: "Confirm" },
 };
 
 /** 查詢目前 uiLang 的翻譯字串，若缺少鍵或語言則退回 zh。用於不屬於靜態

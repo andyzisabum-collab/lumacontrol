@@ -3,21 +3,97 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-<title>Open Alpha2</title>
-<link rel="stylesheet" href="style.css?v=20261213e">
+<title>Luma Control</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3CradialGradient id='g' cx='34%25' cy='30%25' r='70%25'%3E%3Cstop offset='0%25' stop-color='%23ffffff'/%3E%3Cstop offset='42%25' stop-color='%23bfdbfe'/%3E%3Cstop offset='85%25' stop-color='%236366f1'/%3E%3Cstop offset='100%25' stop-color='%231e1b4b'/%3E%3C/radialGradient%3E%3C/defs%3E%3Ccircle cx='32' cy='32' r='26' fill='url(%23g)'/%3E%3Ccircle cx='32' cy='32' r='30' fill='none' stroke='%23bfdbfe' stroke-opacity='0.35' stroke-width='1.5'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css?v=20261213g">
 </head>
 <body class="has-log-dock">
 
 <div id="errorBanner" class="error-banner"></div>
 
+<header class="luma-mobile-header">
+  <div class="luma-brand-lockup" onclick="switchTab('tab-autonomy')" role="button" tabindex="0" aria-label="Luma Control Home">
+    <span class="luma-emblem" aria-hidden="true">
+      <svg viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <radialGradient id="lumaOrbM" cx="35%" cy="30%" r="68%">
+            <stop offset="0%" stop-color="#ffffff"/>
+            <stop offset="45%" stop-color="#cfe3ff"/>
+            <stop offset="86%" stop-color="#7c98f8"/>
+            <stop offset="100%" stop-color="#3b4b8c"/>
+          </radialGradient>
+        </defs>
+        <circle cx="20" cy="20" r="18.2" stroke="rgba(191,219,254,0.34)" stroke-width="1"/>
+        <circle cx="20" cy="20" r="12.6" fill="url(#lumaOrbM)"/>
+        <path d="M16.2 12.2C16.6 14.3 17.7 15.4 19.8 15.8C17.7 16.2 16.6 17.3 16.2 19.4C15.8 17.3 14.7 16.2 12.6 15.8C14.7 15.4 15.8 14.3 16.2 12.2Z" fill="#ffffff" fill-opacity="0.92"/>
+      </svg>
+    </span>
+    <span class="luma-wordmark-stack">
+      <span class="luma-wordmark-wrap">
+        <svg class="luma-wordmark-svg" viewBox="0 0 186 36" fill="none" xmlns="http://www.w3.org/2000/svg" aria-label="LUMA">
+          <defs>
+            <linearGradient id="lumaWordM" x1="0" y1="0" x2="186" y2="36" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#ffffff"/>
+              <stop offset="55%" stop-color="#eef4ff"/>
+              <stop offset="100%" stop-color="#bdd9fe"/>
+            </linearGradient>
+          </defs>
+          <path d="M5 5.5V30.5H27.5" stroke="url(#lumaWordM)" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+          <path d="M47 5.5V19.5C47 27 52.8 31 61.5 31C70.2 31 76 27 76 19.5V5.5" stroke="url(#lumaWordM)" stroke-width="3.2" stroke-linecap="round"/>
+          <path d="M98 30.5V6L115.5 24L133 6V30.5" stroke="url(#lumaWordM)" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+          <path d="M153 30.5L167 5.8L181 30.5" stroke="url(#lumaWordM)" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+          <circle cx="167" cy="23.2" r="2.5" fill="#93c5fd"/>
+        </svg>
+      </span>
+      <span class="luma-control-sub">control</span>
+    </span>
+  </div>
+  <span class="lang-toggle">
+    <button type="button" data-ui-lang-btn="zh" onclick="setUiLanguage('zh')">中文</button>
+    <button type="button" data-ui-lang-btn="en" onclick="setUiLanguage('en')">English</button>
+  </span>
+</header>
+
 <nav class="tab-bar" id="navAlpha2" data-backend-nav="alpha2">
   <div class="side-brand" aria-hidden="false">
-    <span class="side-brand-logo" aria-hidden="true"></span>
-    <span class="side-brand-text">
-      <span class="side-brand-name">Alpha2</span>
-      <!-- 版本字串：入頁由 /api/status 的 appVersion（= build.gradle versionName）自動填，見 app-status.js refreshAppVersion() -->
-      <span class="side-brand-sub" id="sideBrandVersion">-</span>
-    </span>
+    <div class="luma-brand-lockup" onclick="switchTab('tab-autonomy')" role="button" tabindex="0" aria-label="Luma Control Home">
+      <span class="luma-emblem" aria-hidden="true">
+        <svg viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <defs>
+            <radialGradient id="lumaOrbD" cx="35%" cy="30%" r="68%">
+              <stop offset="0%" stop-color="#ffffff"/>
+              <stop offset="45%" stop-color="#cfe3ff"/>
+              <stop offset="86%" stop-color="#7c98f8"/>
+              <stop offset="100%" stop-color="#3b4b8c"/>
+            </radialGradient>
+          </defs>
+          <circle cx="20" cy="20" r="18.2" stroke="rgba(191,219,254,0.34)" stroke-width="1"/>
+          <circle cx="20" cy="20" r="12.6" fill="url(#lumaOrbD)"/>
+          <path d="M16.2 12.2C16.6 14.3 17.7 15.4 19.8 15.8C17.7 16.2 16.6 17.3 16.2 19.4C15.8 17.3 14.7 16.2 12.6 15.8C14.7 15.4 15.8 14.3 16.2 12.2Z" fill="#ffffff" fill-opacity="0.92"/>
+        </svg>
+      </span>
+      <span class="luma-wordmark-stack">
+        <span class="luma-wordmark-wrap">
+          <svg class="luma-wordmark-svg" viewBox="0 0 186 36" fill="none" xmlns="http://www.w3.org/2000/svg" aria-label="LUMA">
+            <defs>
+              <linearGradient id="lumaWordD" x1="0" y1="0" x2="186" y2="36" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#ffffff"/>
+                <stop offset="55%" stop-color="#eef4ff"/>
+                <stop offset="100%" stop-color="#bdd9fe"/>
+              </linearGradient>
+            </defs>
+            <path d="M5 5.5V30.5H27.5" stroke="url(#lumaWordD)" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+            <path d="M47 5.5V19.5C47 27 52.8 31 61.5 31C70.2 31 76 27 76 19.5V5.5" stroke="url(#lumaWordD)" stroke-width="3.2" stroke-linecap="round"/>
+            <path d="M98 30.5V6L115.5 24L133 6V30.5" stroke="url(#lumaWordD)" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+            <path d="M153 30.5L167 5.8L181 30.5" stroke="url(#lumaWordD)" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+            <circle cx="167" cy="23.2" r="2.5" fill="#93c5fd"/>
+          </svg>
+        </span>
+        <span class="luma-control-sub">control</span>
+      </span>
+    </div>
+    <!-- 版本字串：入頁由 /api/status 的 appVersion（= build.gradle versionName）自動填，見 app-status.js refreshAppVersion() -->
+    <span class="side-brand-sub" id="sideBrandVersion">-</span>
   </div>
   <button class="tab-btn active" data-tab="tab-autonomy" onclick="switchTab('tab-autonomy')" data-i18n="nav_autonomy">✨ 主頁</button>
   <button class="tab-btn" data-tab="tab-status" onclick="switchTab('tab-status')" data-i18n="nav_status">📊 狀態</button>
@@ -48,7 +124,7 @@
           <span class="orb-core"></span>
         </div>
         <div>
-          <h1 class="cockpit-title" data-i18n="autonomy_hero_title">Alpha2</h1>
+          <h1 class="cockpit-title" data-i18n="autonomy_hero_title">Luma</h1>
           <p id="autonomyPhaseBadge" class="cockpit-sub" data-i18n="autonomy_hero_sub">隨時準備好陪伴你</p>
         </div>
       </div>
@@ -61,6 +137,13 @@
       <span id="autonomyAiBadge" class="telemetry-pill pill-muted">連線中…</span>
       <span id="autonomySceneBadge" class="telemetry-pill pill-muted">觀察環境中</span>
       <span id="autonomyGaitBadge" class="telemetry-pill pill-muted">標準步行</span>
+      <button type="button" id="homeSlackenBtn" class="slacken-btn" onclick="openSlackenConfirm()">
+        <svg class="slacken-icon" viewBox="0 0 18 18" fill="none" aria-hidden="true">
+          <path d="M9 2.5V8.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+          <path d="M5.2 4.8A5.8 5.8 0 1 0 12.8 4.8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+        </svg>
+        <span data-i18n="slacken_servos_btn">Slacken Servos</span>
+      </button>
     </div>
     <div id="autonomyPairingBanner" class="autonomy-pairing-banner" style="display:none">
       <span data-i18n="autonomy_pairing_hint">請於 xiaozhi.me 輸入配對碼以啟用語音：</span>
@@ -93,8 +176,8 @@
 
     <label class="card autonomy-switch-card accent-emerald" for="autonomyFaceRecogToggle">
       <div class="autonomy-sw-copy">
-        <div class="autonomy-sw-title" data-i18n="autonomy_sw_face_t">辨識人物</div>
-        <div class="autonomy-sw-desc" data-i18n="autonomy_sw_face_d">定期留意眼前的人，認出熟人後請小智親切問候</div>
+        <div class="autonomy-sw-title" data-i18n="autonomy_sw_face_t">每 30 秒看世界與認人</div>
+        <div class="autonomy-sw-desc" data-i18n="autonomy_sw_face_d">每 30 秒拍一張相片傳給小智回應、認人問候，太久沒事做會表現無聊</div>
       </div>
       <span class="cyber-switch">
         <input id="autonomyFaceRecogToggle" type="checkbox" checked onchange="autonomyToggleFaceRecog(this.checked)">
@@ -444,8 +527,17 @@
          「直接轉移」關：切換動作先回站姿；開：A pose 直接均速過渡去 B pose。 -->
     <section class="card" id="ikCard">
       <h2 data-i18n="ik_heading">IK 動作</h2>
-      <div class="row" style="margin-top:0; justify-content:space-between;">
-        <button class="secondary" onclick="ikResetAll()" data-i18n="ik_reset">↩ 開機企姿</button>
+      <div class="row" style="margin-top:0; justify-content:space-between; align-items:center;">
+        <div class="row" style="margin-top:0; gap:8px;">
+          <button class="secondary" onclick="ikResetAll()" data-i18n="ik_reset">↩ 開機企姿</button>
+          <button type="button" class="slacken-btn" onclick="openSlackenConfirm()">
+            <svg class="slacken-icon" viewBox="0 0 18 18" fill="none" aria-hidden="true">
+              <path d="M9 2.5V8.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+              <path d="M5.2 4.8A5.8 5.8 0 1 0 12.8 4.8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+            </svg>
+            <span data-i18n="slacken_servos_btn">Slacken Servos</span>
+          </button>
+        </div>
         <label class="switch-label">
           <span data-i18n="ik_direct_label">直接轉移</span>
           <span class="toggle-switch">
@@ -1878,8 +1970,8 @@
        3. 中間檔案之間沒有排序依賴（function hoisting），保持原 section 順序方便對照。
      尾段 inline <script> 會覆寫 window.onAccelSample，假設 app-accel.js 已定義原本版本——
      所以全部 <script src> 一定要行完才到那個 inline script。 -->
-<script src="app-core.js?v=20261213e"></script>
-<script src="api-client.js?v=20261213d"></script>
+<script src="app-core.js?v=20261213h"></script>
+<script src="api-client.js?v=20261213g"></script>
 <script src="app-status.js?v=20261207b"></script>
 <script src="app-actions.js?v=20261117a"></script>
 <script src="app-speech.js?v=20261117a"></script>
@@ -1901,7 +1993,7 @@
 <script src="app-apk.js?v=20261001a"></script>
 <script src="app-policy.js?v=20261106a"></script>
 <script src="app-fall.js?v=20261117a"></script>
-<script src="app-autonomy.js?v=20261213e"></script>
+<script src="app-autonomy.js?v=20261213h"></script>
 <script src="app-log.js?v=20261213a"></script>
 
 <!-- ============================================================
@@ -2016,6 +2108,23 @@
   });
 })();
 </script>
+
+<div id="slackenConfirmModal" class="luma-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="slackenModalTitle" aria-describedby="slackenModalWarning" onclick="if(event.target===this) closeSlackenConfirm()">
+  <div class="luma-modal-card">
+    <div class="luma-modal-icon" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none">
+        <path d="M12 3.5V11.5" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/>
+        <path d="M7.1 6.4A7.6 7.6 0 1 0 16.9 6.4" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/>
+      </svg>
+    </div>
+    <h3 id="slackenModalTitle" class="luma-modal-title" data-i18n="slacken_modal_title">Slacken Servos</h3>
+    <p id="slackenModalWarning" class="luma-modal-warning" data-i18n="slacken_modal_warning">This will cut power to your robot's servos, be careful.</p>
+    <div class="luma-modal-actions">
+      <button type="button" id="slackenConfirmDenyBtn" class="luma-modal-btn luma-modal-deny" onclick="closeSlackenConfirm()" data-i18n="slacken_modal_deny">Deny</button>
+      <button type="button" id="slackenConfirmOkBtn" class="luma-modal-btn luma-modal-confirm" onclick="confirmSlackenServos()" data-i18n="slacken_modal_confirm">Confirm</button>
+    </div>
+  </div>
+</div>
 
 </body>
 </html>

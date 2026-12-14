@@ -200,6 +200,78 @@ public final class UbxApi {
         return n;
     }
 
+    /** Returns a copy of the latest known 20-axis pose (or official boot standup pose if unknown). */
+    public int[] currentPose20() {
+        int[] pose = ubxPlayer.pose();
+        int[] out = new int[20];
+        int[] src = (pose != null && pose.length >= 20) ? pose : IkPose.BOOT_POSE;
+        System.arraycopy(src, 0, out, 0, 20);
+        return out;
+    }
+
+    /** Sends a smooth 20-axis servo pose directly to the chest board and records it in ubxPlayer. */
+    public boolean sendPose20(int[] angles, int timeMs) {
+        if (angles == null || angles.length < 20) return false;
+        int clampedMs = Math.max(ApiValidator.SERVO_TIME_MIN_MS, Math.min(ApiValidator.SERVO_TIME_MAX_MS, timeMs));
+        HardwareDirectManager dm = HardwareDirectManager.get(appContext);
+        if (!dm.chest().isAvailable()) return false;
+        boolean sent = dm.chest().setAllServos(angles, (short) clampedMs);
+        if (sent) ubxPlayer.notePose(angles);
+        return sent;
+    }
+
+    /**
+     * Immediately cuts power / torque to ALL enabled servos (including legs 7-16, arms, and head).
+     * Stops any active UBX playback first and runs two full cmd-6 passes so every servo goes slack
+     * cleanly while keeping the Android head and Luma Control web server running.
+     */
+    public int slackenAllServos(StringBuilder failedOut) {
+        if (failedOut == null) failedOut = new StringBuilder();
+        try { ubxPlayer.stop(); } catch (Throwable ignored) {}
+        try { Thread.sleep(45); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+
+        int slackened = 0;
+        if (chestQuery != null) {
+            StringBuilder pass1Fail = new StringBuilder();
+            int pass1 = chestQuery.slackenAllServosNoWait(10L, pass1Fail);
+            if (pass1 > 0) {
+                try { Thread.sleep(90); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+                int pass2 = chestQuery.slackenAllServosNoWait(12L, failedOut);
+                slackened = Math.max(pass1, pass2);
+            } else {
+                // Slow confirmed fallback across all enabled servos 1..COUNT
+                for (int id = 1; id <= ServoEnableMask.COUNT; id++) {
+                    if (!ServoEnableMask.isEnabled(id)) continue;
+                    Integer angle = chestQuery.queryServoAbsAngle(id, 130);
+                    if (angle != null) {
+                        slackened++;
+                    } else {
+                        if (failedOut.length() > 0) failedOut.append(',');
+                        failedOut.append(id);
+                    }
+                }
+            }
+        }
+        Log.i(TAG, "slackenAllServos: slackened=" + slackened + " failed=[" + failedOut + "]");
+        try {
+            EventBus.get().publish("servo_slackened",
+                    "{\"slackened\":" + slackened + ",\"allServos\":true}");
+        } catch (Throwable ignored) {}
+        return slackened;
+    }
+
+    public HttpServer.ApiResponse servoSlackenResponse() {
+        StringBuilder failed = new StringBuilder();
+        int n = slackenAllServos(failed);
+        boolean ready = directChestReady();
+        StringBuilder sb = new StringBuilder("{\"ok\":").append(n > 0 || !ready);
+        sb.append(",\"bindReady\":").append(ready);
+        sb.append(",\"allServos\":true,\"servosSlackened\":true");
+        sb.append(",\"slackened\":").append(n);
+        sb.append(",\"failed\":[").append(failed).append("]}");
+        return HttpServer.ApiResponse.ok(sb.toString());
+    }
+
     private static HttpServer.ApiResponse servoDisabledResponse(int id) {
         return HttpServer.ApiResponse.ok("{\"ok\":false,\"error\":\"servo_disabled\",\"id\":" + id + "}");
     }

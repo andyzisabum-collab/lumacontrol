@@ -614,7 +614,7 @@ public class MainActivity extends Activity implements XiaozhiBridge.HostState, G
         root.setPadding(dp(20), dp(24), dp(20), dp(24));
 
         TextView titleView = new TextView(this);
-        titleView.setText("Open Alpha2");
+        titleView.setText("Luma Control");
         titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22);
         titleView.setTextColor(UI_TEXT);
         titleView.setTypeface(Typeface.DEFAULT_BOLD);

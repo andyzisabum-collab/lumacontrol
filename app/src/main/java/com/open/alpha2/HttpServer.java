@@ -614,6 +614,10 @@ public class HttpServer implements Runnable {
         MIME.put(".yaml", "text/yaml; charset=utf-8");
         MIME.put(".png", "image/png");
         MIME.put(".svg", "image/svg+xml");
+        MIME.put(".ttf", "font/ttf");
+        MIME.put(".otf", "font/otf");
+        MIME.put(".woff", "font/woff");
+        MIME.put(".woff2", "font/woff2");
     }
 
     private static final Map<Integer, String> STATUS_TEXT = new HashMap<Integer, String>();

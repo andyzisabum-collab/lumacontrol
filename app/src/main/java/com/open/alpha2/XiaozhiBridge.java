@@ -1122,6 +1122,7 @@ public final class XiaozhiBridge {
                 @Override
                 public void onTtsState(String stateValue) {
                     if ("start".equals(stateValue)) {
+                        xiaozhiTtsSpeaking = true;
                         LedCenter.startMouthLedForTts();
                         // random 動作要與 tts 一起發生，不是說完再做：在 "start"
                         // (開講那刻) 即觸發，等動作與說話同步。實際邏輯在
@@ -1134,6 +1135,7 @@ public final class XiaozhiBridge {
                             audioCenter.triggerRandomFillerAction();
                         }
                     } else if ("stop".equals(stateValue)) {
+                        xiaozhiTtsSpeaking = false;
                         LedCenter.stopMouthLedForTts();
                         if (xiaozhiAutoMode.get()) {
                             // 後開者得 mic：vosk 搶了 mic 就不回搶（等用戶手動 mic/start)。
@@ -1150,6 +1152,7 @@ public final class XiaozhiBridge {
             xiaozhiClient.setDisconnectListener(new XiaozhiClient.DisconnectListener() {
                 @Override
                 public void onUnexpectedDisconnect() {
+                    xiaozhiTtsSpeaking = false;
                     // mute 鍵 LED = 小智連線指示燈，斷線就關燈。
                     setChestMuteLed(false);
                     // 意外斷線可能發生在 TTS 播放中途 (收到 "start" 未收到 "stop")，
@@ -1738,8 +1741,13 @@ public final class XiaozhiBridge {
         return ok;
     }
 
+    private volatile boolean xiaozhiTtsSpeaking = false;
     private volatile String lastXiaozhiGreeting = "";
     private volatile long lastXiaozhiGreetingAtMs = 0L;
+
+    public boolean isXiaozhiSpeaking() {
+        return xiaozhiTtsSpeaking || (hostState != null && hostState.isRobotTtsSpeaking());
+    }
 
     public String getLastXiaozhiGreeting() { return lastXiaozhiGreeting; }
     public long getLastXiaozhiGreetingAtMs() { return lastXiaozhiGreetingAtMs; }
@@ -1799,6 +1807,74 @@ public final class XiaozhiBridge {
                 ? ("Spoke greeting to " + cleanName + " (Xiaozhi offline)")
                 : "Spoke greeting to visitor (Xiaozhi offline)";
         lastXiaozhiGreetingAtMs = now;
+        return false;
+    }
+
+    private static final String[] BORED_FALLBACK_LINES = {
+            "Sigh... it has been so quiet around here. Nothing much is happening.",
+            "Still nothing new in front of me... I am getting a little bored.",
+            "Hmm, just the same quiet room. I wonder if anyone wants to hang out soon."
+    };
+
+    /**
+     * Triggers Xiaozhi to respond naturally aloud to a periodic 30-second camera snapshot.
+     * When {@code actBored} is true (nothing interesting has appeared for a while), instructs
+     * Xiaozhi to act playfully bored. Never interrupts if Xiaozhi is currently speaking.
+     *
+     * @return true if sent live to Xiaozhi WebSocket, false if skipped or handled via local TTS
+     */
+    public boolean respondToPeriodicPhoto(String visionSummary, boolean actBored, int quietStreak) {
+        if (isXiaozhiSpeaking()) {
+            return false;
+        }
+        String cleanSummary = visionSummary != null ? visionSummary.trim() : "";
+        String prompt;
+        if (actBored) {
+            if (!cleanSummary.isEmpty()) {
+                prompt = "Camera 30-second check: Nothing new has happened for a while (" + cleanSummary
+                        + "). Act genuinely bored in a cute, playful way — sigh softly, mention how quiet it is, "
+                        + "or wonder aloud what to do next in 1-2 short natural sentences.";
+            } else {
+                prompt = "Camera 30-second check: It has been completely quiet with nobody around for a while. "
+                        + "Act playfully bored — let out a soft sigh and comment on the quiet room in 1-2 short sentences.";
+            }
+        } else if (!cleanSummary.isEmpty()) {
+            prompt = "Camera 30-second check: I just took a picture and saw: " + cleanSummary
+                    + ". Respond naturally and conversationally to what you see in 1 short sentence.";
+        } else {
+            return false;
+        }
+
+        long now = System.currentTimeMillis();
+        if (isConnected()) {
+            String err = sendDetectText(prompt);
+            if (err == null) {
+                lastXiaozhiGreeting = actBored
+                        ? "Xiaozhi is acting bored (quiet for " + (quietStreak * 30) + "s)"
+                        : ("Xiaozhi reacted: " + (cleanSummary.length() > 64 ? cleanSummary.substring(0, 61) + "..." : cleanSummary));
+                lastXiaozhiGreetingAtMs = now;
+                try {
+                    org.json.JSONObject ev = new org.json.JSONObject();
+                    ev.put("actBored", actBored);
+                    ev.put("quietStreak", quietStreak);
+                    ev.put("summary", cleanSummary);
+                    ev.put("deliveredToXiaozhi", true);
+                    ev.put("timestampMs", now);
+                    EventBus.get().publish("xiaozhi_person_greet", ev.toString());
+                } catch (Throwable ignored) {}
+                return true;
+            }
+        }
+
+        // Offline fallback so the robot still speaks naturally even before pairing
+        if (actBored) {
+            String line = BORED_FALLBACK_LINES[Math.abs(quietStreak) % BORED_FALLBACK_LINES.length];
+            speakAutonomyText(line);
+            lastXiaozhiGreeting = "Acting bored (Xiaozhi offline)";
+            lastXiaozhiGreetingAtMs = now;
+        } else if (!cleanSummary.isEmpty()) {
+            speakAutonomyText(cleanSummary);
+        }
         return false;
     }
 

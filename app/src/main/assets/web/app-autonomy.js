@@ -40,6 +40,10 @@
     if (p === "GREETING_HUMAN") return en ? "Saying hello" : "正在親切打招呼";
     if (p === "REFLECTING") return en ? "Sharing a thought" : "正在分享剛才的想法";
     if (p === "FOLLOWING") return en ? "Following along with you" : "正在跟在你的身邊";
+    if (p === "BORED_RESTING") return en ? "Feeling bored — crouching down to rest" : "有點無聊了，正慢慢蹲下放鬆";
+    if (p === "RESTING") return en ? "Crouched & resting — servos loosened" : "已蹲下休息，所有舵機已放鬆";
+    if (p === "SLACKENED") return en ? "Servos slackened — power cut" : "已切斷舵機電源，全部舵機放鬆中";
+    if (state && state.servosSlackened) return en ? "Servos slackened — resting quietly" : "舵機已放鬆，正安靜休息中";
     if (state && state.headTiltedUp) return en ? "Looking up to see you" : "正抬頭看著你";
     if (state && state.followHuman) return en ? "Following along with you" : "正在跟在你的身邊";
     if (state && state.thinkingMode) return en ? "Exploring the room" : "正在輕鬆探索空間";
@@ -93,16 +97,26 @@
       }
     }
 
-    const socialActive = s.thinkingPhase === "GREETING_HUMAN"
+    const restingActive = !!s.servosSlackened
+      || s.thinkingPhase === "RESTING"
+      || s.thinkingPhase === "SLACKENED"
+      || s.thinkingPhase === "BORED_RESTING";
+    const socialActive = !restingActive && (s.thinkingPhase === "GREETING_HUMAN"
       || s.thinkingPhase === "LOOKING_UP"
       || !!s.headTiltedUp
-      || !!s.lastRecognizedPersonName;
+      || !!s.lastRecognizedPersonName);
 
     const orb = el("autonomyOrb");
     if (orb) {
+      orb.classList.toggle("resting", restingActive);
       orb.classList.toggle("social", socialActive);
-      orb.classList.toggle("thinking", !socialActive && !!s.thinkingMode);
-      orb.classList.toggle("following", !socialActive && !s.thinkingMode && !!s.followHuman);
+      orb.classList.toggle("thinking", !restingActive && !socialActive && !!s.thinkingMode);
+      orb.classList.toggle("following", !restingActive && !socialActive && !s.thinkingMode && !!s.followHuman);
+    }
+
+    const slackenBtn = el("homeSlackenBtn");
+    if (slackenBtn) {
+      slackenBtn.classList.toggle("is-slackened", !!s.servosSlackened);
     }
 
     const phaseBadge = el("autonomyPhaseBadge");
@@ -190,7 +204,7 @@
         const empty = document.createElement("div");
         empty.className = "hint";
         empty.style.margin = "0";
-        empty.textContent = isEn() ? "Turn on Thinking Mode to see Alpha2's moments here." : "開啟思維模式後，這裡會記下 Alpha2 的片刻。";
+        empty.textContent = isEn() ? "Turn on Thinking Mode to see Luma's moments here." : "開啟思維模式後，這裡會記下 Luma 的片刻。";
         logBox.appendChild(empty);
       } else {
         entries.slice(0, 8).forEach(function (entry) {
@@ -228,9 +242,9 @@
       if (!s.faceRecognition) {
         faceCountdown.textContent = isEn() ? "Paused" : "已暫停";
       } else if (nextMs > 0) {
-        faceCountdown.textContent = (isEn() ? "Next check in " : "下次留意：") + formatRelSec(nextMs);
+        faceCountdown.textContent = (isEn() ? "Next photo in " : "下次拍照：") + formatRelSec(nextMs);
       } else {
-        faceCountdown.textContent = isEn() ? "Watching gently" : "準備就緒";
+        faceCountdown.textContent = isEn() ? "Taking photo…" : "準備拍照…";
       }
     }
     if (faceBar) {
@@ -265,8 +279,8 @@
         empty.className = "hint";
         empty.style.margin = "4px 0 0";
         empty.textContent = isEn()
-          ? "Stand in front of Alpha2, enter a name above, and tap Remember."
-          : "站在鏡頭前輸入名字並按「記住」，Alpha2 下次見到就會請小智打招呼。";
+          ? "Stand in front of Luma, enter a name above, and tap Remember."
+          : "站在鏡頭前輸入名字並按「記住」，Luma 下次見到就會請小智打招呼。";
         peopleBox.appendChild(empty);
       } else {
         people.forEach(function (p) {
@@ -337,8 +351,8 @@
         visionText.classList.remove("is-warn");
       } else {
         visionText.textContent = isEn()
-          ? "Photos Alpha2 takes will appear here with what it notices."
-          : "Alpha2 拍下的畫面與所見所感會靜靜顯示在這裡。";
+          ? "Photos Luma takes will appear here with what it notices."
+          : "Luma 拍下的畫面與所見所感會靜靜顯示在這裡。";
         visionText.classList.remove("is-warn");
       }
     }
@@ -468,12 +482,54 @@
     });
   };
 
+  window.openSlackenConfirm = function () {
+    const modal = el("slackenConfirmModal");
+    if (!modal) return;
+    modal.classList.add("is-open");
+    const denyBtn = el("slackenConfirmDenyBtn");
+    if (denyBtn) {
+      setTimeout(function () { denyBtn.focus(); }, 40);
+    }
+  };
+
+  window.closeSlackenConfirm = function () {
+    const modal = el("slackenConfirmModal");
+    if (!modal) return;
+    modal.classList.remove("is-open");
+  };
+
+  window.confirmSlackenServos = function () {
+    const okBtn = el("slackenConfirmOkBtn");
+    const denyBtn = el("slackenConfirmDenyBtn");
+    if (okBtn) okBtn.disabled = true;
+    if (denyBtn) denyBtn.disabled = true;
+    Alpha2Api.servoSlacken().then(function () {
+      window.closeSlackenConfirm();
+      setTimeout(refreshAutonomyStatus, 250);
+    }).catch(function () {
+      window.closeSlackenConfirm();
+      refreshAutonomyStatus();
+    }).finally(function () {
+      if (okBtn) okBtn.disabled = false;
+      if (denyBtn) denyBtn.disabled = false;
+    });
+  };
+
+  document.addEventListener("keydown", function (ev) {
+    if (ev.key === "Escape") {
+      const modal = el("slackenConfirmModal");
+      if (modal && modal.classList.contains("is-open")) {
+        window.closeSlackenConfirm();
+      }
+    }
+  });
+
   window.autonomyHandleEvent = function (type, data) {
     if (!data) return;
     if (type === "autonomy_update") {
       renderAutonomyState(data);
-    } else if (type === "ai_vision" || type === "face_recognition" || type === "xiaozhi_person_greet"
-        || type === "xiaozhi_state" || type === "xiaozhi_mic_state") {
+    } else if (type === "servo_slackened" || type === "ai_vision" || type === "face_recognition"
+        || type === "xiaozhi_person_greet" || type === "xiaozhi_state" || type === "xiaozhi_mic_state") {
       refreshAutonomyStatus();
     }
   };

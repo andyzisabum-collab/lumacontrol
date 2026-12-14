@@ -818,6 +818,49 @@ public final class ChestQuery {
     }
 
     /**
+     * Full power-cut / loosen ALL enabled servos (1..COUNT, including ALL leg servos 7-16).
+     * Unlike {@link #relaxAllNoWait}, this intentionally does NOT skip legs — every enabled
+     * servo receives cmd 6 (0x06) to cut motor torque immediately while keeping Android & WiFi alive.
+     */
+    public int slackenAllServosNoWait(long gapMs, StringBuilder failedOut) {
+        if (!chestReady()) {
+            Log.w(TAG, "slackenAllServosNoWait: chest not ready");
+            return 0;
+        }
+        absAngleDrainUntilMs = android.os.SystemClock.elapsedRealtime() + 1200;
+        int sent = 0;
+        for (int id = 1; id <= com.ubtechinc.alpha.hardware.ServoEnableMask.COUNT; id++) {
+            if (!com.ubtechinc.alpha.hardware.ServoEnableMask.isEnabled(id)) continue;
+            boolean ok;
+            try {
+                int sum = (8 + 6 + id) & 0xFF;
+                byte[] frame = new byte[]{(byte) 0xF8, (byte) 0x8F, 0x08, 0x00, 0x00,
+                        0x06, (byte) id, (byte) sum, (byte) 0xED};
+                ok = HardwareDirectManager.get(appContext).chest().sendRaw(frame);
+            } catch (Exception e) {
+                Log.w(TAG, "slackenAllServosNoWait send failed id=" + id, e);
+                ok = false;
+            }
+            if (ok) {
+                sent++;
+            } else if (failedOut != null) {
+                if (failedOut.length() > 0) failedOut.append(',');
+                failedOut.append(id);
+            }
+            if (gapMs > 0) {
+                try {
+                    Thread.sleep(gapMs);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+            }
+        }
+        absAngleDrainUntilMs = android.os.SystemClock.elapsedRealtime() + 600;
+        return sent;
+    }
+
+    /**
      * 單舵機回讀角度 (cmd 23 / 0x17)，PC 工具「讀角度 6」同款問法。
      * 發送 f8 8f 08 00 00 17 &lt;id&gt; &lt;sum&gt; ed（00 00 頭原幀，與 0x06
      * 一字不差只換 cmd byte；0x06 用這個形實測得，0x17 未驗證過），阻塞等回覆

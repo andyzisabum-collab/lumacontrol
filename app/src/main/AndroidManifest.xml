@@ -34,7 +34,7 @@
          面板設定靠文件本身持久化就夠，不要雲還原。 -->
     <application
         android:allowBackup="false"
-        android:label="Open Alpha2"
+        android:label="Luma Control"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:largeHeap="true"

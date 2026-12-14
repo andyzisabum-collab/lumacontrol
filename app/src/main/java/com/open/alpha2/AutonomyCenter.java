@@ -49,6 +49,7 @@ public final class AutonomyCenter {
     private static final long LEG_LOOKUP_COOLDOWN_MS = 7_500L;
     private static final long LEG_LOOKUP_HOLD_MS = 5_000L;
     private static final long CORNER_WINDOW_MS = 14_000L;
+    private static final long BOREDOM_REST_MS = 75_000L;
     private static final int MAX_THOUGHT_LOG = 14;
     private static final int MAX_ROOM_MEMORY = 6;
     private static final int MAX_DETECTED_OBJECTS = 8;
@@ -128,6 +129,17 @@ public final class AutonomyCenter {
     private volatile float wallConfidence = 0f;
     private volatile int consecutiveVisualWallFrames = 0;
     private volatile int consecutiveLegsFrames = 0;
+
+    // Boredom & servo power-cut resting state
+    private volatile boolean servosSlackened = false;
+    private volatile boolean needStandUpOnWake = false;
+    private volatile int boredomLevel = 0;
+    private volatile long lastInterestingAtMs = System.currentTimeMillis();
+    private volatile int boringInspectStreak = 0;
+    private volatile int quietPhotoStreak = 0;
+    private volatile String lastPeriodicSceneSummary = "";
+    private static final int BORED_QUIET_PHOTOS_THRESHOLD = 3;
+    private static final int CROUCH_QUIET_PHOTOS_THRESHOLD = 5;
 
     private Thread thinkingThread;
     private Thread faceMonitorThread;
@@ -218,6 +230,11 @@ public final class AutonomyCenter {
                 if (objectTrackCenter != null && objectTrackCenter.isRunning()) {
                     try { objectTrackCenter.stop(); } catch (Throwable ignored) {}
                 }
+                if (servosSlackened) {
+                    servosSlackened = false;
+                    needStandUpOnWake = true;
+                }
+                markInteresting();
                 thinkingEnabled = true;
                 thinkingPhase = "AWAKENING";
                 String gaitTag = isImprovedWalkActive() ? "Improved 3D IK gait" : "standard gait";
@@ -239,6 +256,12 @@ public final class AutonomyCenter {
             if (enabled) {
                 if (MotionLock.isLocked()) return "low battery motion lock";
                 if (thinkingEnabled) stopThinkingInternal();
+                if (servosSlackened) {
+                    servosSlackened = false;
+                    needStandUpOnWake = false;
+                    try { actionDirect.standUp(); } catch (Throwable ignored) {}
+                }
+                markInteresting();
                 Map<String, String> q = new HashMap<>();
                 q.put("headFollow", "true");
                 q.put("walkFollow", "true");
@@ -379,19 +402,27 @@ public final class AutonomyCenter {
         notifyChanged();
     }
 
-    private void rememberObservation(String raw) {
-        if (raw == null) return;
+    private void markInteresting() {
+        lastInterestingAtMs = System.currentTimeMillis();
+        boringInspectStreak = 0;
+        quietPhotoStreak = 0;
+        boredomLevel = 0;
+    }
+
+    private boolean rememberObservation(String raw) {
+        if (raw == null) return false;
         String s = raw.replaceAll("\\s+", " ").trim();
-        if (s.isEmpty()) return;
+        if (s.isEmpty()) return false;
         if (s.length() > 96) s = s.substring(0, 93).trim() + "...";
         synchronized (memoryLock) {
             for (String existing : roomMemory) {
-                if (existing.equalsIgnoreCase(s)) return;
+                if (existing.equalsIgnoreCase(s)) return false;
             }
             roomMemory.addFirst(s);
             while (roomMemory.size() > MAX_ROOM_MEMORY) {
                 roomMemory.removeLast();
             }
+            return true;
         }
     }
 
@@ -409,8 +440,9 @@ public final class AutonomyCenter {
         }
     }
 
-    private void rememberDetectedObjects(List<String> objs) {
-        if (objs == null || objs.isEmpty()) return;
+    private int rememberDetectedObjects(List<String> objs) {
+        if (objs == null || objs.isEmpty()) return 0;
+        int added = 0;
         synchronized (memoryLock) {
             for (String o : objs) {
                 String clean = o == null ? "" : o.trim();
@@ -421,12 +453,14 @@ public final class AutonomyCenter {
                 }
                 if (!exists) {
                     detectedObjects.addFirst(clean);
+                    added++;
                     while (detectedObjects.size() > MAX_DETECTED_OBJECTS) {
                         detectedObjects.removeLast();
                     }
                 }
             }
         }
+        return added;
     }
 
     private String pickMemorySnippet() {
@@ -481,6 +515,16 @@ public final class AutonomyCenter {
         ensureObstacleSonarConfigured();
         ensureCameraStartedBestEffort();
         try { ledCenter.setHeadEyeLedLong(6, 7); } catch (Throwable ignored) {}
+        markInteresting();
+
+        // If waking from a crouched / slackened rest, stand back up smoothly first
+        if (needStandUpOnWake) {
+            needStandUpOnWake = false;
+            thinkingPhase = "AWAKENING";
+            recordThought("AWAKENING", "action", "Standing back up smoothly from resting crouch...");
+            try { actionDirect.standUp(); } catch (Throwable ignored) {}
+            if (!sleepInterruptibly(2150)) return;
+        }
 
         String bootGait = isImprovedWalkActive()
                 ? "Thinking mode activated with improved walking. Let me take a look around first!"
@@ -627,6 +671,19 @@ public final class AutonomyCenter {
                 continue;
             }
 
+            // 3.5. Boredom check: if roaming quietly with no people or new discoveries for long enough,
+            // smoothly crouch down and loosen ALL servos to rest.
+            long quietMs = Math.max(0L, now - lastInterestingAtMs);
+            int timePct = (int) Math.min(100L, (quietMs * 100L) / BOREDOM_REST_MS);
+            int streakBoost = boringInspectStreak >= 2 ? (boringInspectStreak - 1) * 18 : 0;
+            boredomLevel = Math.min(100, timePct + streakBoost);
+            boolean personRecently = (now - lastFaceDetectedAtMs) <= 8_000L
+                    || (now - lastLegsDetectedAtMs) <= 8_000L;
+            if (boredomLevel >= 100 && !personRecently) {
+                performBoredCrouchAndSlacken();
+                break;
+            }
+
             // 4. Continuous smooth walking (uses Improved Walking 3D IK automatically when enabled)
             if (!"WALKING".equals(thinkingPhase)) {
                 thinkingPhase = "WALKING";
@@ -691,6 +748,7 @@ public final class AutonomyCenter {
      */
     private void performLegLookUpAndGreet() {
         long now = System.currentTimeMillis();
+        markInteresting();
         lastLegLookUpAtMs = now;
         legsLookUpsCount++;
         thinkingPhase = "LOOKING_UP";
@@ -754,6 +812,7 @@ public final class AutonomyCenter {
     }
 
     private void performSocialGreeting() {
+        markInteresting();
         thinkingPhase = "GREETING_HUMAN";
         recordThought("GREETING_HUMAN", "face", "Person spotted ahead — stopping to look up, recognize & tell Xiaozhi to greet!");
         try { walkCenter.release(); } catch (Throwable ignored) {}
@@ -943,7 +1002,7 @@ public final class AutonomyCenter {
         if (res.ok && !res.text.isEmpty()) {
             CameraPerception.AiSceneTags tags = CameraPerception.parseAiSceneTags(res.text);
             String spoken = tags.cleanText;
-            if (!tags.objects.isEmpty()) rememberDetectedObjects(tags.objects);
+            int newObjectsCount = !tags.objects.isEmpty() ? rememberDetectedObjects(tags.objects) : 0;
             if (tags.wallSeen) {
                 wallDetected = true;
                 detectedScene = "wall";
@@ -967,7 +1026,14 @@ public final class AutonomyCenter {
                 if (mentioned != null) recognized = mentioned.name;
             }
 
-            rememberObservation(spoken);
+            boolean novelObservation = rememberObservation(spoken);
+            if (!recognized.isEmpty() || tags.personSeen || tags.legsSeen || newObjectsCount > 0) {
+                markInteresting();
+            } else if (novelObservation && !tags.wallSeen) {
+                boringInspectStreak = Math.max(0, boringInspectStreak - 1);
+            } else {
+                boringInspectStreak++;
+            }
             recordThought(thinkingPhase, "vision",
                     spoken + (tags.navIntent.isEmpty() ? "" : (" -> AI chose " + tags.navIntent)));
 
@@ -1003,6 +1069,7 @@ public final class AutonomyCenter {
                 executeAiIntent(tags.navIntent);
             }
         } else {
+            boringInspectStreak++;
             String err = (res != null && !res.error.isEmpty()) ? res.error : "AI vision unavailable";
             recordThought(thinkingPhase, "warn", err);
             if (speakNow) {
@@ -1012,6 +1079,49 @@ public final class AutonomyCenter {
                 xiaozhiBridge.speakAutonomyText(fallback);
             }
         }
+    }
+
+    /**
+     * Triggered automatically when Luma becomes bored after exploring quietly without seeing
+     * people or discovering anything new: pauses walking, smoothly crouches down in 3 stages,
+     * settles, and cuts torque / loosens ALL servos into a calm resting state.
+     */
+    private void performBoredCrouchAndSlacken() {
+        try { walkCenter.release(); } catch (Throwable ignored) {}
+        thinkingPhase = "BORED_RESTING";
+        recordThought("BORED_RESTING", "action",
+                "Getting bored with nothing new around — crouching down smoothly and loosening all servos to rest.");
+        xiaozhiBridge.speakAutonomyText(
+                "It is pretty quiet around here. I am getting bored, so I will crouch down and relax all my servos.");
+        try { ledCenter.setHeadEyeLedLong(1, 2); } catch (Throwable ignored) {}
+        if (!sleepInterruptibly(560)) return;
+
+        // Smooth 3-stage crouch from current posture down to balanced IK squat pose
+        int[] basePose = ubxApi != null ? ubxApi.currentPose20() : IkPose.BOOT_POSE;
+        int[] stages = {35, 72, 100};
+        int[] timesMs = {520, 540, 580};
+        for (int i = 0; i < stages.length && !shutdownRequested; i++) {
+            int[] pose = IkPose.compute("squat", stages[i], IkPose.BOOT_POSE, basePose);
+            if (ubxApi != null) {
+                ubxApi.sendPose20(pose, timesMs[i]);
+            }
+            if (!sleepInterruptibly(timesMs[i] + 50L)) return;
+        }
+        // Brief settle at full crouch before cutting servo power so weight rests cleanly
+        if (!sleepInterruptibly(420)) return;
+
+        StringBuilder failed = new StringBuilder();
+        int slackened = ubxApi != null ? ubxApi.slackenAllServos(failed) : 0;
+        servosSlackened = true;
+        needStandUpOnWake = true;
+        thinkingEnabled = false;
+        headTiltedUp = false;
+        headLookUpUntilMs = 0L;
+        thinkingPhase = "RESTING";
+        recordThought("RESTING", "action",
+                "Crouched down and loosened all servos (" + slackened + " servos resting). Toggle Thinking Mode to wake up.");
+        publishAutonomyUpdate();
+        notifyChanged();
     }
 
     private void performDetailedInspection(boolean initialScan) {
@@ -1093,6 +1203,10 @@ public final class AutonomyCenter {
     private void runFaceRecognitionLoop() {
         long lastCamRetryAt = 0L;
         boolean pendingFaceAfterLegLookUp = false;
+        if (lastFaceRecogAtMs <= 0L) {
+            // Take first periodic snapshot ~8s after startup, then strictly every 30 seconds
+            lastFaceRecogAtMs = System.currentTimeMillis() - FACE_RECOG_INTERVAL_MS + 8_000L;
+        }
         while (faceRecogEnabled && !shutdownRequested && !Thread.currentThread().isInterrupted()) {
             long now = System.currentTimeMillis();
             int faces = 0;
@@ -1118,10 +1232,12 @@ public final class AutonomyCenter {
             }
 
             lastDetectedFaces = faces;
+            boolean due30s = (now - lastFaceRecogAtMs >= FACE_RECOG_INTERVAL_MS);
+
             if (faces > 0) {
                 lastFaceDetectedAtMs = now;
+                markInteresting();
                 detectedScene = "person";
-                boolean due30s = (now - lastFaceRecogAtMs >= FACE_RECOG_INTERVAL_MS);
                 if (due30s || pendingFaceAfterLegLookUp) {
                     pendingFaceAfterLegLookUp = false;
                     lastFaceRecogAtMs = now;
@@ -1131,11 +1247,13 @@ public final class AutonomyCenter {
                     }
                 }
             } else if (lookUpOnLegsEnabled && legsDetected
+                    && !servosSlackened
                     && !thinkingEnabled && !isFollowHumanEnabled()
                     && (consecutiveLegsFrames >= 2 || legsConfidence >= 0.72f)
                     && (now - lastLegLookUpAtMs >= LEG_LOOKUP_COOLDOWN_MS)
                     && !isRobotBusyWithMotion()) {
                 // Standby head-up reflex: robot is idle, sees a person's legs -> immediately tilts head UP!
+                markInteresting();
                 lastLegLookUpAtMs = now;
                 legsLookUpsCount++;
                 pendingFaceAfterLegLookUp = true;
@@ -1145,12 +1263,24 @@ public final class AutonomyCenter {
                 recordThought(thinkingPhase, "face",
                         "Person's legs detected (" + Math.round(legsConfidence * 100f)
                                 + "%) — moving head UP (" + TILT_LOOK_UP_DEG + "°) to look at their face!");
+            } else if (due30s && xiaozhiBridge.getConfig().isAutoAnalyzePhotosEnabled()
+                    && (!thinkingEnabled || (now - lastThinkingPhotoAtMs >= 18_000L))) {
+                // Unconditional 30-second snapshot to Xiaozhi so Xiaozhi sees the room and responds
+                // (or acts bored if nothing interesting happens for a while).
+                pendingFaceAfterLegLookUp = false;
+                lastFaceRecogAtMs = now;
+                byte[] jpeg = captureBestEffortJpeg();
+                if (jpeg != null) {
+                    performPeriodic30sPhotoToXiaozhi(jpeg);
+                } else {
+                    publishAutonomyUpdate();
+                }
             } else if (headTiltedUp && !thinkingEnabled && !isFollowHumanEnabled()
                     && headLookUpUntilMs > 0L && now >= headLookUpUntilMs) {
                 // Hold window elapsed with no face remaining -> gently return head to level
                 pendingFaceAfterLegLookUp = false;
                 headLookUpUntilMs = 0L;
-                if (!isRobotBusyWithMotion()) {
+                if (!servosSlackened && !isRobotBusyWithMotion()) {
                     moveHeadSmooth(WalkFollower.PAN_HOME, WalkFollower.TILT_HOME, 420);
                 } else {
                     headTiltedUp = false;
@@ -1160,6 +1290,194 @@ public final class AutonomyCenter {
 
             if (!sleepInterruptibly(950)) break;
         }
+    }
+
+    /**
+     * Captures and sends the periodic 30-second photo to Xiaozhi AI Vision, then prompts Xiaozhi
+     * to respond naturally aloud. If consecutive 30-second snapshots show nothing new or empty
+     * stillness for a while, instructs Xiaozhi to act bored (and crouches & loosens all servos
+     * if idle stillness continues).
+     */
+    private void performPeriodic30sPhotoToXiaozhi(byte[] jpeg) {
+        if (jpeg == null || jpeg.length == 0) return;
+        String roster = knownPeopleStore.formatRosterForPrompt();
+        StringBuilder q = new StringBuilder();
+        q.append("Look at this 30-second camera check from Luma robot. ");
+        if (!roster.isEmpty()) {
+            q.append("Known people you can recognize: ").append(roster).append(". ");
+        }
+        q.append("In 1 short natural sentence, describe what is in front of the robot right now ");
+        q.append("(mention any person by known name, legs, interesting objects, or say if it is just an empty quiet room/wall). ");
+        q.append("Append tags at the end: [PERSON:<ExactNameOrUnknown>], [LEGS], [WALL], [OBJECT:<items>], or [NOTHING] if empty/unchanged.");
+
+        XiaozhiBridge.VisionAnalysisResult res =
+                xiaozhiBridge.analyzePhotoWithAi(jpeg, q.toString(), "periodic_30s", false);
+        faceScansSent.incrementAndGet();
+        lastFaceRecogAtMs = res.timestampMs;
+        if (res.thumbBase64 != null && !res.thumbBase64.isEmpty()) {
+            lastFaceThumbB64 = res.thumbBase64;
+        }
+
+        if (res.ok && !res.text.isEmpty()) {
+            CameraPerception.AiSceneTags tags = CameraPerception.parseAiSceneTags(res.text);
+            String cleanDesc = tags.cleanText;
+            int newObjs = !tags.objects.isEmpty() ? rememberDetectedObjects(tags.objects) : 0;
+
+            String recognized = "";
+            if (!tags.personName.isEmpty() && !"Unknown".equalsIgnoreCase(tags.personName)) {
+                KnownPeopleStore.PersonProfile matched = knownPeopleStore.findByName(tags.personName);
+                recognized = matched != null ? matched.name : tags.personName;
+            }
+            if (recognized.isEmpty()) {
+                KnownPeopleStore.PersonProfile mentioned = knownPeopleStore.findMentionedInText(cleanDesc);
+                if (mentioned != null) recognized = mentioned.name;
+            }
+
+            if (!recognized.isEmpty() || tags.personSeen) {
+                markInteresting();
+                detectedScene = "person";
+                if (!recognized.isEmpty()) {
+                    lastRecognizedPersonName = recognized;
+                    knownPeopleStore.markSeen(recognized);
+                    lastFaceIdentity = recognized + " — " + cleanDesc;
+                } else {
+                    lastFaceIdentity = cleanDesc;
+                }
+                lastPeriodicSceneSummary = cleanDesc;
+                rememberObservation(cleanDesc);
+                boolean sentLive = xiaozhiBridge.notifyPersonSeenAndGreet(recognized, cleanDesc, cleanDesc);
+                recordThought(thinkingPhase, "face", sentLive
+                        ? ("30s check spotted " + (recognized.isEmpty() ? "someone" : recognized) + " — Xiaozhi is responding!")
+                        : ("30s check spotted " + (recognized.isEmpty() ? "someone" : recognized) + "."));
+                publishFaceRecogEvent(res);
+                publishAutonomyUpdate();
+                notifyChanged();
+                return;
+            }
+
+            if (tags.legsSeen && lookUpOnLegsEnabled && !servosSlackened) {
+                markInteresting();
+                legsDetected = true;
+                detectedScene = "legs";
+                legsLookUpsCount++;
+                moveHeadSmooth(WalkFollower.PAN_HOME, TILT_LOOK_UP_DEG, 340);
+                headLookUpUntilMs = System.currentTimeMillis() + LEG_LOOKUP_HOLD_MS;
+                recordThought(thinkingPhase, "face", "30s check spotted someone's legs — tilting head UP to greet them!");
+                if (sleepInterruptibly(620)) {
+                    byte[] upJpeg = captureBestEffortJpeg();
+                    if (upJpeg != null) {
+                        identifyAndGreetPerson(upJpeg, "periodic_leg_lookup", true, false);
+                        return;
+                    }
+                }
+            }
+
+            if (tags.wallSeen) {
+                wallDetected = true;
+                detectedScene = "wall";
+            } else if (!tags.objects.isEmpty()) {
+                detectedScene = "objects";
+            } else {
+                detectedScene = "clear";
+            }
+
+            boolean nothingTag = res.text.toUpperCase(Locale.US).contains("[NOTHING]");
+            boolean looksQuiet = nothingTag || tags.wallSeen || isQuietSceneDescription(cleanDesc);
+            boolean sameAsBefore = !lastPeriodicSceneSummary.isEmpty()
+                    && isSimilarSceneText(cleanDesc, lastPeriodicSceneSummary);
+            boolean firstCheckEver = lastPeriodicSceneSummary.isEmpty();
+
+            if (!looksQuiet && (newObjs > 0 || !sameAsBefore)) {
+                markInteresting();
+                lastPeriodicSceneSummary = cleanDesc;
+                lastFaceIdentity = cleanDesc;
+                rememberObservation(cleanDesc);
+                boolean sent = xiaozhiBridge.respondToPeriodicPhoto(cleanDesc, false, 0);
+                recordThought(thinkingPhase, "vision", sent
+                        ? ("30s photo sent to Xiaozhi: " + cleanDesc)
+                        : ("30s photo: " + cleanDesc));
+            } else {
+                quietPhotoStreak++;
+                boredomLevel = Math.min(100, quietPhotoStreak * 34);
+                if (!cleanDesc.isEmpty()) {
+                    lastPeriodicSceneSummary = cleanDesc;
+                    lastFaceIdentity = cleanDesc;
+                }
+                if (firstCheckEver && !cleanDesc.isEmpty() && quietPhotoStreak == 1) {
+                    // Let Xiaozhi react naturally on the very first check after boot
+                    xiaozhiBridge.respondToPeriodicPhoto(cleanDesc, false, 0);
+                    recordThought(thinkingPhase, "vision", "30s photo sent to Xiaozhi: " + cleanDesc);
+                } else if (quietPhotoStreak >= BORED_QUIET_PHOTOS_THRESHOLD) {
+                    boolean shouldSpeakBored = (quietPhotoStreak == BORED_QUIET_PHOTOS_THRESHOLD)
+                            || (quietPhotoStreak >= CROUCH_QUIET_PHOTOS_THRESHOLD
+                            && (quietPhotoStreak - CROUCH_QUIET_PHOTOS_THRESHOLD) % 3 == 0);
+                    if (shouldSpeakBored) {
+                        xiaozhiBridge.respondToPeriodicPhoto(cleanDesc, true, quietPhotoStreak);
+                        recordThought(thinkingPhase, "reflect",
+                                "Nothing happening for " + (quietPhotoStreak * 30) + "s — Xiaozhi is acting bored.");
+                    }
+                    // If standing idle with nothing happening long enough, crouch & loosen all servos
+                    if (quietPhotoStreak == CROUCH_QUIET_PHOTOS_THRESHOLD
+                            && !thinkingEnabled && !isFollowHumanEnabled()
+                            && !servosSlackened && !isRobotBusyWithMotion()) {
+                        performBoredCrouchAndSlacken();
+                    }
+                } else {
+                    recordThought(thinkingPhase, "vision",
+                            "30s check: quiet (" + quietPhotoStreak + "/" + BORED_QUIET_PHOTOS_THRESHOLD + ").");
+                }
+            }
+        } else {
+            // Even if cloud vision isn't configured yet, track quiet time so Xiaozhi can still act bored
+            quietPhotoStreak++;
+            boredomLevel = Math.min(100, quietPhotoStreak * 34);
+            if (quietPhotoStreak == BORED_QUIET_PHOTOS_THRESHOLD
+                    || (quietPhotoStreak >= CROUCH_QUIET_PHOTOS_THRESHOLD
+                    && (quietPhotoStreak - CROUCH_QUIET_PHOTOS_THRESHOLD) % 3 == 0)) {
+                xiaozhiBridge.respondToPeriodicPhoto("", true, quietPhotoStreak);
+                recordThought(thinkingPhase, "reflect",
+                        "Quiet for " + (quietPhotoStreak * 30) + "s — Xiaozhi is acting bored.");
+            }
+            if (quietPhotoStreak == CROUCH_QUIET_PHOTOS_THRESHOLD
+                    && !thinkingEnabled && !isFollowHumanEnabled()
+                    && !servosSlackened && !isRobotBusyWithMotion()) {
+                performBoredCrouchAndSlacken();
+            }
+        }
+
+        publishFaceRecogEvent(res);
+        publishAutonomyUpdate();
+        notifyChanged();
+    }
+
+    private static boolean isQuietSceneDescription(String text) {
+        if (text == null || text.trim().isEmpty()) return true;
+        String lower = text.toLowerCase(Locale.US);
+        return lower.contains("empty") || lower.contains("nothing") || lower.contains("no one")
+                || lower.contains("nobody") || lower.contains("blank wall") || lower.contains("quiet room")
+                || lower.contains("no people") || lower.contains("just a wall") || lower.contains("unchanged")
+                || lower.contains("空蕩") || lower.contains("沒有人") || lower.contains("沒人")
+                || lower.contains("只有牆") || lower.contains("什麼都沒有");
+    }
+
+    private static boolean isSimilarSceneText(String a, String b) {
+        if (a == null || b == null) return false;
+        String na = a.toLowerCase(Locale.US).replaceAll("[^a-z0-9\\u4e00-\\u9fff]+", " ").trim();
+        String nb = b.toLowerCase(Locale.US).replaceAll("[^a-z0-9\\u4e00-\\u9fff]+", " ").trim();
+        if (na.equals(nb)) return true;
+        if (na.isEmpty() || nb.isEmpty()) return false;
+        String[] wa = na.split("\\s+");
+        String[] wb = nb.split("\\s+");
+        if (wa.length < 2 || wb.length < 2) return false;
+        int overlap = 0;
+        for (String w : wa) {
+            if (w.length() <= 2) continue;
+            for (String w2 : wb) {
+                if (w.equals(w2)) { overlap++; break; }
+            }
+        }
+        int denom = Math.max(1, Math.min(wa.length, wb.length));
+        return ((float) overlap / (float) denom) >= 0.55f;
     }
 
     private boolean isRobotBusyWithMotion() {
@@ -1409,6 +1727,8 @@ public final class AutonomyCenter {
             o.put("avoidanceTurns", avoidanceTurns);
             o.put("itemsInspected", itemsInspected);
             o.put("explorationCycles", explorationCycles);
+            o.put("servosSlackened", servosSlackened);
+            o.put("boredomLevel", boredomLevel);
 
             JSONArray memArr = new JSONArray();
             JSONArray logArr = new JSONArray();
@@ -1606,5 +1926,52 @@ public final class AutonomyCenter {
             }
         });
         return HttpServer.ApiResponse.ok("{\"ok\":true,\"queued\":true}");
+    }
+
+    /**
+     * Immediately halts all active motion/autonomy (without standup recovery) and cuts power
+     * to ALL servos (1..COUNT, including legs, arms, and head). Invoked after user confirms
+     * the "Slacken Servos" warning modal.
+     */
+    public HttpServer.ApiResponse slackenServosNowResponse() {
+        synchronized (modeLock) {
+            thinkingEnabled = false;
+            if (thinkingThread != null) {
+                thinkingThread.interrupt();
+                thinkingThread = null;
+            }
+            if (faceTrackCenter != null && faceTrackCenter.isRunning()) {
+                try { cameraApi.faceTrackStop(); } catch (Throwable ignored) {}
+            }
+            if (colorTrackCenter != null && colorTrackCenter.isRunning()) {
+                try { colorTrackCenter.stop(); } catch (Throwable ignored) {}
+            }
+            if (objectTrackCenter != null && objectTrackCenter.isRunning()) {
+                try { objectTrackCenter.stop(); } catch (Throwable ignored) {}
+            }
+            // Hard-stop walking without any recovery standup frame
+            if (walkCenter != null) {
+                try { walkCenter.stopNow(); } catch (Throwable ignored) {}
+            }
+            headTiltedUp = false;
+            headLookUpUntilMs = 0L;
+            boredomLevel = 0;
+        }
+
+        StringBuilder failed = new StringBuilder();
+        int slackened = ubxApi != null ? ubxApi.slackenAllServos(failed) : 0;
+        servosSlackened = true;
+        needStandUpOnWake = true;
+        thinkingPhase = "SLACKENED";
+        try { ledCenter.setHeadEyeLedLong(1, 2); } catch (Throwable ignored) {}
+        recordThought("SLACKENED", "warn",
+                "Slacken Servos confirmed — power cut to all " + slackened + " servos.");
+        publishAutonomyUpdate();
+        notifyChanged();
+
+        StringBuilder sb = new StringBuilder("{\"ok\":true,\"allServos\":true,\"servosSlackened\":true");
+        sb.append(",\"slackened\":").append(slackened);
+        sb.append(",\"failed\":[").append(failed).append("]}");
+        return HttpServer.ApiResponse.ok(sb.toString());
     }
 }
