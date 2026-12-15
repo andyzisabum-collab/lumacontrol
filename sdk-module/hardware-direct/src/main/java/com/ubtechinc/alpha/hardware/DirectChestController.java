@@ -42,6 +42,30 @@ public final class DirectChestController {
     public void setQuietTx(boolean quiet) { port.setQuietTx(quiet); }
     public void setFrameListener(DirectSerialPort.OnFrameListener l) { port.addListener(l); }
 
+    // -- 外部動作優先權鎖（防 LivingIdle 同跳舞／行路／單軸／IK 搶舵機） --------
+    // 所有非 idle 嘅舵機指令（動作播放、步行、單軸、全組、IK、開機企直、手柄）都經本類落胸板，
+    // 一律標記 externalMotionUntilNs；LivingIdle 只走 setAllServosIdle()，唔會延長呢個時限，
+    // 亦會喺送出最後一刻原子檢查，確保零衝突；等外部動作做完並企穩後自動交返俾 idle。
+    private static final long EXTERNAL_MOTION_SETTLE_MS = 1_100L;
+    private static final Object MOTION_CLAIM_LOCK = new Object();
+    private static volatile long sExternalMotionUntilNs = 0L;
+
+    /** 主動預留外部動作優先權（例如正解析 .ubx 舞步檔／準備起步之前立即叫停 idle）。 */
+    public static void claimExternalMotion(long holdMs) {
+        if (holdMs <= 0L) return;
+        long targetNs = System.nanoTime() + holdMs * 1_000_000L;
+        synchronized (MOTION_CLAIM_LOCK) {
+            if (targetNs > sExternalMotionUntilNs) {
+                sExternalMotionUntilNs = targetNs;
+            }
+        }
+    }
+
+    /** 任何外部動作／跳舞／步行／手動移舵機係咪仲運作緊或未完全企穩。 */
+    public static boolean isExternalMotionActive() {
+        return System.nanoTime() < sExternalMotionUntilNs;
+    }
+
     /** 單舵機：用本 package 的 DeveloperPacketData 打包，保持與原廠完全一致 */
     public boolean setSingleServo(byte id, int angle, short time) {
         if (id < 1 || id > 22) return false;
@@ -52,6 +76,7 @@ public final class DirectChestController {
         // 截 byte 會 wrap 猛扯。time 照舊下限 20，上限跟 spec 32767。
         angle = clampAngle(angle);
         time = clampTime(time);
+        claimExternalMotion((long) time + EXTERNAL_MOTION_SETTLE_MS);
         DeveloperPacketData p = new DeveloperPacketData(5);
         p.putByte(id);
         p.putByte((byte) ((angle >> 8) & 0xFF));
@@ -61,12 +86,13 @@ public final class DirectChestController {
     }
 
     /**
-     * 動作播放幀（跳舞/.ubx）：固定 cmd 3，payload [20軸byte + short time]。
+     * 動作播放幀（跳舞/.ubx／步行）：固定 cmd 3，payload [20軸byte + short time]。
      * 官方 1.1.7.3 {@code PlayMotorBlockData} 都是 cmd 3，兩代胸板一致；
      * 5-mic 實機亦證實 cmd 3 會動。
      * 兼容 20 或 22 軸：22 時前 20 走 cmd3，21/22 各補一發 cmd05（與 time）。
      */
     public boolean playAllServos(int[] angles, short time) {
+        claimExternalMotion((long) clampTime(time) + EXTERNAL_MOTION_SETTLE_MS);
         return sendAllServos(angles, time, RobotWire.CHEST_CMD_SENDMOTOR);
     }
 
@@ -78,9 +104,22 @@ public final class DirectChestController {
      * 單舵機微調一律 cmd 5（setSingleServo）。
      */
     public boolean setAllServos(int[] angles, short time) {
+        claimExternalMotion((long) clampTime(time) + EXTERNAL_MOTION_SETTLE_MS);
         byte cmd = HardwareVersion.is2Mic()
                 ? RobotWire.CHEST_SET_ALL_ANGLE      // 2-mic 官方 0x34
                 : RobotWire.CHEST_CMD_SENDMOTOR;     // 5-mic 實測會動的 cmd 3
+        return sendAllServos(angles, time, cmd);
+    }
+
+    /**
+     * LivingIdle 專用全組指令：不會觸發外部優先權鎖，並在送出前最後一刻原子檢查
+     * {@link #isExternalMotionActive()}，確保永遠不會打斷或搶佔任何舞蹈、步行或手動動作。
+     */
+    public boolean setAllServosIdle(int[] angles, short time) {
+        if (isExternalMotionActive()) return false;
+        byte cmd = HardwareVersion.is2Mic()
+                ? RobotWire.CHEST_SET_ALL_ANGLE
+                : RobotWire.CHEST_CMD_SENDMOTOR;
         return sendAllServos(angles, time, cmd);
     }
 

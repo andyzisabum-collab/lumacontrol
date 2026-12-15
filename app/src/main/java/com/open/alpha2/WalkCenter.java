@@ -280,6 +280,7 @@ public final class WalkCenter {
     }
 
     private boolean startImprovedWithLifecycle(boolean back, float speed, long leaseMs) {
+        com.ubtechinc.alpha.hardware.DirectChestController.claimExternalMotion(2_000L);
         int[][] bounds = calBounds();
         boolean fastStatic = isFastStaticEffective();
         // Enable real Android accelerometer for Slow Walk and Cycle Mode (never needed in pure Fast Static mode)
@@ -405,6 +406,7 @@ public final class WalkCenter {
             return false;
         }
         // 若正收步（已放手）：startWalk 內部會截停再起。
+        com.ubtechinc.alpha.hardware.DirectChestController.claimExternalMotion(2_000L);
         boolean ok = ubxPlayer.startWalk(prog, HardwareDirectManager.get(appContext).chest(),
                 sp, leaseMs, want);
         lastError = ok ? "" : ubxPlayer.lastError();

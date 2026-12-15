@@ -2,32 +2,35 @@ package com.open.alpha2;
 
 import android.util.Log;
 
+import com.ubtechinc.alpha.hardware.DirectChestController;
 import com.ubtechinc.alpha.hardware.MotionLock;
 
+import java.util.Arrays;
 import java.util.Random;
 
 /**
  * "99% Alive" procedural full-body living idle + real-time face-following controller.
  *
  * <p>Whenever Alpha2 is standing idle (not walking, not playing an action, not slackened, not
- * under manual servo tuning), this controller animates all 20 servos at a smooth ~5.2 Hz
- * overlapped cadence so the robot genuinely feels alive and conscious:</p>
+ * under manual servo tuning), this controller animates all 20 servos at a silky, hardware-safe
+ * 380 ms cadence (above Alpha2's 300 ms chest-MCU interpolation floor) with continuous low-pass
+ * filtering and quantization hysteresis so the robot feels genuinely alive without servo jitter:</p>
  * <ul>
- *   <li><b>Organic Head Saccades &amp; Curiosity Gaze (19/20)</b>: natural saccade-and-fixation
- *       scanning across the room with subtle fixation drift, double-takes, and leg-spotted look-ups.</li>
+ *   <li><b>Organic Head Saccades &amp; Curiosity Gaze (19/20)</b>: smooth saccade-and-fixation
+ *       scanning across the room that settles cleanly without micro-buzz, plus leg-spotted look-ups.</li>
  *   <li><b>Instant Real-Time Face-Following</b>: the moment a human face enters view, seamlessly
  *       switches from wandering to damped eye-contact tracking across pan &amp; tilt, with warm
  *       postural acknowledgment and brief lingering gaze after they leave.</li>
- *   <li><b>Balanced Full-Body Leg &amp; Posture Life (7-16)</b>: continuous multi-harmonic weight
+ *   <li><b>Balanced Full-Body Leg &amp; Posture Life (7-16)</b>: gentle low-frequency weight
  *       shifting across hips and ankles, contralateral relaxed knee softening, respiratory knee/hip
  *       breathing, and impulse stances — all using Alpha2's exact level-sole ankle compensation
- *       ({@code ankleComp}) so both soles stay flat and solidly balanced on the floor.</li>
- *   <li><b>Expressive Arms, Elbows &amp; Hands (1-6, 17-18)</b>: coupled respiratory shoulder flow,
- *       natural micro-fidgets, counterbalance arm drape, and mood/impulse gestures (happy perk,
- *       curious head-cock, stretch-and-settle, playful bounce, bored sigh, startled perk).</li>
- *   <li><b>Zero-Conflict Yielding</b>: yields immediately on any walk, action, tracker, policy,
- *       motion lock, slacken command, or manual servo slider drag, and softly re-blends from the
- *       current pose once idle resumes.</li>
+ *       ({@code ankleComp}) computed from quantized hip/knee targets so both soles stay dead-flat.</li>
+ *   <li><b>Expressive Arms, Elbows &amp; Hands (1-6, 17-18)</b>: smooth respiratory shoulder flow,
+ *       gentle wrist sway, counterbalance arm drape, and mood/impulse gestures.</li>
+ *   <li><b>Strict Hardware-Level Yielding &amp; Smooth Take-Over</b>: yields atomically via
+ *       {@link DirectChestController#isExternalMotionActive()} and {@link UbxApi#sendIdlePose20}
+ *       whenever any dance, walk, manual servo/IK command, or tracker runs, then glides smoothly
+ *       back into idle once the action finishes and settles.</li>
  * </ul>
  */
 public final class LivingIdleController {
@@ -42,8 +45,12 @@ public final class LivingIdleController {
         boolean isVoiceOrAlertActive();
     }
 
-    public static final int TICK_MS = 190;
-    public static final int MOVE_MS = 235; // 1.24x overlap for liquid-smooth continuous motion
+    /** Hardware-safe cadence (>= 300 ms chest-MCU floor) so servos interpolate smoothly without judder. */
+    public static final int TICK_MS = 380;
+    /** Gentle ~16% frame overlap for silky continuous interpolation without servo braking or thrashing. */
+    public static final int MOVE_MS = 440;
+    /** Extra-gentle first frame duration when taking back over after a dance, walk, or manual move. */
+    public static final int RESUME_MOVE_MS = 760;
     private static final long MANUAL_GRACE_MS = 3_500L;
     private static final long LED_MIN_UPDATE_GAP_MS = 3_000L;
 
@@ -56,13 +63,15 @@ public final class LivingIdleController {
     private static final double OFF_15 = -120.0;
     private static final double FOOT_PITCH_BOOT_DEG = -7.0; // BOOT_POSE exact: 63-145+210-(-7)=135, 177-95+30+(-7)=105
 
-    private static final int MAX_BODY_SLEW_PER_TICK = 7;
-    private static final int MAX_HEAD_SLEW_PER_TICK = 12;
+    private static final int MAX_BODY_SLEW_PER_TICK = 4;
+    private static final int MAX_HEAD_SLEW_PER_TICK = 8;
+    /** Quantization deadband (deg) preventing +-1 deg integer boundary chatter on real servos. */
+    private static final double QUANT_HYSTERESIS_DEG = 0.72;
 
     /**
      * Pure-Java procedural pose synthesizer separated from Android threads/hardware so all
-     * kinematics, balance equations, saccade/face-lock tracking, and calibration bounds can
-     * be deterministically unit-tested on JVM.
+     * kinematics, balance equations, anti-jitter smoothing, saccade/face-lock tracking, and
+     * calibration bounds can be deterministically unit-tested on JVM.
      */
     public static final class PoseSynthesizer {
         private final Random rng;
@@ -78,9 +87,11 @@ public final class LivingIdleController {
         private double breathPhase = 0.0;
         private double swayTimeSec = 0.0;
 
-        // Smooth blend-in after yielding to walking/actions
+        // Smooth blend-in after yielding to walking/actions + continuous low-pass filter state
         private double blendAlpha = 0.0;
         private int[] lastCmdPose = null;
+        private double[] smoothPose = null;
+        private int[] lastStepSign = null;
 
         public PoseSynthesizer(Random rng) {
             this.rng = rng != null ? rng : new Random();
@@ -89,12 +100,19 @@ public final class LivingIdleController {
         public void resetOnYield() {
             blendAlpha = 0.0;
             lastCmdPose = null;
+            smoothPose = null;
+            lastStepSign = null;
         }
 
         public void syncFromPose(int[] pose20) {
             if (pose20 != null && pose20.length >= 20) {
                 lastCmdPose = new int[20];
-                System.arraycopy(pose20, 0, lastCmdPose, 0, 20);
+                smoothPose = new double[20];
+                lastStepSign = new int[20];
+                for (int i = 0; i < 20; i++) {
+                    lastCmdPose[i] = pose20[i];
+                    smoothPose[i] = pose20[i];
+                }
                 curPan = clampDouble(pose20[18], WalkFollower.PAN_MIN, WalkFollower.PAN_MAX);
                 curTilt = clampDouble(pose20[19], WalkFollower.TILT_MIN, WalkFollower.TILT_MAX);
                 targetPan = curPan;
@@ -108,35 +126,34 @@ public final class LivingIdleController {
 
         /**
          * Advances procedural living animation by {@code dtSec} and computes the next
-         * hardware-safe, ankle-compensated, slew-limited 20-DOF pose.
+         * hardware-safe, anti-jitter smoothed, ankle-compensated, slew-limited 20-DOF pose.
          */
         public int[] step(long nowMs, double dtSec, ConsciousnessEngine.Snapshot snap, int[] currentPoseFallback) {
-            double dt = clampDouble(dtSec, 0.02, 0.5);
+            double dt = clampDouble(dtSec, 0.05, 0.6);
             swayTimeSec += dt;
             breathPhase += 2.0 * Math.PI * snap.breathHz * dt;
             if (breathPhase > 1_000_000.0) breathPhase -= 1_000_000.0;
 
-            if (lastCmdPose == null) {
+            if (lastCmdPose == null || smoothPose == null || lastStepSign == null) {
                 int[] init = (currentPoseFallback != null && currentPoseFallback.length >= 20)
                         ? currentPoseFallback : IkPose.BOOT_POSE;
                 syncFromPose(init);
             }
 
-            // Smooth blend-in ramp (~0.9s) when resuming from walk/action
-            blendAlpha = Math.min(1.0, blendAlpha + dt * 1.15);
+            // Gentle ~1.5s blend-in ramp when smoothly taking back over after a dance/walk/action
+            blendAlpha = Math.min(1.0, blendAlpha + dt * 0.65);
 
             // 1) Update conscious head gaze (face-lock vs leg-lookup vs nearby vs organic saccades)
             updateGaze(nowMs, dt, snap);
 
             // 2) Asymmetric organic human respiration wave in [-1, +1]
-            double breath = Math.sin(breathPhase) + 0.16 * Math.sin(2.0 * breathPhase - 0.35);
-            double breathAmp = 0.75 + 0.45 * snap.arousal; // deeper/livelier when alert
+            double breath = Math.sin(breathPhase) + 0.14 * Math.sin(2.0 * breathPhase - 0.35);
+            double breathAmp = 0.75 + 0.40 * snap.arousal;
 
-            // 3) Multi-harmonic organic weight shift (irrational frequencies so it never loops!)
+            // 3) Calm low-frequency organic weight shift (irrational frequencies, zero high-freq buzz)
             double moodVitality = vitalityScale(snap.mood);
-            double baseSway = 3.2 * Math.sin(swayTimeSec * 0.68)
-                    + 1.45 * Math.sin(swayTimeSec * 0.29 + 1.3)
-                    + 0.65 * Math.sin(swayTimeSec * 1.17 + 2.4);
+            double baseSway = 2.8 * Math.sin(swayTimeSec * 0.45)
+                    + 1.3 * Math.sin(swayTimeSec * 0.21 + 1.3);
             double rollDeg = clampDouble(baseSway * moodVitality, -4.4, 4.4);
 
             // Subtle torso weight-lean toward a face when tracking off-center
@@ -146,7 +163,7 @@ public final class LivingIdleController {
             }
 
             // 4) Baseline knee/hip breathing + mood posture baseline
-            double baseKneeBend = 2.2 * breathAmp * (0.5 + 0.5 * breath); // gentle living softness
+            double baseKneeBend = 2.2 * breathAmp * (0.5 + 0.5 * breath);
             if (snap.mood == ConsciousnessEngine.Mood.SLEEPY) {
                 baseKneeBend += 4.2;
             } else if (snap.mood == ConsciousnessEngine.Mood.RESTLESS) {
@@ -155,28 +172,25 @@ public final class LivingIdleController {
                 baseKneeBend -= 0.8;
             }
 
-            // Contralateral leg relaxation: when weight shifts left (+rollDeg), right knee softens slightly
-            // and vice-versa — natural human standing contrapposto!
+            // Contralateral leg relaxation: natural standing contrapposto
             double rContraBend = Math.max(0.0, rollDeg) * 0.95;
             double lContraBend = Math.max(0.0, -rollDeg) * 0.95;
 
-            // 5) Baseline living arm/elbow/wrist breathing & organic micro-fidgets
-            double rShPitch = 120.0 - 2.6 * breathAmp * breath + 3.2 * Math.sin(swayTimeSec * 0.51 + 0.4) * moodVitality;
-            double lShPitch = 120.0 + 2.6 * breathAmp * breath + 3.2 * Math.sin(swayTimeSec * 0.47 + 2.1) * moodVitality;
+            // 5) Smooth living arm/elbow/wrist breathing (calm low frequencies -> zero servo buzz)
+            double rShPitch = 120.0 - 2.6 * breathAmp * breath + 3.2 * Math.sin(swayTimeSec * 0.42 + 0.4) * moodVitality;
+            double lShPitch = 120.0 + 2.6 * breathAmp * breath + 3.2 * Math.sin(swayTimeSec * 0.39 + 2.1) * moodVitality;
             double rShRoll = 202.0 - 2.2 * breathAmp * (0.5 + 0.5 * breath) - Math.max(0.0, rollDeg) * 0.65;
             double lShRoll = 38.0 + 2.2 * breathAmp * (0.5 + 0.5 * breath) + Math.max(0.0, -rollDeg) * 0.65;
-            double rElbow = 124.0 + 2.6 * breathAmp * (0.5 + 0.5 * breath) + 3.8 * Math.sin(swayTimeSec * 0.63 + 1.1) * moodVitality;
-            double lElbow = 116.0 - 2.6 * breathAmp * (0.5 + 0.5 * breath) - 3.8 * Math.sin(swayTimeSec * 0.58 + 3.2) * moodVitality;
+            double rElbow = 124.0 + 2.6 * breathAmp * (0.5 + 0.5 * breath) + 3.6 * Math.sin(swayTimeSec * 0.48 + 1.1) * moodVitality;
+            double lElbow = 116.0 - 2.6 * breathAmp * (0.5 + 0.5 * breath) - 3.6 * Math.sin(swayTimeSec * 0.44 + 3.2) * moodVitality;
 
-            // Lively organic hand/wrist micro-motion (cal [95..125], home 120 -> keep gentle & expressive!)
-            double rWrist = 115.0 + 6.0 * Math.sin(swayTimeSec * 0.85 + 0.7) * moodVitality
-                    + 2.5 * Math.sin(swayTimeSec * 1.9 + 0.2);
-            double lWrist = 115.0 + 6.0 * Math.sin(swayTimeSec * 0.79 + 2.6) * moodVitality
-                    + 2.5 * Math.sin(swayTimeSec * 1.7 + 1.5);
+            // Smooth expressive hand/wrist sway (cal [95..125], no high-freq flutter)
+            double rWrist = 114.0 + 6.5 * Math.sin(swayTimeSec * 0.52 + 0.7) * moodVitality;
+            double lWrist = 114.0 + 6.5 * Math.sin(swayTimeSec * 0.48 + 2.6) * moodVitality;
 
             // Extra attentive posture warmth when tracking a human face
             if (snap.faceLocked) {
-                rShPitch -= 5.0; // slight welcoming forward poise
+                rShPitch -= 5.0;
                 lShPitch += 5.0;
                 rElbow += 5.0;
                 lElbow -= 5.0;
@@ -184,7 +198,7 @@ public final class LivingIdleController {
                 lShRoll += 2.5;
             }
 
-            // 6) Layer stochastic conscious micro-behavior impulse!
+            // 6) Layer stochastic conscious micro-behavior impulse (all C1-smooth envelopes, zero sharp cusps!)
             double extraRoll = 0.0;
             double extraRKnee = 0.0;
             double extraLKnee = 0.0;
@@ -193,7 +207,7 @@ public final class LivingIdleController {
 
             double p = snap.impulseProgress;
             double bell = Math.sin(Math.PI * p); // smooth 0 -> 1 -> 0 envelope
-            double smoothBell = bell * bell;     // extra-gentle C1 bell
+            double smoothBell = bell * bell;     // C1-smooth zero-derivative endpoints
 
             switch (snap.activeImpulse) {
                 case WEIGHT_SHIFT_LEFT:
@@ -211,17 +225,18 @@ public final class LivingIdleController {
                     rShPitch += 3.0 * smoothBell;
                     break;
                 case HAPPY_PERK: {
-                    double bounce = Math.sin(2.0 * Math.PI * p) * Math.sin(Math.PI * p);
-                    extraRKnee += 3.2 * Math.max(0.0, bounce);
-                    extraLKnee += 3.2 * Math.max(0.0, bounce);
-                    rShPitch -= 11.0 * smoothBell;
-                    lShPitch += 11.0 * smoothBell;
-                    rShRoll -= 6.5 * smoothBell;
-                    lShRoll += 6.5 * smoothBell;
-                    rElbow += 11.0 * smoothBell;
-                    lElbow -= 11.0 * smoothBell;
-                    rWrist += 6.5 * Math.sin(4.0 * Math.PI * p) * bell;
-                    lWrist -= 6.5 * Math.sin(4.0 * Math.PI * p) * bell;
+                    double perkDip = 0.5 * (1.0 - Math.cos(2.0 * Math.PI * p)) * smoothBell;
+                    extraRKnee += 3.0 * perkDip;
+                    extraLKnee += 3.0 * perkDip;
+                    rShPitch -= 10.0 * smoothBell;
+                    lShPitch += 10.0 * smoothBell;
+                    rShRoll -= 6.0 * smoothBell;
+                    lShRoll += 6.0 * smoothBell;
+                    rElbow += 10.0 * smoothBell;
+                    lElbow -= 10.0 * smoothBell;
+                    double wristWave = Math.sin(2.0 * Math.PI * p) * smoothBell;
+                    rWrist += 5.5 * wristWave;
+                    lWrist -= 5.5 * wristWave;
                     headTiltAdd -= 4.5 * smoothBell;
                     break;
                 }
@@ -230,81 +245,81 @@ public final class LivingIdleController {
                     rShPitch -= 8.0 * smoothBell;
                     rElbow += 9.5 * smoothBell;
                     lShPitch -= 2.5 * smoothBell;
-                    rWrist -= 6.0 * smoothBell;
+                    rWrist -= 5.5 * smoothBell;
                     headPanAdd += 6.0 * smoothBell;
                     headTiltAdd -= 4.0 * smoothBell;
                     break;
                 case GENTLE_NOD: {
-                    // Warm double affirmative nod
-                    double nodWave = Math.sin(3.0 * Math.PI * p) * bell;
-                    headTiltAdd += 6.5 * nodWave;
+                    double nodWave = Math.sin(2.0 * Math.PI * p) * smoothBell;
+                    headTiltAdd += 6.0 * nodWave;
                     rShPitch -= 2.5 * smoothBell;
                     lShPitch += 2.5 * smoothBell;
                     break;
                 }
                 case STRETCH_SETTLE: {
-                    // First 60%: gentle upright stretch & shoulder opening; last 40%: soft relaxed settle
                     if (p < 0.62) {
                         double u = Math.sin(Math.PI * (p / 0.62));
-                        extraRKnee -= 2.5 * u;
-                        extraLKnee -= 2.5 * u;
-                        rShPitch += 8.0 * u;  // shoulders subtly back
-                        lShPitch -= 8.0 * u;
-                        rShRoll -= 10.0 * u;  // open arms gracefully
-                        lShRoll += 10.0 * u;
-                        rElbow -= 6.0 * u;
-                        lElbow += 6.0 * u;
-                        headTiltAdd -= 5.0 * u;
+                        double u2 = u * u;
+                        extraRKnee -= 2.4 * u2;
+                        extraLKnee -= 2.4 * u2;
+                        rShPitch += 7.5 * u2;
+                        lShPitch -= 7.5 * u2;
+                        rShRoll -= 9.5 * u2;
+                        lShRoll += 9.5 * u2;
+                        rElbow -= 5.5 * u2;
+                        lElbow += 5.5 * u2;
+                        headTiltAdd -= 5.0 * u2;
                     } else {
                         double u = Math.sin(Math.PI * ((p - 0.62) / 0.38));
-                        extraRKnee += 3.5 * u;
-                        extraLKnee += 3.5 * u;
-                        headTiltAdd += 3.0 * u;
+                        double u2 = u * u;
+                        extraRKnee += 3.4 * u2;
+                        extraLKnee += 3.4 * u2;
+                        headTiltAdd += 3.0 * u2;
                     }
                     break;
                 }
                 case PLAYFUL_BOUNCE: {
-                    double b2 = Math.abs(Math.sin(2.0 * Math.PI * p)) * bell;
+                    // C2-smooth raised cosine bounce (no sharp Math.abs cusp!)
+                    double b2 = 0.5 * (1.0 - Math.cos(2.0 * Math.PI * p)) * smoothBell;
                     extraRKnee += 4.2 * b2;
                     extraLKnee += 4.2 * b2;
-                    double swayArm = Math.sin(2.0 * Math.PI * p) * bell;
-                    rShPitch += 9.0 * swayArm;
-                    lShPitch += 9.0 * swayArm;
-                    rElbow += 6.0 * Math.max(0.0, -swayArm);
-                    lElbow -= 6.0 * Math.max(0.0, swayArm);
-                    rWrist += 7.0 * swayArm;
-                    lWrist -= 7.0 * swayArm;
-                    extraRoll += 2.6 * swayArm;
+                    double swayArm = Math.sin(2.0 * Math.PI * p) * smoothBell;
+                    rShPitch += 8.5 * swayArm;
+                    lShPitch += 8.5 * swayArm;
+                    rElbow += 5.5 * Math.max(0.0, -swayArm);
+                    lElbow -= 5.5 * Math.max(0.0, swayArm);
+                    rWrist += 6.0 * swayArm;
+                    lWrist -= 6.0 * swayArm;
+                    extraRoll += 2.4 * swayArm;
                     break;
                 }
                 case DOUBLE_TAKE: {
-                    // Quick curious glance and crisp look-back
-                    double dtWave = Math.sin(2.0 * Math.PI * p) * bell;
-                    headPanAdd += 14.0 * dtWave;
+                    double dtWave = Math.sin(2.0 * Math.PI * p) * smoothBell;
+                    headPanAdd += 13.0 * dtWave;
                     headTiltAdd -= 3.5 * smoothBell;
                     rShRoll -= 3.5 * smoothBell;
                     lShRoll += 3.5 * smoothBell;
                     break;
                 }
                 case BORED_SIGH:
-                    extraRKnee += 5.5 * smoothBell;
-                    extraLKnee += 5.5 * smoothBell;
+                    extraRKnee += 5.2 * smoothBell;
+                    extraLKnee += 5.2 * smoothBell;
                     rShPitch += 4.5 * smoothBell;
                     lShPitch -= 4.5 * smoothBell;
                     rShRoll += 2.0 * smoothBell;
                     lShRoll -= 2.0 * smoothBell;
-                    headTiltAdd += 8.5 * smoothBell;
+                    headTiltAdd += 8.0 * smoothBell;
                     break;
                 case STARTLED_PERK:
                     extraRKnee -= 2.2 * smoothBell;
                     extraLKnee -= 2.2 * smoothBell;
-                    rShPitch -= 9.5 * smoothBell;
-                    lShPitch += 9.5 * smoothBell;
-                    rShRoll -= 8.0 * smoothBell;
-                    lShRoll += 8.0 * smoothBell;
-                    rElbow += 10.0 * smoothBell;
-                    lElbow -= 10.0 * smoothBell;
-                    headTiltAdd -= 6.5 * smoothBell;
+                    rShPitch -= 9.0 * smoothBell;
+                    lShPitch += 9.0 * smoothBell;
+                    rShRoll -= 7.5 * smoothBell;
+                    lShRoll += 7.5 * smoothBell;
+                    rElbow += 9.5 * smoothBell;
+                    lElbow -= 9.5 * smoothBell;
+                    headTiltAdd -= 6.0 * smoothBell;
                     break;
                 case NONE:
                 default:
@@ -318,8 +333,7 @@ public final class LivingIdleController {
             double rKneeDelta = clampDouble(baseKneeBend + rContraBend + extraRKnee, -2.5, 11.0);
             double lKneeDelta = clampDouble(baseKneeBend + lContraBend + extraLKnee, -2.5, 11.0);
 
-            // Couple hip pitch to 52% of knee bend so the torso stays gracefully upright while pelvis lowers/rises!
-            // Right leg: lower angle = flex/crouch; Left leg: higher angle = flex/crouch.
+            // Couple hip pitch to 52% of knee bend so torso stays upright while pelvis lowers/rises
             double rKnee = IkPose.BOOT_POSE[8] - rKneeDelta;
             double rHip = IkPose.BOOT_POSE[7] - rKneeDelta * 0.52;
             double rAnkle = ankleComp(rHip, rKnee, true, FOOT_PITCH_BOOT_DEG);
@@ -328,83 +342,112 @@ public final class LivingIdleController {
             double lHip = IkPose.BOOT_POSE[12] + lKneeDelta * 0.52;
             double lAnkle = ankleComp(lHip, lKnee, false, FOOT_PITCH_BOOT_DEG);
 
-            // Synchronized hip-roll & ankle-roll keeps BOTH soles 100% flat on the ground!
-            double hrR = 120.0 + finalRoll;
-            double arR = 120.0 + finalRoll;
-            double hrL = 120.0 + finalRoll;
-            double arL = 120.0 + finalRoll;
-
+            double rollAngle = 120.0 + finalRoll;
             double finalPan = clampDouble(curPan + headPanAdd, WalkFollower.PAN_MIN + 2, WalkFollower.PAN_MAX - 2);
             double finalTilt = clampDouble(curTilt + headTiltAdd, WalkFollower.TILT_MIN, WalkFollower.TILT_MAX - 6);
 
-            int[] target = new int[20];
-            target[0] = (int) Math.round(rShPitch);
-            target[1] = (int) Math.round(rShRoll);
-            target[2] = (int) Math.round(rElbow);
-            target[3] = (int) Math.round(lShPitch);
-            target[4] = (int) Math.round(lShRoll);
-            target[5] = (int) Math.round(lElbow);
+            double[] targetDouble = new double[20];
+            targetDouble[0] = rShPitch;
+            targetDouble[1] = rShRoll;
+            targetDouble[2] = rElbow;
+            targetDouble[3] = lShPitch;
+            targetDouble[4] = lShRoll;
+            targetDouble[5] = lElbow;
 
-            target[6] = (int) Math.round(hrR);
-            target[7] = (int) Math.round(rHip);
-            target[8] = (int) Math.round(rKnee);
-            target[9] = (int) Math.round(rAnkle);
-            target[10] = (int) Math.round(arR);
+            targetDouble[6] = rollAngle;
+            targetDouble[7] = rHip;
+            targetDouble[8] = rKnee;
+            targetDouble[9] = rAnkle;
+            targetDouble[10] = rollAngle;
 
-            target[11] = (int) Math.round(hrL);
-            target[12] = (int) Math.round(lHip);
-            target[13] = (int) Math.round(lKnee);
-            target[14] = (int) Math.round(lAnkle);
-            target[15] = (int) Math.round(arL);
+            targetDouble[11] = rollAngle;
+            targetDouble[12] = lHip;
+            targetDouble[13] = lKnee;
+            targetDouble[14] = lAnkle;
+            targetDouble[15] = rollAngle;
 
-            target[16] = (int) Math.round(rWrist);
-            target[17] = (int) Math.round(lWrist);
-            target[18] = (int) Math.round(finalPan);
-            target[19] = (int) Math.round(finalTilt);
+            targetDouble[16] = rWrist;
+            targetDouble[17] = lWrist;
+            targetDouble[18] = finalPan;
+            targetDouble[19] = finalTilt;
 
-            // Blend from previous pose on resume + apply strict per-axis slew limit + calibration clamp
+            // Continuous low-pass filter -> smooth resume blend -> quantization hysteresis -> slew limit
+            double bodyAlpha = clampDouble(dt * 2.4, 0.25, 0.58);
+            double headAlpha = clampDouble(dt * 3.4, 0.35, 0.72);
             int[] out = new int[20];
             for (int i = 0; i < 20; i++) {
-                int blended = (int) Math.round(lastCmdPose[i] + (target[i] - lastCmdPose[i]) * blendAlpha);
+                double lpAlpha = (i >= 18) ? headAlpha : bodyAlpha;
+                smoothPose[i] += (targetDouble[i] - smoothPose[i]) * lpAlpha;
+                double desired = lastCmdPose[i] + (smoothPose[i] - lastCmdPose[i]) * blendAlpha;
+                int quant;
+                if (Math.abs(desired - lastCmdPose[i]) < QUANT_HYSTERESIS_DEG) {
+                    quant = lastCmdPose[i];
+                } else {
+                    quant = (int) Math.round(desired);
+                }
                 int maxStep = (i >= 18) ? MAX_HEAD_SLEW_PER_TICK : MAX_BODY_SLEW_PER_TICK;
-                int delta = blended - lastCmdPose[i];
+                int delta = quant - lastCmdPose[i];
                 if (delta > maxStep) delta = maxStep;
                 else if (delta < -maxStep) delta = -maxStep;
-                int val = ApiValidator.clampServoAngle(i + 1, lastCmdPose[i] + delta);
-                out[i] = val;
+                // 1-tick apex dwell: never micro-twitch +1 -> -1 on consecutive ticks
+                if (Math.abs(delta) == 1 && delta == -lastStepSign[i]) {
+                    delta = 0;
+                }
+                out[i] = ApiValidator.clampServoAngle(i + 1, lastCmdPose[i] + delta);
+            }
+
+            // Lock quantized sole roll & leg pitch monotonically to exact level-sole equations:
+            // deriving hip = half(kneeDelta) and ankle = ankleComp(hip, knee) eliminates +-1 deg
+            // ankle oscillation when hip and knee cross rounding boundaries on different ticks!
+            int syncedRoll = out[6];
+            out[10] = clampStep(lastCmdPose[10], syncedRoll, MAX_BODY_SLEW_PER_TICK, 11);
+            out[11] = clampStep(lastCmdPose[11], syncedRoll, MAX_BODY_SLEW_PER_TICK, 12);
+            out[15] = clampStep(lastCmdPose[15], syncedRoll, MAX_BODY_SLEW_PER_TICK, 16);
+
+            int rKneeDeltaInt = IkPose.BOOT_POSE[8] - out[8];
+            int exactRHip = IkPose.BOOT_POSE[7] - (rKneeDeltaInt >> 1);
+            out[7] = clampStep(lastCmdPose[7], exactRHip, MAX_BODY_SLEW_PER_TICK, 8);
+            int exactRAnkle = (int) Math.round(ankleComp(out[7], out[8], true, FOOT_PITCH_BOOT_DEG));
+            out[9] = clampStep(lastCmdPose[9], exactRAnkle, MAX_BODY_SLEW_PER_TICK, 10);
+
+            int lKneeDeltaInt = out[13] - IkPose.BOOT_POSE[13];
+            int exactLHip = IkPose.BOOT_POSE[12] + (lKneeDeltaInt >> 1);
+            out[12] = clampStep(lastCmdPose[12], exactLHip, MAX_BODY_SLEW_PER_TICK, 13);
+            int exactLAnkle = (int) Math.round(ankleComp(out[12], out[13], false, FOOT_PITCH_BOOT_DEG));
+            out[14] = clampStep(lastCmdPose[14], exactLAnkle, MAX_BODY_SLEW_PER_TICK, 15);
+
+            for (int i = 0; i < 20; i++) {
+                lastStepSign[i] = Integer.compare(out[i], lastCmdPose[i]);
             }
             lastCmdPose = out;
             return out.clone();
         }
 
+        private static int clampStep(int prev, int target, int maxStep, int servoId) {
+            int d = target - prev;
+            if (d > maxStep) d = maxStep;
+            else if (d < -maxStep) d = -maxStep;
+            return ApiValidator.clampServoAngle(servoId, prev + d);
+        }
+
         private void updateGaze(long nowMs, double dt, ConsciousnessEngine.Snapshot snap) {
             if (snap.focus == ConsciousnessEngine.AttentionFocus.TRACKING_FACE && snap.faceLocked) {
-                // Real-time damped eye-contact tracking!
-                // dx = (fx - 0.5)*2 in [-1,+1]; dy = (fy - 0.5)*2 in [-1,+1]
-                // Verified hardware signs (WalkFollower): +dx -> +pan, +dy -> +tilt (105=UP, 155=DOWN)
+                // Real-time damped eye-contact tracking (verified hardware signs: +dx -> +pan, +dy -> +tilt)
                 double dx = (snap.faceX - 0.5) * 2.0;
                 double dy = (snap.faceY - 0.5) * 2.0;
-                double deadband = 0.065;
+                double deadband = 0.075;
                 if (Math.abs(dx) > deadband) {
                     double errX = (Math.abs(dx) - deadband) * Math.signum(dx);
-                    targetPan = clampDouble(curPan + errX * 15.0, WalkFollower.PAN_MIN + 4, WalkFollower.PAN_MAX - 4);
-                } else {
-                    // Subtle living eye-contact micro-drift so stare feels organic, not frozen
-                    targetPan = clampDouble(curPan + 0.35 * Math.sin(swayTimeSec * 1.4),
-                            WalkFollower.PAN_MIN + 4, WalkFollower.PAN_MAX - 4);
+                    targetPan = clampDouble(curPan + errX * 16.0, WalkFollower.PAN_MIN + 4, WalkFollower.PAN_MAX - 4);
                 }
                 if (Math.abs(dy) > deadband) {
                     double errY = (Math.abs(dy) - deadband) * Math.signum(dy);
-                    targetTilt = clampDouble(curTilt + errY * 12.0, WalkFollower.TILT_MIN, WalkFollower.TILT_MAX - 8);
-                } else {
-                    targetTilt = clampDouble(curTilt + 0.25 * Math.cos(swayTimeSec * 1.1),
-                            WalkFollower.TILT_MIN, WalkFollower.TILT_MAX - 8);
+                    targetTilt = clampDouble(curTilt + errY * 13.0, WalkFollower.TILT_MIN, WalkFollower.TILT_MAX - 8);
                 }
-                // Responsive smooth eye-lock easing
-                double alpha = clampDouble(dt * 4.4, 0.25, 0.68);
+                double alpha = clampDouble(dt * 3.8, 0.30, 0.70);
                 curPan += (targetPan - curPan) * alpha;
                 curTilt += (targetTilt - curTilt) * alpha;
-                nextSaccadeAtMs = nowMs + 1_600L;
+                nextSaccadeAtMs = nowMs + 1_800L;
                 return;
             }
 
@@ -412,103 +455,94 @@ public final class LivingIdleController {
                 double dx = (snap.legsX - 0.5) * 2.0;
                 targetPan = clampDouble(WalkFollower.PAN_HOME + dx * 20.0, 90.0, 150.0);
                 targetTilt = WalkFollower.TILT_MIN + 1.0; // 106 deg = looking clearly UP at person's face
-                double alpha = clampDouble(dt * 4.2, 0.25, 0.65);
+                double alpha = clampDouble(dt * 3.6, 0.28, 0.65);
+                curPan += (targetPan - curPan) * alpha;
+                curTilt += (targetTilt - curTilt) * alpha;
+                nextSaccadeAtMs = nowMs + 2_000L;
+                return;
+            }
+
+            if (snap.focus == ConsciousnessEngine.AttentionFocus.REACTING_NEARBY) {
+                targetPan = WalkFollower.PAN_HOME;
+                targetTilt = 112.0;
+                double alpha = clampDouble(dt * 4.0, 0.32, 0.70);
                 curPan += (targetPan - curPan) * alpha;
                 curTilt += (targetTilt - curTilt) * alpha;
                 nextSaccadeAtMs = nowMs + 1_800L;
                 return;
             }
 
-            if (snap.focus == ConsciousnessEngine.AttentionFocus.REACTING_NEARBY) {
-                targetPan = WalkFollower.PAN_HOME;
-                targetTilt = 112.0; // crisp alert look forward-up
-                double alpha = clampDouble(dt * 4.8, 0.30, 0.72);
-                curPan += (targetPan - curPan) * alpha;
-                curTilt += (targetTilt - curTilt) * alpha;
-                nextSaccadeAtMs = nowMs + 1_500L;
-                return;
-            }
-
             if (snap.focus == ConsciousnessEngine.AttentionFocus.LINGERING_GAZE) {
-                // Softly linger near where the person just left with tiny searching drift
-                double driftPan = targetPan + 1.2 * Math.sin(swayTimeSec * 1.8);
-                curPan += (clampDouble(driftPan, WalkFollower.PAN_MIN + 4, WalkFollower.PAN_MAX - 4) - curPan) * clampDouble(dt * 2.0, 0.12, 0.35);
-                curTilt += (targetTilt - curTilt) * clampDouble(dt * 2.0, 0.12, 0.35);
+                // Softly settle where the person just left (no rapid oscillation buzz)
+                double alpha = clampDouble(dt * 1.8, 0.16, 0.40);
+                curPan += (clampDouble(targetPan, WalkFollower.PAN_MIN + 4, WalkFollower.PAN_MAX - 4) - curPan) * alpha;
+                curTilt += (targetTilt - curTilt) * alpha;
                 return;
             }
 
             if (snap.focus == ConsciousnessEngine.AttentionFocus.ATTENTIVE_VOICE) {
-                // Attentive listening gaze: mostly centered slightly up with micro-curiosity glances
                 if (nowMs >= nextSaccadeAtMs) {
                     targetPan = WalkFollower.PAN_HOME + (rng.nextDouble() * 2.0 - 1.0) * 12.0;
                     targetTilt = 115.0 + (rng.nextDouble() * 2.0 - 1.0) * 5.0;
-                    nextSaccadeAtMs = nowMs + 2_200L + (long) (rng.nextDouble() * 2_000L);
+                    nextSaccadeAtMs = nowMs + 2_600L + (long) (rng.nextDouble() * 2_200L);
                 }
-                double alpha = clampDouble(dt * 2.6, 0.16, 0.45);
+                double alpha = clampDouble(dt * 2.2, 0.20, 0.48);
                 curPan += (targetPan - curPan) * alpha;
                 curTilt += (targetTilt - curTilt) * alpha;
                 return;
             }
 
-            // Organic Wandering Saccade-and-Fixation Controller!
+            // Organic Wandering Saccade-and-Fixation Controller (settles cleanly without buzz!)
             if (nowMs >= nextSaccadeAtMs) {
                 pickNextCuriosityGaze(nowMs, snap);
             }
-            // Natural saccade ease: crisp initial turn, gentle fixation settling + micro-drift
             double dist = Math.hypot(targetPan - curPan, targetTilt - curTilt);
-            double easeRate = dist > 6.0 ? (2.8 + snap.arousal * 1.6) : 1.6;
-            double alpha = clampDouble(dt * easeRate, 0.14, 0.58);
-            double microPan = 1.1 * Math.sin(swayTimeSec * 0.95);
-            double microTilt = 0.8 * Math.cos(swayTimeSec * 0.77);
-            curPan += (clampDouble(targetPan + microPan, WalkFollower.PAN_MIN + 4, WalkFollower.PAN_MAX - 4) - curPan) * alpha;
-            curTilt += (clampDouble(targetTilt + microTilt, WalkFollower.TILT_MIN + 2, WalkFollower.TILT_MAX - 8) - curTilt) * alpha;
+            double easeRate = dist > 6.0 ? (2.2 + snap.arousal * 1.1) : 1.5;
+            double alpha = clampDouble(dt * easeRate, 0.18, 0.56);
+            curPan += (clampDouble(targetPan, WalkFollower.PAN_MIN + 4, WalkFollower.PAN_MAX - 4) - curPan) * alpha;
+            curTilt += (clampDouble(targetTilt, WalkFollower.TILT_MIN + 2, WalkFollower.TILT_MAX - 8) - curTilt) * alpha;
         }
 
         private void pickNextCuriosityGaze(long nowMs, ConsciousnessEngine.Snapshot snap) {
-            // Mix of wider room scans (65%) and nearby subtle re-fixations (35%) like real eyes/head
             boolean wideScan = rng.nextDouble() < (0.55 + snap.curiosity * 0.25);
             double newPan;
             double newTilt;
             if (wideScan) {
-                // Choose across natural comfortable human sweep [84..156]
                 newPan = 84.0 + rng.nextDouble() * 72.0;
-                // Bias slightly away from current pan so it looks genuinely interested in a new spot
                 if (Math.abs(newPan - curPan) < 12.0) {
                     newPan = (curPan > 120.0)
                             ? (86.0 + rng.nextDouble() * 28.0)
                             : (126.0 + rng.nextDouble() * 28.0);
                 }
-                // Slightly upward/eye-level curiosity bias [108..132] (sleepy drifts a little lower [118..136])
                 if (snap.mood == ConsciousnessEngine.Mood.SLEEPY) {
                     newTilt = 118.0 + rng.nextDouble() * 18.0;
                 } else {
                     newTilt = 108.0 + rng.nextDouble() * 24.0;
                 }
             } else {
-                // Subtle micro-saccade near current fixation
                 newPan = clampDouble(curPan + (rng.nextDouble() * 2.0 - 1.0) * 14.0, 84.0, 156.0);
                 newTilt = clampDouble(curTilt + (rng.nextDouble() * 2.0 - 1.0) * 8.0, 108.0, 134.0);
             }
             targetPan = newPan;
             targetTilt = newTilt;
 
-            // Natural fixation hold duration: 1.5s..4.3s modulated by arousal & curiosity
-            double baseHoldMs = 1_550.0 + rng.nextDouble() * 2_550.0;
-            double tempo = 1.25 - snap.arousal * 0.45 + snap.boredom * 0.30;
-            nextSaccadeAtMs = nowMs + (long) clampDouble(baseHoldMs * tempo, 1_150.0, 5_200.0);
+            // Calm natural fixation hold duration: 2.0s..4.8s modulated by arousal & curiosity
+            double baseHoldMs = 2_000.0 + rng.nextDouble() * 2_600.0;
+            double tempo = 1.25 - snap.arousal * 0.42 + snap.boredom * 0.28;
+            nextSaccadeAtMs = nowMs + (long) clampDouble(baseHoldMs * tempo, 1_500.0, 5_600.0);
         }
 
         private static double vitalityScale(ConsciousnessEngine.Mood mood) {
             switch (mood) {
                 case DELIGHTED:
                 case PLAYFUL:
-                    return 1.18;
+                    return 1.15;
                 case CURIOUS:
                 case ATTENTIVE:
                 case STARTLED:
-                    return 1.05;
+                    return 1.02;
                 case RESTLESS:
-                    return 1.12;
+                    return 1.08;
                 case CONTEMPLATIVE:
                     return 0.85;
                 case SLEEPY:
@@ -616,6 +650,9 @@ public final class LivingIdleController {
 
     private void runLivingLoop() {
         long lastTickMs = System.currentTimeMillis();
+        int[] lastSentPose = null;
+        boolean firstResumeFrame = true;
+
         while (enabled && !shutdownRequested && !Thread.currentThread().isInterrupted()) {
             long now = System.currentTimeMillis();
             double dtSec = Math.max(0.05, Math.min(0.6, (now - lastTickMs) / 1000.0));
@@ -625,6 +662,7 @@ public final class LivingIdleController {
             try {
                 busy = !MainActivity.isBootServoReady()
                         || MotionLock.isLocked()
+                        || DirectChestController.isExternalMotionActive()
                         || now < manualPauseUntilMs
                         || (busyChecker != null && busyChecker.isServosBusy());
             } catch (Throwable ignored) {}
@@ -641,8 +679,10 @@ public final class LivingIdleController {
             ConsciousnessEngine.Snapshot snap = consciousness.tick(now, (float) dtSec, !busy, extBoredom);
 
             if (busy || ubxApi == null) {
-                if (activelyAnimating) {
+                if (activelyAnimating || lastSentPose != null) {
                     activelyAnimating = false;
+                    lastSentPose = null;
+                    firstResumeFrame = true;
                     synth.resetOnYield();
                 }
                 if (!sleepQuiet(320)) break;
@@ -653,13 +693,29 @@ public final class LivingIdleController {
                 if (!activelyAnimating) {
                     synth.syncFromPose(ubxApi.currentPose20());
                     activelyAnimating = true;
+                    lastSentPose = null;
+                    firstResumeFrame = true;
                 }
                 int[] pose = synth.step(now, dtSec, snap, ubxApi.currentPose20());
-                // Double-check busy state right before TX to prevent any race with walk/action start
-                if (enabled && !shutdownRequested && !MotionLock.isLocked()
-                        && (busyChecker == null || !busyChecker.isServosBusy())) {
-                    ubxApi.sendPose20(pose, MOVE_MS);
+                // Skip redundant UART TX if no integer servo angle changed (prevents servo micro-retrigger buzz)
+                if (lastSentPose != null && Arrays.equals(pose, lastSentPose)) {
                     maybeSyncMoodLed(now, snap.mood, voiceOrAlert);
+                } else if (enabled && !shutdownRequested && !MotionLock.isLocked()
+                        && !DirectChestController.isExternalMotionActive()
+                        && (busyChecker == null || !busyChecker.isServosBusy())) {
+                    int durMs = firstResumeFrame ? RESUME_MOVE_MS : MOVE_MS;
+                    boolean sent = ubxApi.sendIdlePose20(pose, durMs);
+                    if (sent) {
+                        lastSentPose = pose;
+                        firstResumeFrame = false;
+                        maybeSyncMoodLed(now, snap.mood, voiceOrAlert);
+                    } else {
+                        // External action/walk claimed hardware priority right before TX -> yield immediately!
+                        activelyAnimating = false;
+                        lastSentPose = null;
+                        firstResumeFrame = true;
+                        synth.resetOnYield();
+                    }
                 }
             } catch (Throwable t) {
                 Log.w(TAG, "living idle tick error: " + t.getMessage());

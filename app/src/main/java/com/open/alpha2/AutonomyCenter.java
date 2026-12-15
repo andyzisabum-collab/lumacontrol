@@ -314,9 +314,13 @@ public final class AutonomyCenter {
 
     private boolean isServosBusyForLivingIdle() {
         if (shutdownRequested || servosSlackened || crouchInProgress.get() || kickInProgress.get()
-                || thinkingEnabled || roamingEnabled || isFollowHumanEnabled() || isRobotBusyWithMotion()) {
+                || thinkingEnabled || roamingEnabled || isFollowHumanEnabled() || isRobotBusyWithMotion()
+                || PowerControl.isInSavePower()
+                || com.ubtechinc.alpha.hardware.DirectChestController.isExternalMotionActive()
+                || System.currentTimeMillis() < headLookUpUntilMs) {
             return true;
         }
+        if (faceTrackCenter != null && faceTrackCenter.isRunning()) return true;
         if (colorTrackCenter != null && colorTrackCenter.isRunning()) return true;
         if (objectTrackCenter != null && objectTrackCenter.isRunning()) return true;
         PolicyCenter pc = this.policyCenter;

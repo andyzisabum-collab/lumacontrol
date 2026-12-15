@@ -244,6 +244,13 @@ public final class LivingEngineTest {
     }
 
     private static void testLivingIdlePoseSynthesizer() {
+        check(LivingIdleController.TICK_MS >= GaitWalker.WALK_MIN_UPDATE_MS,
+                "LivingIdleController.TICK_MS must be >= 300ms hardware floor, got " + LivingIdleController.TICK_MS);
+        check(LivingIdleController.MOVE_MS > LivingIdleController.TICK_MS,
+                "MOVE_MS must overlap TICK_MS cleanly");
+        check(LivingIdleController.RESUME_MOVE_MS >= 650,
+                "RESUME_MOVE_MS should gently glide back into idle >= 650ms");
+
         ConsciousnessEngine ce = new ConsciousnessEngine(new Random(7L));
         LivingIdleController.PoseSynthesizer synth = new LivingIdleController.PoseSynthesizer(new Random(99L));
 
@@ -252,23 +259,37 @@ public final class LivingEngineTest {
         for (int i = 0; i < 20; i++) { minV[i] = 999; maxV[i] = -999; }
 
         long t = 20_000L;
+        long tickMs = LivingIdleController.TICK_MS;
+        double dtSec = tickMs / 1000.0;
         int[] prev = null;
+        int[] prevPrev = null;
         int impulsesSeen = 0;
+        int chatterReversals = 0;
 
-        // Phase A: 160 ticks (~30s) of organic wandering idle
-        for (int k = 0; k < 160; k++) {
-            t += 190L;
-            ConsciousnessEngine.Snapshot snap = ce.tick(t, 0.19f, true, 0);
+        // Phase A: 85 ticks (~32s) of organic wandering idle at real 380ms hardware cadence
+        for (int k = 0; k < 85; k++) {
+            t += tickMs;
+            ConsciousnessEngine.Snapshot snap = ce.tick(t, (float) dtSec, true, 0);
             if (snap.activeImpulse != ConsciousnessEngine.Impulse.NONE) impulsesSeen++;
-            int[] pose = synth.step(t, 0.19, snap, ImprovedGaitWalker.BOOT_POSE);
+            int[] pose = synth.step(t, dtSec, snap, ImprovedGaitWalker.BOOT_POSE);
             verifyLivingPose(pose, prev, k);
             for (int i = 0; i < 20; i++) {
                 if (pose[i] < minV[i]) minV[i] = pose[i];
                 if (pose[i] > maxV[i]) maxV[i] = pose[i];
+                if (prev != null && prevPrev != null) {
+                    int d1 = prev[i] - prevPrev[i];
+                    int d2 = pose[i] - prev[i];
+                    if (d1 != 0 && d2 == -d1 && Math.abs(d2) == 1) {
+                        chatterReversals++;
+                    }
+                }
             }
+            prevPrev = prev;
             prev = pose;
         }
         check(impulsesSeen > 0, "at least one spontaneous impulse should fire in 30s");
+        check(chatterReversals == 0,
+                "anti-jitter hysteresis should eliminate +-1 deg consecutive reversals, got " + chatterReversals);
         // Verify head, arms, hands, and legs ALL have genuine living movement!
         check((maxV[18] - minV[18]) >= 20, "head pan should wander organically >= 20 deg, got " + (maxV[18] - minV[18]));
         check((maxV[19] - minV[19]) >= 8, "head tilt should wander organically >= 8 deg, got " + (maxV[19] - minV[19]));
@@ -278,13 +299,13 @@ public final class LivingEngineTest {
         check((maxV[0] - minV[0]) >= 6, "right arm should breathe/gesture >= 6 deg, got " + (maxV[0] - minV[0]));
         check((maxV[16] - minV[16]) >= 6, "right wrist should move >= 6 deg, got " + (maxV[16] - minV[16]));
 
-        // Phase B: Face appears on the RIGHT & HIGH (fx=0.86, fy=0.18) -> head must follow RIGHT (>125) and UP (<=114)!
+        // Phase B: Face appears on the RIGHT & HIGH (fx=0.86, fy=0.18) -> head must follow RIGHT (>128) and UP (<=114)!
         int[] lastRight = null;
-        for (int k = 0; k < 22; k++) {
-            t += 190L;
+        for (int k = 0; k < 14; k++) {
+            t += tickMs;
             ce.onFaceObserved(t, 0.86f, 0.18f, 0.25f, "");
-            ConsciousnessEngine.Snapshot snap = ce.tick(t, 0.19f, true, 0);
-            int[] pose = synth.step(t, 0.19, snap, ImprovedGaitWalker.BOOT_POSE);
+            ConsciousnessEngine.Snapshot snap = ce.tick(t, (float) dtSec, true, 0);
+            int[] pose = synth.step(t, dtSec, snap, ImprovedGaitWalker.BOOT_POSE);
             verifyLivingPose(pose, prev, 1000 + k);
             prev = pose;
             lastRight = pose;
@@ -294,17 +315,17 @@ public final class LivingEngineTest {
 
         // Phase C: Face moves to the LEFT (fx=0.14, fy=0.52) -> head must smoothly follow LEFT (<112)!
         int[] lastLeft = null;
-        for (int k = 0; k < 28; k++) {
-            t += 190L;
+        for (int k = 0; k < 18; k++) {
+            t += tickMs;
             ce.onFaceObserved(t, 0.14f, 0.52f, 0.25f, "");
-            ConsciousnessEngine.Snapshot snap = ce.tick(t, 0.19f, true, 0);
-            int[] pose = synth.step(t, 0.19, snap, ImprovedGaitWalker.BOOT_POSE);
+            ConsciousnessEngine.Snapshot snap = ce.tick(t, (float) dtSec, true, 0);
+            int[] pose = synth.step(t, dtSec, snap, ImprovedGaitWalker.BOOT_POSE);
             verifyLivingPose(pose, prev, 2000 + k);
             prev = pose;
             lastLeft = pose;
         }
         check(lastLeft[18] < 112, "face on left should steer pan < 112, got " + lastLeft[18]);
-        System.out.println("  [OK] LivingIdleController full-body balance, ankle flatness, slew limits & face-lock tracking");
+        System.out.println("  [OK] LivingIdleController smooth 380ms cadence, zero +-1 deg jitter, dead-flat soles & face-lock tracking");
     }
 
     private static void verifyLivingPose(int[] pose, int[] prev, int stepIdx) {
@@ -315,19 +336,19 @@ public final class LivingEngineTest {
             check(pose[i] >= lo && pose[i] <= hi,
                     "step " + stepIdx + " axis " + (i + 1) + " OOB: " + pose[i] + " not in [" + lo + "," + hi + "]");
             if (prev != null) {
-                int maxStep = (i >= 18) ? 12 : 7;
+                int maxStep = (i >= 18) ? 8 : 4;
                 check(Math.abs(pose[i] - prev[i]) <= maxStep,
                         "step " + stepIdx + " axis " + (i + 1) + " exceeded slew " + maxStep + ": " + prev[i] + "->" + pose[i]);
             }
         }
-        // Soles must stay flat: ankle roll tracks hip roll within <= 1 deg!
-        check(Math.abs(pose[6] - pose[10]) <= 1, "right sole roll mismatch: hip=" + pose[6] + " ank=" + pose[10]);
-        check(Math.abs(pose[11] - pose[15]) <= 1, "left sole roll mismatch: hip=" + pose[11] + " ank=" + pose[15]);
-        // Soles must stay level in pitch: exact ankleComp within rounding (<= 2 deg)!
+        // Soles must stay dead-flat: ankle roll matches hip roll identically (0 deg twist)!
+        check(pose[6] == pose[10], "right sole roll mismatch: hip=" + pose[6] + " ank=" + pose[10]);
+        check(pose[11] == pose[15], "left sole roll mismatch: hip=" + pose[11] + " ank=" + pose[15]);
+        // Soles must stay level in pitch: exact ankleComp within integer rounding (<= 1.2 deg)!
         double expRAnk = LivingIdleController.PoseSynthesizer.ankleComp(pose[7], pose[8], true, -7.0);
         double expLAnk = LivingIdleController.PoseSynthesizer.ankleComp(pose[12], pose[13], false, -7.0);
-        check(Math.abs(pose[9] - expRAnk) <= 2.2, "right ankle pitch off-level: got=" + pose[9] + " exp=" + expRAnk);
-        check(Math.abs(pose[14] - expLAnk) <= 2.2, "left ankle pitch off-level: got=" + pose[14] + " exp=" + expLAnk);
+        check(Math.abs(pose[9] - expRAnk) <= 1.2, "right ankle pitch off-level: got=" + pose[9] + " exp=" + expRAnk);
+        check(Math.abs(pose[14] - expLAnk) <= 1.2, "left ankle pitch off-level: got=" + pose[14] + " exp=" + expLAnk);
     }
 }
 """
@@ -339,6 +360,13 @@ public final class Log {
     public static int w(String t, String m) { return 0; }
     public static int i(String t, String m) { return 0; }
     public static int d(String t, String m) { return 0; }
+}
+""",
+    "com/ubtechinc/alpha/hardware/DirectChestController.java": """
+package com.ubtechinc.alpha.hardware;
+public final class DirectChestController {
+    public static boolean isExternalMotionActive() { return false; }
+    public static void claimExternalMotion(long holdMs) {}
 }
 """,
     "com/open/alpha2/IkPose.java": """
@@ -374,6 +402,7 @@ package com.open.alpha2;
 public final class UbxApi {
     public int[] currentPose20() { return IkPose.BOOT_POSE.clone(); }
     public boolean sendPose20(int[] p, int ms) { return true; }
+    public boolean sendIdlePose20(int[] p, int ms) { return true; }
 }
 """,
     "com/open/alpha2/LedCenter.java": """

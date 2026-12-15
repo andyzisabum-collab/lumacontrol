@@ -495,6 +495,7 @@ public final class ActionDirect {
     }
 
     public HttpServer.ApiResponse actionPlayDirect(String name) {
+        com.ubtechinc.alpha.hardware.DirectChestController.claimExternalMotion(2_000L);
         WalkCenter wc = walkCenter;
         Boolean walkBack = (wc != null && wc.isImprovedWalking()) ? matchMainWalkDirection(name) : null;
         if (walkBack != null) {
@@ -530,6 +531,7 @@ public final class ActionDirect {
      * 語義動作、随機 filler 共用，HTTP action/play 另有「正在播先報錯」守卫故不經此。
      */
     public UbxErrorCode.API_ERROR_CODE playActionDirect(String nameOrId) {
+        com.ubtechinc.alpha.hardware.DirectChestController.claimExternalMotion(2_000L);
         WalkCenter wc = walkCenter;
         Boolean walkBack = (wc != null && wc.isImprovedWalking()) ? matchMainWalkDirection(nameOrId) : null;
         if (walkBack != null) {

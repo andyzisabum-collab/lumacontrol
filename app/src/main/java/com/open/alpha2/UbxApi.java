@@ -221,6 +221,24 @@ public final class UbxApi {
     }
 
     /**
+     * Idle-only 20-axis pose TX: yields immediately without touching the chest bus if any
+     * UBX action, dance, walk, or manual/external servo motion is active or settling.
+     */
+    public boolean sendIdlePose20(int[] angles, int timeMs) {
+        if (angles == null || angles.length < 20) return false;
+        if (ubxPlayer.isPlaying() || ubxPlayer.isWalking()
+                || com.ubtechinc.alpha.hardware.DirectChestController.isExternalMotionActive()) {
+            return false;
+        }
+        int clampedMs = Math.max(ApiValidator.SERVO_TIME_MIN_MS, Math.min(ApiValidator.SERVO_TIME_MAX_MS, timeMs));
+        HardwareDirectManager dm = HardwareDirectManager.get(appContext);
+        if (!dm.chest().isAvailable()) return false;
+        boolean sent = dm.chest().setAllServosIdle(angles, (short) clampedMs);
+        if (sent) ubxPlayer.notePose(angles);
+        return sent;
+    }
+
+    /**
      * Immediately cuts power / torque to ALL enabled servos (including legs 7-16, arms, and head).
      * Stops any active UBX playback first and runs two full cmd-6 passes so every servo goes slack
      * cleanly while keeping the Android head and Luma Control web server running.
@@ -323,6 +341,7 @@ public final class UbxApi {
         if (!f.isFile()) return HttpServer.ApiResponse.error("not found");
         HardwareDirectManager dm = HardwareDirectManager.get(appContext);
         if (!dm.chest().isAvailable()) return HttpServer.ApiResponse.error("chest not available");
+        com.ubtechinc.alpha.hardware.DirectChestController.claimExternalMotion(2_000L);
         UbxFile ubx;
         try {
             ubx = UbxParser.parseFile(f);
