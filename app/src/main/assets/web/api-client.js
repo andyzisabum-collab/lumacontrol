@@ -1521,6 +1521,12 @@ const Alpha2Api = (function() {
     return api('walk/improved', params);
   }
 
+  function walkMode(params) {
+    if (params && params.mode != null) assertEnum(params.mode, ['slow', 'fast', 'cycle'], 'mode');
+    // 查詢或切換步行模式：slow（慢速＋加速度計修正）／fast（快速靜態循環）／cycle（漫遊依牆距自動切換）
+    return api('walk/mode', params);
+  }
+
   function walkSpeed(params) {
     if (params && params.value != null) assertRange(Number(params.value), 1.0, 2.0, 'value');
     // 設預設行路速度（同時即時套用於行緊嘅路）
@@ -1902,6 +1908,7 @@ const Alpha2Api = (function() {
     systemMusicStop,
     systemMusicVolume,
     walkImproved,
+    walkMode,
     walkSpeed,
     walkStart,
     walkStatus,

@@ -273,6 +273,7 @@ public class MainActivity extends Activity implements XiaozhiBridge.HostState, G
         ledCenter = new LedCenter(this, mainHandler, ringtoneCenter);
         registerDynamicReceiver();
         ledCenter.registerWifiLedReceiver();
+        ledCenter.startEyeBlinkLoop();
         initRobot();
         // pure-direct：10005 胸/頭 ttyS1/ttyS3 + libhead_led.so JNI；
         // 10002 胸/頭 ttySAC0/ttySAC1 + 頭板 MCU 串口 LED。
@@ -432,6 +433,7 @@ public class MainActivity extends Activity implements XiaozhiBridge.HostState, G
                 xiaozhiBridge, voskApi);
         // 按住向前行／向後行（步態 assets/gait/walk_fwd.json＋walk_back.json，源自 .ubx）；手柄 walk:* 映射與 HTTP walk/* 共用。
         walkCenter = new WalkCenter(this, ubxPlayer);
+        walkCenter.setDeviceStatus(deviceStatus);
         actionDirect.setWalkCenter(walkCenter);
         gamepadCenter.attachWalkCenter(walkCenter);
         // 顏色／人臉／物件追蹤行路跟：前進／後退用 WalkCenter 連續步態（hold／release），要等 walkCenter 起好先掛入。

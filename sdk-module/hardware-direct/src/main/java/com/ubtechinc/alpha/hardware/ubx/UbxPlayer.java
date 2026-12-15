@@ -506,11 +506,21 @@ public final class UbxPlayer {
      */
     public boolean startImprovedWalk(DirectChestController chest, int[] lo20, int[] hi20,
             boolean backward, float speed, long leaseMs) {
+        return startImprovedWalk(chest, lo20, hi20, backward, speed, leaseMs, false, null, null);
+    }
+
+    /**
+     * 改進步行（完整版）：支援慢速加速度計防失誤步態、快速靜態循環步態，以及步中無縫切換。
+     */
+    public boolean startImprovedWalk(DirectChestController chest, int[] lo20, int[] hi20,
+            boolean backward, float speed, long leaseMs, boolean fastStatic,
+            ImprovedGaitWalker.AccelProvider accelProvider, Runnable onEnd) {
         WalkSession old = walker;
         if (old != null && old.isFinishing() && playThread != null && playThread.isAlive()) {
             stop();
         }
-        return startImprovedWalkLocked(chest, lo20, hi20, backward, speed, leaseMs);
+        return startImprovedWalkLocked(chest, lo20, hi20, backward, speed, leaseMs,
+                fastStatic, accelProvider, onEnd);
     }
 
     private synchronized boolean startWalkLocked(GaitProgram prog, final DirectChestController chest,
@@ -572,7 +582,8 @@ public final class UbxPlayer {
     }
 
     private synchronized boolean startImprovedWalkLocked(final DirectChestController chest,
-            int[] lo20, int[] hi20, boolean backward, float speed, long leaseMs) {
+            int[] lo20, int[] hi20, boolean backward, float speed, long leaseMs,
+            boolean fastStatic, ImprovedGaitWalker.AccelProvider accelProvider, final Runnable onEnd) {
         if (MotionLock.isLocked()) {
             lastError = "low battery motion lock";
             return false;
@@ -611,7 +622,7 @@ public final class UbxPlayer {
                 }
                 return false;
             }
-        }, poseTracker.snapshot(), lo20, hi20, speed, leaseMs);
+        }, poseTracker.snapshot(), lo20, hi20, speed, leaseMs, fastStatic, accelProvider);
         walker = w;
         playThread = new Thread(new Runnable() {
             @Override public void run() {
@@ -620,6 +631,9 @@ public final class UbxPlayer {
                     w.run();
                 } finally {
                     chest.setQuietTx(false);
+                    if (onEnd != null) {
+                        try { onEnd.run(); } catch (Throwable ignored) {}
+                    }
                     Log.i(TAG, "improved walk end reason=" + w.endReason() + " cycles=" + w.cycles()
                             + " gen=" + gen);
                 }
@@ -627,6 +641,7 @@ public final class UbxPlayer {
         }, "ubx-walk");
         playThread.start();
         Log.i(TAG, "improved walk start dir=" + (backward ? "back" : "fwd")
+                + " style=" + (fastStatic ? "fast_static" : "slow_accel")
                 + " speed=" + speed + "x lease=" + leaseMs + "ms");
         return true;
     }
@@ -718,6 +733,39 @@ public final class UbxPlayer {
         }
     }
 
+    /** Seamlessly switch Slow Accel Walk <-> Fast Static Walk at the next flat-footed boundary. */
+    public void setWalkFastStatic(boolean fast) {
+        WalkSession w = walker;
+        if (w instanceof ImprovedGaitWalker) {
+            ((ImprovedGaitWalker) w).setFastStaticMode(fast);
+        }
+    }
+
+    public boolean isWalkFastStaticActive() {
+        WalkSession w = walker;
+        return w instanceof ImprovedGaitWalker && ((ImprovedGaitWalker) w).isFastStaticActive();
+    }
+
+    public boolean isWalkAccelActive() {
+        WalkSession w = walker;
+        return isWalking() && w instanceof ImprovedGaitWalker && ((ImprovedGaitWalker) w).isAccelActiveNow();
+    }
+
+    public int walkAccelMistakes() {
+        WalkSession w = walker;
+        return (w instanceof ImprovedGaitWalker) ? ((ImprovedGaitWalker) w).getAccelMistakesDetected() : 0;
+    }
+
+    public int walkAccelCorrections() {
+        WalkSession w = walker;
+        return (w instanceof ImprovedGaitWalker) ? ((ImprovedGaitWalker) w).getAccelCorrections() : 0;
+    }
+
+    public double walkTiltDeg() {
+        WalkSession w = walker;
+        return (w instanceof ImprovedGaitWalker) ? ((ImprovedGaitWalker) w).getLastTiltDeg() : 0.0;
+    }
+
     /** 行路狀態 JSON 片段（無行路時 walking=false）。 */
     public String walkStatusJson() {
         WalkSession w = walker;
@@ -731,11 +779,19 @@ public final class UbxPlayer {
                 default: phase = "idle"; break;
             }
         }
+        boolean fastActive = walking && isWalkFastStaticActive();
+        boolean accelActive = isWalkAccelActive();
+        double tiltDeg = Math.round(walkTiltDeg() * 10.0) / 10.0;
         return "\"walking\":" + walking
                 + ",\"dir\":\"" + (WALK_BACK.equals(walkName) ? "back" : "fwd") + "\""
                 + ",\"phase\":\"" + phase + "\""
                 + ",\"speed\":" + (walking && w != null ? w.speed() : 0f)
                 + ",\"cycles\":" + (walking && w != null ? w.cycles() : 0)
+                + ",\"fastStaticActive\":" + fastActive
+                + ",\"accelActive\":" + accelActive
+                + ",\"accelMistakes\":" + walkAccelMistakes()
+                + ",\"accelCorrections\":" + walkAccelCorrections()
+                + ",\"tiltDeg\":" + tiltDeg
                 + ",\"endReason\":\"" + (w != null && !walking ? esc(w.endReason()) : "") + "\"";
     }
 

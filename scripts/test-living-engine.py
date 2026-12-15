@@ -99,11 +99,64 @@ public final class LivingEngineTest {
                     "gait wrap kink/jitter axis " + (i + 1) + ": prev=" + prev[i]
                             + " first=" + first[i] + " second=" + second[i]);
         }
-        // Verify real-hardware stability timing (>= 300 ms chest-board floor)
-        check(ImprovedGaitWalker.BASE_PERIOD_MS >= GaitWalker.WALK_MIN_UPDATE_MS,
-                "BASE_PERIOD_MS must be >= 300ms hardware floor, got " + ImprovedGaitWalker.BASE_PERIOD_MS);
+        // Verify real-hardware stability timing: Slow Accel = 370ms, Fast Static = 300ms
+        check(ImprovedGaitWalker.SLOW_PERIOD_MS == 370,
+                "SLOW_PERIOD_MS must be 370ms, got " + ImprovedGaitWalker.SLOW_PERIOD_MS);
+        check(ImprovedGaitWalker.BASE_PERIOD_MS == 370,
+                "BASE_PERIOD_MS must be 370ms, got " + ImprovedGaitWalker.BASE_PERIOD_MS);
+        check(ImprovedGaitWalker.FAST_PERIOD_MS == 300,
+                "FAST_PERIOD_MS must be 300ms, got " + ImprovedGaitWalker.FAST_PERIOD_MS);
         check(ImprovedGaitWalker.MIN_PERIOD_MS >= GaitWalker.WALK_MIN_UPDATE_MS,
                 "MIN_PERIOD_MS must be >= 300ms hardware floor, got " + ImprovedGaitWalker.MIN_PERIOD_MS);
+
+        // Verify Fast Static open-loop keyframe cycle (8 frames, zero accel, in cal bounds, high lift, seamless wrap)
+        int[][] fastFrames = walker.getFastStaticCycle();
+        check(fastFrames != null && fastFrames.length == ImprovedGaitWalker.FAST_SAMPLES_PER_CYCLE,
+                "fastStaticCycle length must be " + ImprovedGaitWalker.FAST_SAMPLES_PER_CYCLE);
+        double fMinZR = 999, fMaxZR = -999, fMinZL = 999, fMaxZL = -999;
+        double fMinXR = 999, fMinXL = 999;
+        for (int k = 0; k < fastFrames.length; k++) {
+            int[] fp = fastFrames[k];
+            check(fp.length == 20, "fast pose length 20");
+            for (int i = 0; i < 20; i++) {
+                check(fp[i] >= lo[i] && fp[i] <= hi[i],
+                        "fast static axis " + (i + 1) + " OOB at k=" + k + ": " + fp[i]);
+            }
+            double[] fkR = ImprovedGaitWalker.soleFk(new double[]{ fp[6], fp[7], fp[8], fp[9], fp[10] }, true);
+            double[] fkL = ImprovedGaitWalker.soleFk(new double[]{ fp[11], fp[12], fp[13], fp[14], fp[15] }, false);
+            if (fkR[2] < fMinZR) fMinZR = fkR[2];
+            if (fkR[2] > fMaxZR) fMaxZR = fkR[2];
+            if (fkL[2] < fMinZL) fMinZL = fkL[2];
+            if (fkL[2] > fMaxZL) fMaxZL = fkL[2];
+            if (fkR[0] < fMinXR) fMinXR = fkR[0];
+            if (fkL[0] < fMinXL) fMinXL = fkL[0];
+        }
+        check((fMaxZR - fMinZR) >= 0.015 && (fMaxZL - fMinZL) >= 0.015,
+                "fast static lift >= 15mm, got R=" + ((fMaxZR - fMinZR) * 1000.0)
+                        + "mm L=" + ((fMaxZL - fMinZL) * 1000.0) + "mm");
+        check(fMinXR >= 0.022 && fMinXL >= 0.022,
+                "fast static Xmin >= 22mm, got R=" + (fMinXR * 1000.0) + "mm L=" + (fMinXL * 1000.0) + "mm");
+
+        // Verify Slow-Walk accelerometer gravity projection (upright & tilted pitch/roll detection)
+        // Neutral head URDF zero is pan=120, tilt=135; gravity = -specific_force on Alpha2 axes "-y+x+z"
+        double[] gUp = ImprovedGaitWalker.computeGravityBase(new double[]{ 0.0, 0.0, 9.81 }, 120, 135);
+        check(gUp != null && Math.abs(gUp[0]) < 0.02 && Math.abs(gUp[1]) < 0.02 && gUp[2] < -0.99,
+                "upright gravity should be (0,0,-1), got "
+                        + (gUp == null ? "null" : (gUp[0] + "," + gUp[1] + "," + gUp[2])));
+        // Forward tilt (~20 deg): gravity base +X -> accel[1] = +9.81 * sin(20)
+        double rad20 = Math.toRadians(20.0);
+        double[] gFwd = ImprovedGaitWalker.computeGravityBase(
+                new double[]{ 0.0, 9.81 * Math.sin(rad20), 9.81 * Math.cos(rad20) }, 120, 135);
+        double pitchFwdDeg = Math.toDegrees(Math.atan2(gFwd[0], -gFwd[2]));
+        check(Math.abs(pitchFwdDeg - 20.0) < 1.0,
+                "20 deg forward tilt should read ~20 deg pitch, got " + pitchFwdDeg);
+        // Lateral roll tilt (~15 deg left): gravity base +Y -> accel[0] = -9.81 * sin(15)
+        double rad15 = Math.toRadians(15.0);
+        double[] gRoll = ImprovedGaitWalker.computeGravityBase(
+                new double[]{ -9.81 * Math.sin(rad15), 0.0, 9.81 * Math.cos(rad15) }, 120, 135);
+        double rollDeg = Math.toDegrees(Math.atan2(gRoll[1], -gRoll[2]));
+        check(Math.abs(rollDeg - 15.0) < 1.0,
+                "15 deg roll tilt should read ~15 deg roll, got " + rollDeg);
 
         // Verify real high foot clearance (>= 16 mm, ~3x stock walk_fwd), forward CG stability
         // (never yanking behind heel: X >= 22 mm), & symmetric L/R straight-line stride!
@@ -145,8 +198,9 @@ public final class LivingEngineTest {
             }
         }
         System.out.println(String.format(
-                "  [OK] ImprovedGaitWalker: period=%dms, lift R=%.1fmm L=%.1fmm, stride R=%.1fmm L=%.1fmm, Xmin=%.1fmm, seamless C2 loop",
-                ImprovedGaitWalker.BASE_PERIOD_MS, liftR * 1000.0, liftL * 1000.0,
+                "  [OK] ImprovedGaitWalker: slow=%dms (accel), fast=%dms (%d-frame static), lift R=%.1fmm L=%.1fmm, stride R=%.1fmm L=%.1fmm, Xmin=%.1fmm",
+                ImprovedGaitWalker.SLOW_PERIOD_MS, ImprovedGaitWalker.FAST_PERIOD_MS, fastFrames.length,
+                liftR * 1000.0, liftL * 1000.0,
                 spanR * 1000.0, spanL * 1000.0, Math.min(minXR, minXL) * 1000.0));
     }
 

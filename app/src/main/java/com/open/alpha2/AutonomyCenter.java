@@ -46,11 +46,15 @@ public final class AutonomyCenter {
     public static final String WALL_SENSOR_PIR = "pir";
     public static final String WALL_SENSOR_BOTH = "both";
     public static final String WALL_SENSOR_CAMERA = "camera";
-    public static final long FACE_RECOG_INTERVAL_MS = 30_000L;
+    public static final long FACE_RECOG_INTERVAL_MS = 5_000L;
     private static final long LOCAL_FACE_MATCH_INTERVAL_MS = 2_500L;
     private static final long PIR_WALL_HOLD_MS = 2_200L;
     private static final int DEFAULT_AVOID_SONAR_CM = 45;
     private static final int CLOSE_BACKUP_SONAR_CM = 30;
+    private static final int CYCLE_SLOW_ENTER_CM = 82;
+    private static final int CYCLE_FAST_EXIT_CM = 98;
+    private static final long CYCLE_MIN_SWITCH_GAP_MS = 2_400L;
+    private static final long CYCLE_CAMERA_ONLY_PERIOD_MS = 9_000L;
     private static final int TILT_LOOK_UP_DEG = WalkFollower.TILT_MIN; // 105 = verified UP on Alpha2 servo 20
     private static final long INSPECT_INTERVAL_MS = 12_000L;
     private static final long WALK_TALK_INTERVAL_MS = 13_000L;
@@ -113,10 +117,11 @@ public final class AutonomyCenter {
     private volatile String wallSensorMode = WALL_SENSOR_SONAR;
     private volatile String thinkingPhase = "IDLE";
     private volatile String lastThought = "Autonomous cortex ready. Toggle Roaming or Thinking Mode to start.";
-    private volatile String lastFaceIdentity = "Watching for faces (local recognition + 30s AI check)";
+    private volatile String lastFaceIdentity = "Watching for faces (local recognition + 5s camera check)";
     private volatile String lastRecognizedPersonName = "";
     private volatile String lastFaceThumbB64 = "";
     private volatile int lastDetectedFaces = 0;
+    private volatile int consecutiveFaceFrames = 0;
     private volatile float lastFaceBoxX = -1f;
     private volatile float lastFaceBoxY = -1f;
     private volatile float lastFaceBoxW = 0f;
@@ -129,6 +134,8 @@ public final class AutonomyCenter {
     private volatile int explorationCycles = 0;
     private volatile int kickCount = 0;
     private final AtomicInteger faceScansSent = new AtomicInteger(0);
+    private final java.util.concurrent.atomic.AtomicBoolean periodicPhotoInFlight =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
     private volatile boolean shutdownRequested = false;
     private volatile StateListener stateListener;
 
@@ -155,7 +162,7 @@ public final class AutonomyCenter {
     private final java.util.concurrent.atomic.AtomicBoolean kickInProgress =
             new java.util.concurrent.atomic.AtomicBoolean(false);
 
-    // Boredom & servo power-cut resting state
+    // Boredom & servo power-cut resting state (at 5s camera cadence: 18 checks = 90s bored, 30 checks = 150s rest)
     private volatile boolean servosSlackened = false;
     private volatile boolean needStandUpOnWake = false;
     private final java.util.concurrent.atomic.AtomicBoolean crouchInProgress =
@@ -165,8 +172,8 @@ public final class AutonomyCenter {
     private volatile int boringInspectStreak = 0;
     private volatile int quietPhotoStreak = 0;
     private volatile String lastPeriodicSceneSummary = "";
-    private static final int BORED_QUIET_PHOTOS_THRESHOLD = 3;
-    private static final int CROUCH_QUIET_PHOTOS_THRESHOLD = 5;
+    private static final int BORED_QUIET_PHOTOS_THRESHOLD = 18;
+    private static final int CROUCH_QUIET_PHOTOS_THRESHOLD = 30;
 
     private Thread thinkingThread;
     private Thread roamingThread;
@@ -921,8 +928,8 @@ public final class AutonomyCenter {
 
     /**
      * Roaming Mode (autonomous walking, wall avoidance, object detection & kicking good-sized items):
-     * continuously walks forward using the selected wall sensor + camera for obstacle avoidance,
-     * detects floor-level objects, and executes a balanced kick whenever a good-sized item is ahead.
+     * uses continuous local-hold walking (zero lease-expiry stand-up/restart glitches!), clean
+     * multi-frame sensor debouncing, and SONAR/PIR distance-based Cycle speed switching.
      */
     private void runRoamingLoop() {
         ensureObstacleSonarConfigured();
@@ -930,186 +937,267 @@ public final class AutonomyCenter {
         try { ledCenter.setHeadEyeLedLong(4, 7); } catch (Throwable ignored) {}
         markInteresting();
 
-        if (needStandUpOnWake) {
-            needStandUpOnWake = false;
-            thinkingPhase = "AWAKENING";
-            recordThought("AWAKENING", "action", "Standing back up smoothly before roaming...");
-            try { actionDirect.standUp(); } catch (Throwable ignored) {}
-            if (!sleepInterruptibly(2150)) return;
-        }
-
-        // Center head slightly down-level so floor items and walls ahead are clearly visible
-        moveHeadSmooth(WalkFollower.PAN_HOME, WalkFollower.TILT_HOME + 3, 360);
-        if (!sleepInterruptibly(380)) return;
-
-        long lastWallAt = 0L;
-        long lastTalkAt = System.currentTimeMillis();
-        int consecutiveWallHits = 0;
-        boolean turnLeftNext = true;
-
-        while (roamingEnabled && !shutdownRequested && !Thread.currentThread().isInterrupted()) {
-            if (MotionLock.isLocked()) {
-                roamingEnabled = false;
-                thinkingPhase = "IDLE";
-                recordThought("IDLE", "warn", "Low battery motion lock triggered — stopping roam.");
-                break;
-            }
-            long now = System.currentTimeMillis();
-
-            // 1. Good-sized kickable floor item detected directly ahead -> stop walk cleanly & kick it!
-            if (kickObjectsEnabled && kickableItemDetected
-                    && (consecutiveKickableFrames >= 2 || kickableConfidence >= 0.72f)
-                    && lastDetectedFaces == 0 && !legsDetected && !wallDetected
-                    && (now - lastKickAtMs) >= KICK_COOLDOWN_MS) {
-                boolean useLeft = kickableCenterX < 0.50f;
-                consecutiveKickableFrames = 0;
-                performBalancedKick(useLeft, "roam_auto");
-                if (!roamingEnabled || shutdownRequested) break;
-                moveHeadSmooth(WalkFollower.PAN_HOME, WalkFollower.TILT_HOME + 3, 340);
-                thinkingPhase = "ROAMING";
-                continue;
+        try {
+            if (needStandUpOnWake) {
+                needStandUpOnWake = false;
+                thinkingPhase = "AWAKENING";
+                recordThought("AWAKENING", "action", "Standing back up smoothly before roaming...");
+                try { actionDirect.standUp(); } catch (Throwable ignored) {}
+                if (!sleepInterruptibly(2150)) return;
             }
 
-            // 2. Wall & obstacle avoidance (uses user-selected Sonar / PIR / Both / Camera + visual wall)
-            boolean useSonar = usesSonarForWalls();
-            boolean usePir = usesPirForWalls();
-            int threshold = Math.max(30, sonarCenter.getSonarThreshold());
-            int sonarCm = useSonar ? sonarCenter.getSonarDistanceCm() : -1;
-            boolean sonarWall = useSonar && sonarCm > 0 && sonarCm <= threshold;
-            boolean pirWall = usePir && isPirWallTriggered(now) && lastDetectedFaces == 0 && !legsDetected;
-            boolean visualWall = wallDetected && consecutiveVisualWallFrames >= 2 && lastDetectedFaces == 0 && !legsDetected;
+            long lastWallAt = 0L;
+            long lastTalkAt = System.currentTimeMillis();
+            long walkStartedAtMs = 0L;
+            long lastCycleSwitchAt = 0L;
+            int consecutiveWallHits = 0;
+            int consecutiveSonarWallReadings = 0;
+            boolean turnLeftNext = true;
+            boolean ledRoamingSet = false;
+            boolean cycleFastState = false;
 
-            // If a good-sized item is right in front and sonar triggered because of that item (14..45cm),
-            // kick it instead of treating it as a wall!
-            if (kickObjectsEnabled && kickableItemDetected && !visualWall
-                    && sonarWall && sonarCm >= 14 && lastDetectedFaces == 0 && !legsDetected
-                    && (now - lastKickAtMs) >= KICK_COOLDOWN_MS) {
-                boolean useLeft = kickableCenterX < 0.50f;
-                consecutiveKickableFrames = 0;
-                performBalancedKick(useLeft, "roam_sonar_item");
-                if (!roamingEnabled || shutdownRequested) break;
-                moveHeadSmooth(WalkFollower.PAN_HOME, WalkFollower.TILT_HOME + 3, 340);
-                thinkingPhase = "ROAMING";
-                continue;
-            }
-
-            if (sonarWall || pirWall || visualWall) {
-                avoidanceTurns++;
-                if (now - lastWallAt <= CORNER_WINDOW_MS) {
-                    consecutiveWallHits++;
-                } else {
-                    consecutiveWallHits = 1;
+            while (roamingEnabled && !shutdownRequested && !Thread.currentThread().isInterrupted()) {
+                if (MotionLock.isLocked()) {
+                    roamingEnabled = false;
+                    thinkingPhase = "IDLE";
+                    recordThought("IDLE", "warn", "Low battery motion lock triggered — stopping roam.");
+                    break;
                 }
-                lastWallAt = now;
-                consecutiveVisualWallFrames = 0;
+                long now = System.currentTimeMillis();
+                boolean currentlyWalking = walkCenter != null && walkCenter.isWalking(false);
+                boolean pastWalkLeadIn = !currentlyWalking || (walkStartedAtMs > 0L && (now - walkStartedAtMs) >= 1_200L);
 
-                boolean needBackup = (sonarWall && sonarCm <= CLOSE_BACKUP_SONAR_CM) || consecutiveWallHits >= 2;
-                boolean bigTurn = consecutiveWallHits >= 2;
+                // Read sensors cleanly once per tick
+                boolean useSonar = usesSonarForWalls();
+                boolean usePir = usesPirForWalls();
+                int threshold = Math.max(30, sonarCenter.getSonarThreshold());
+                int rawSonarCm = sonarCenter != null ? sonarCenter.getSonarDistanceCm() : -1;
+                int sonarCm = useSonar ? rawSonarCm : -1;
+                boolean pirTriggeredNow = isPirWallTriggered(now);
 
-                try { walkCenter.release(); } catch (Throwable ignored) {}
-                try { ledCenter.setHeadEyeLedLong(5, 8); } catch (Throwable ignored) {}
-                if (!sleepInterruptibly(850)) break;
-
-                String wallSource;
-                if (sonarWall && visualWall) {
-                    wallSource = "Sonar (" + sonarCm + " cm) + Camera wall";
-                } else if (sonarWall) {
-                    wallSource = "Sonar wall at " + sonarCm + " cm";
-                } else if (pirWall && visualWall) {
-                    wallSource = "PIR + Camera wall";
-                } else if (pirWall) {
-                    wallSource = "PIR sensor obstacle ahead";
-                } else {
-                    wallSource = "Camera wall ahead (" + Math.round(wallConfidence * 100f) + "%)";
-                }
-
-                if (needBackup) {
-                    thinkingPhase = "BACKING_UP";
-                    String backMsg = bigTurn
-                            ? ("Corner detected (" + wallSource + ") — stepping back to make room.")
-                            : ("Wall very close (" + wallSource + ") — stepping backward carefully.");
-                    recordThought("BACKING_UP", "avoid", backMsg);
-                    if (!walkTimedStep(true, 1.0f, 2200L)) break;
+                // Cycle walk mode: seamlessly shift between Fast Static (open space) and Slow Accel (near wall)
+                // based on SONAR / PIR distance WITHOUT stopping or standing up!
+                if (walkCenter != null && WalkCenter.WALK_MODE_CYCLE.equals(walkCenter.getWalkMode())) {
+                    boolean wantFast = cycleFastState;
+                    boolean pirNear = usePir && pirTriggeredNow;
+                    if (useSonar || usePir) {
+                        if (pirNear || (useSonar && rawSonarCm > 0 && rawSonarCm <= CYCLE_SLOW_ENTER_CM)) {
+                            wantFast = false;
+                        } else if ((!useSonar || rawSonarCm <= 0 || rawSonarCm >= CYCLE_FAST_EXIT_CM) && !pirNear) {
+                            wantFast = true;
+                        }
+                    } else if (now - lastCycleSwitchAt >= CYCLE_CAMERA_ONLY_PERIOD_MS) {
+                        wantFast = !cycleFastState;
+                    }
+                    if (wantFast != cycleFastState && (lastCycleSwitchAt == 0L || (now - lastCycleSwitchAt) >= CYCLE_MIN_SWITCH_GAP_MS)) {
+                        cycleFastState = wantFast;
+                        lastCycleSwitchAt = now;
+                        walkCenter.setCycleFastActive(wantFast);
+                        recordThought("ROAMING", "action", wantFast
+                                ? ("Path clear" + (rawSonarCm > 0 ? " (" + rawSonarCm + " cm)" : "") + " — shifting smoothly into Fast static walk.")
+                                : ("Obstacle approaching" + (rawSonarCm > 0 ? " (" + rawSonarCm + " cm)" : " on PIR") + " — shifting smoothly into Slow accelerometer walk."));
+                    }
                 }
 
-                // Quick left/right clearance glance before turning
-                thinkingPhase = "AVOIDING_WALL";
-                moveHeadSmooth(150, 120, 380);
-                if (!sleepInterruptibly(430)) break;
-                int leftSonar = useSonar ? sonarCenter.getSonarDistanceCm() : -1;
-                moveHeadSmooth(90, 120, 420);
-                if (!sleepInterruptibly(460)) break;
-                int rightSonar = useSonar ? sonarCenter.getSonarDistanceCm() : -1;
-                moveHeadSmooth(WalkFollower.PAN_HOME, WalkFollower.TILT_HOME + 3, 340);
-                if (!sleepInterruptibly(360)) break;
-
-                boolean goLeft;
-                if (useSonar && leftSonar > 0 && rightSonar > 0 && Math.abs(leftSonar - rightSonar) >= 10) {
-                    goLeft = leftSonar > rightSonar;
+                // Debounce sonar readings (require 2 consecutive close pings, or immediate if <= 22 cm)
+                if (useSonar && sonarCm > 0 && sonarCm <= threshold) {
+                    consecutiveSonarWallReadings++;
                 } else {
-                    goLeft = turnLeftNext;
+                    consecutiveSonarWallReadings = 0;
+                }
+                boolean sonarWall = useSonar && sonarCm > 0 && sonarCm <= threshold
+                        && (consecutiveSonarWallReadings >= 2 || sonarCm <= 22);
+                boolean pirWall = usePir && pirTriggeredNow && consecutiveFaceFrames < 2 && consecutiveLegsFrames < 2;
+                // Ignore shaky walking-camera visual wall flickers when Sonar clearly confirms open space ahead
+                boolean sonarConfirmsOpen = useSonar && sonarCm > (threshold + 25);
+                boolean visualWall = pastWalkLeadIn && !sonarConfirmsOpen
+                        && wallDetected && consecutiveVisualWallFrames >= 4 && wallConfidence >= 0.56f
+                        && consecutiveFaceFrames == 0 && consecutiveLegsFrames == 0;
+
+                // 1. Good-sized kickable floor item detected directly ahead (debounced >= 3 frames) -> kick it!
+                if (kickObjectsEnabled && pastWalkLeadIn && kickableItemDetected
+                        && (consecutiveKickableFrames >= 3 || kickableConfidence >= 0.78f)
+                        && consecutiveFaceFrames == 0 && consecutiveLegsFrames == 0 && !visualWall
+                        && (now - lastKickAtMs) >= KICK_COOLDOWN_MS) {
+                    boolean useLeft = kickableCenterX < 0.50f;
+                    consecutiveKickableFrames = 0;
+                    consecutiveSonarWallReadings = 0;
+                    ledRoamingSet = false;
+                    performBalancedKick(useLeft, "roam_auto");
+                    if (!roamingEnabled || shutdownRequested) break;
+                    thinkingPhase = "ROAMING";
+                    walkStartedAtMs = 0L;
+                    continue;
+                }
+
+                // If a confirmed good-sized item triggered Sonar (14..45 cm), kick it instead of treating it as a wall!
+                if (kickObjectsEnabled && kickableItemDetected && consecutiveKickableFrames >= 2 && !visualWall
+                        && sonarWall && sonarCm >= 14 && consecutiveFaceFrames == 0 && consecutiveLegsFrames == 0
+                        && (now - lastKickAtMs) >= KICK_COOLDOWN_MS) {
+                    boolean useLeft = kickableCenterX < 0.50f;
+                    consecutiveKickableFrames = 0;
+                    consecutiveSonarWallReadings = 0;
+                    ledRoamingSet = false;
+                    performBalancedKick(useLeft, "roam_sonar_item");
+                    if (!roamingEnabled || shutdownRequested) break;
+                    thinkingPhase = "ROAMING";
+                    walkStartedAtMs = 0L;
+                    continue;
+                }
+
+                // 2. Confirmed wall / obstacle avoidance
+                if (sonarWall || pirWall || visualWall) {
+                    avoidanceTurns++;
+                    if (now - lastWallAt <= CORNER_WINDOW_MS) {
+                        consecutiveWallHits++;
+                    } else {
+                        consecutiveWallHits = 1;
+                    }
+                    lastWallAt = now;
+                    consecutiveVisualWallFrames = 0;
+                    consecutiveSonarWallReadings = 0;
+                    ledRoamingSet = false;
+
+                    boolean needBackup = (sonarWall && sonarCm <= CLOSE_BACKUP_SONAR_CM) || consecutiveWallHits >= 2;
+                    boolean bigTurn = consecutiveWallHits >= 2;
+
+                    try { walkCenter.release(); } catch (Throwable ignored) {}
+                    try { ledCenter.setHeadEyeLedLong(5, 8); } catch (Throwable ignored) {}
+                    if (!waitForWalkStop(2600L)) break;
+
+                    String wallSource;
+                    if (sonarWall && visualWall) {
+                        wallSource = "Sonar (" + sonarCm + " cm) + Camera wall";
+                    } else if (sonarWall) {
+                        wallSource = "Sonar wall at " + sonarCm + " cm";
+                    } else if (pirWall && visualWall) {
+                        wallSource = "PIR + Camera wall";
+                    } else if (pirWall) {
+                        wallSource = "PIR sensor obstacle ahead";
+                    } else {
+                        wallSource = "Camera wall ahead (" + Math.round(wallConfidence * 100f) + "%)";
+                    }
+
+                    if (needBackup) {
+                        thinkingPhase = "BACKING_UP";
+                        String backMsg = bigTurn
+                                ? ("Corner detected (" + wallSource + ") — stepping back to make room.")
+                                : ("Wall very close (" + wallSource + ") — stepping backward carefully.");
+                        recordThought("BACKING_UP", "avoid", backMsg);
+                        if (!walkTimedStep(true, 1.0f, 2200L)) break;
+                    }
+
+                    // Quick left/right clearance glance before turning
+                    thinkingPhase = "AVOIDING_WALL";
+                    moveHeadSmooth(150, 120, 380);
+                    if (!sleepInterruptibly(430)) break;
+                    int leftSonar = useSonar ? sonarCenter.getSonarDistanceCm() : -1;
+                    moveHeadSmooth(90, 120, 420);
+                    if (!sleepInterruptibly(460)) break;
+                    int rightSonar = useSonar ? sonarCenter.getSonarDistanceCm() : -1;
+                    moveHeadSmooth(WalkFollower.PAN_HOME, WalkFollower.TILT_HOME + 3, 340);
+                    if (!sleepInterruptibly(360)) break;
+
+                    boolean goLeft;
+                    if (useSonar && leftSonar > 0 && rightSonar > 0 && Math.abs(leftSonar - rightSonar) >= 10) {
+                        goLeft = leftSonar > rightSonar;
+                    } else {
+                        goLeft = turnLeftNext;
+                        turnLeftNext = !turnLeftNext;
+                    }
+
+                    String dirWord = goLeft ? "left" : "right";
+                    String lrNote = useSonar
+                            ? (" (L:" + (leftSonar > 0 ? leftSonar + "cm" : "clear")
+                            + " / R:" + (rightSonar > 0 ? rightSonar + "cm" : "clear") + ")")
+                            : "";
+                    recordThought("AVOIDING_WALL", "avoid",
+                            wallSource + " — turning " + (bigTurn ? "wide " : "") + dirWord + lrNote + ".");
+
+                    String turnAct = bigTurn
+                            ? (goLeft ? WalkFollower.DEFAULT_WALK_LEFT_BIG : WalkFollower.DEFAULT_WALK_RIGHT_BIG)
+                            : (goLeft ? WalkFollower.DEFAULT_WALK_LEFT : WalkFollower.DEFAULT_WALK_RIGHT);
+                    try { actionDirect.playActionDirect(turnAct); } catch (Throwable ignored) {}
+                    if (!sleepInterruptibly(bigTurn ? 3200 : 2600)) break;
+                    try { actionDirect.stopActionWithRecovery(); } catch (Throwable ignored) {}
+                    if (!sleepInterruptibly(650)) break;
+
+                    thinkingPhase = "ROAMING";
+                    walkStartedAtMs = 0L;
+                    continue;
+                }
+
+                // 3. Human safety (debounced >= 3 consecutive frames so 1-frame glitches NEVER stop walking!)
+                if ((consecutiveFaceFrames >= 3 && (now - lastFaceDetectedAtMs) <= 2000L)
+                        || (consecutiveLegsFrames >= 3 && (now - lastLegsDetectedAtMs) <= 2000L)) {
+                    ledRoamingSet = false;
+                    try { walkCenter.release(); } catch (Throwable ignored) {}
+                    thinkingPhase = "AVOIDING_WALL";
+                    recordThought("AVOIDING_WALL", "face", "Person right ahead — pausing roam and turning around safely.");
+                    if (!waitForWalkStop(2600L)) break;
+                    String turnAct = turnLeftNext ? WalkFollower.DEFAULT_WALK_LEFT : WalkFollower.DEFAULT_WALK_RIGHT;
                     turnLeftNext = !turnLeftNext;
+                    try { actionDirect.playActionDirect(turnAct); } catch (Throwable ignored) {}
+                    if (!sleepInterruptibly(2400)) break;
+                    try { actionDirect.stopActionWithRecovery(); } catch (Throwable ignored) {}
+                    if (!sleepInterruptibly(650)) break;
+                    consecutiveFaceFrames = 0;
+                    consecutiveLegsFrames = 0;
+                    thinkingPhase = "ROAMING";
+                    walkStartedAtMs = 0L;
+                    continue;
                 }
 
-                String dirWord = goLeft ? "left" : "right";
-                String lrNote = useSonar
-                        ? (" (L:" + (leftSonar > 0 ? leftSonar + "cm" : "clear")
-                        + " / R:" + (rightSonar > 0 ? rightSonar + "cm" : "clear") + ")")
-                        : "";
-                recordThought("AVOIDING_WALL", "avoid",
-                        wallSource + " — turning " + (bigTurn ? "wide " : "") + dirWord + lrNote + ".");
+                // 4. Continuous glitch-free walking via holdLocal (NO lease expiry stand-up/restart!)
+                if (!"ROAMING".equals(thinkingPhase)) {
+                    thinkingPhase = "ROAMING";
+                    publishAutonomyUpdate();
+                    notifyChanged();
+                }
+                if (!ledRoamingSet) {
+                    ledRoamingSet = true;
+                    try { ledCenter.setHeadEyeLedLong(4, 7); } catch (Throwable ignored) {}
+                }
+                explorationCycles++;
+                if (walkCenter != null && !walkCenter.isWalking(false)) {
+                    // Only launch walking once any previous stand-down finishes cleanly
+                    if (!walkCenter.isWalking()) {
+                        float walkSpd = walkCenter.baseSpeed();
+                        if (walkCenter.holdLocal(Math.max(1.0f, walkSpd), false)) {
+                            walkStartedAtMs = System.currentTimeMillis();
+                            // Keep a gentle floor-scanning head gaze via gait offset (zero servo fighting!)
+                            try { walkCenter.setGazeOffset(0.0, 3.0); } catch (Throwable ignored) {}
+                        }
+                    }
+                }
 
-                String turnAct = bigTurn
-                        ? (goLeft ? WalkFollower.DEFAULT_WALK_LEFT_BIG : WalkFollower.DEFAULT_WALK_RIGHT_BIG)
-                        : (goLeft ? WalkFollower.DEFAULT_WALK_LEFT : WalkFollower.DEFAULT_WALK_RIGHT);
-                try { actionDirect.playActionDirect(turnAct); } catch (Throwable ignored) {}
-                if (!sleepInterruptibly(bigTurn ? 3200 : 2600)) break;
-                try { actionDirect.stopActionWithRecovery(); } catch (Throwable ignored) {}
-                if (!sleepInterruptibly(650)) break;
+                if (now - lastTalkAt >= WALK_TALK_INTERVAL_MS) {
+                    lastTalkAt = now;
+                    String styleTag = (walkCenter != null && walkCenter.isFastStaticEffective())
+                            ? "Fast static walk" : "Slow accel walk";
+                    String remark = sonarCm > 0
+                            ? ("Roaming (" + styleTag + "). Clearance ahead: " + sonarCm + " cm.")
+                            : ("Roaming (" + styleTag + ") — scanning floor for objects and walls.");
+                    recordThought("ROAMING", "action", remark);
+                }
 
-                thinkingPhase = "ROAMING";
-                continue;
+                if (!sleepInterruptibly(280)) break;
             }
-
-            // 3. Human safety: if a person or their legs are directly in front, pause politely (never walk into or kick humans!)
-            if ((lastDetectedFaces > 0 && (now - lastFaceDetectedAtMs) <= 2500L)
-                    || (legsDetected && (now - lastLegsDetectedAtMs) <= 2000L)) {
+        } finally {
+            if (walkCenter != null) {
+                try { walkCenter.setGazeOffset(0.0, 0.0); } catch (Throwable ignored) {}
                 try { walkCenter.release(); } catch (Throwable ignored) {}
-                thinkingPhase = "AVOIDING_WALL";
-                recordThought("AVOIDING_WALL", "face", "Person right ahead — pausing roam and turning around safely.");
-                if (!sleepInterruptibly(900)) break;
-                String turnAct = turnLeftNext ? WalkFollower.DEFAULT_WALK_LEFT : WalkFollower.DEFAULT_WALK_RIGHT;
-                turnLeftNext = !turnLeftNext;
-                try { actionDirect.playActionDirect(turnAct); } catch (Throwable ignored) {}
-                if (!sleepInterruptibly(2400)) break;
-                try { actionDirect.stopActionWithRecovery(); } catch (Throwable ignored) {}
-                if (!sleepInterruptibly(650)) break;
-                thinkingPhase = "ROAMING";
-                continue;
             }
-
-            // 4. Continuous smooth walking
-            if (!"ROAMING".equals(thinkingPhase)) {
-                thinkingPhase = "ROAMING";
-                publishAutonomyUpdate();
-                notifyChanged();
-            }
-            explorationCycles++;
-            float walkSpd = walkCenter != null ? walkCenter.baseSpeed() : 1.0f;
-            try { walkCenter.hold(Math.max(1.0f, walkSpd), false); } catch (Throwable ignored) {}
-            try { ledCenter.setHeadEyeLedLong(4, 7); } catch (Throwable ignored) {}
-
-            if (now - lastTalkAt >= WALK_TALK_INTERVAL_MS) {
-                lastTalkAt = now;
-                String remark = sonarCm > 0
-                        ? ("Roaming forward smoothly. Clearance ahead: " + sonarCm + " cm.")
-                        : "Roaming forward — scanning floor for objects and walls.";
-                recordThought("ROAMING", "action", remark);
-            }
-
-            if (!sleepInterruptibly(320)) break;
         }
-        try { walkCenter.release(); } catch (Throwable ignored) {}
+    }
+
+    /** Waits cleanly for an active walk session to finish its phase-aligned stop before starting a turn/kick. */
+    private boolean waitForWalkStop(long maxWaitMs) {
+        long deadline = System.currentTimeMillis() + maxWaitMs;
+        while (walkCenter != null && walkCenter.isWalking() && System.currentTimeMillis() < deadline) {
+            if (!sleepInterruptibly(100)) return false;
+        }
+        return sleepInterruptibly(180);
     }
 
     /**
@@ -1194,16 +1282,18 @@ public final class AutonomyCenter {
     }
 
     private boolean walkTimedStep(boolean back, float speed, long durationMs) {
+        if (walkCenter != null) {
+            try { walkCenter.holdLocal(speed, back); } catch (Throwable ignored) {}
+        }
         long deadline = System.currentTimeMillis() + durationMs;
         while ((roamingEnabled || thinkingEnabled) && !shutdownRequested && System.currentTimeMillis() < deadline) {
-            try { walkCenter.hold(speed, back); } catch (Throwable ignored) {}
-            if (!sleepInterruptibly(300)) {
+            if (!sleepInterruptibly(220)) {
                 try { walkCenter.release(); } catch (Throwable ignored) {}
                 return false;
             }
         }
         try { walkCenter.release(); } catch (Throwable ignored) {}
-        return sleepInterruptibly(1100);
+        return waitForWalkStop(2600L);
     }
 
     private void moveHeadSmooth(int pan, int tilt, int timeMs) {
@@ -1734,8 +1824,8 @@ public final class AutonomyCenter {
         long lastLocalMatchAt = 0L;
         boolean pendingFaceAfterLegLookUp = false;
         if (lastFaceRecogAtMs <= 0L) {
-            // Take first periodic snapshot ~8s after startup, then strictly every 30 seconds
-            lastFaceRecogAtMs = System.currentTimeMillis() - FACE_RECOG_INTERVAL_MS + 8_000L;
+            // Take first periodic snapshot ~3s after startup, then strictly every 5 seconds
+            lastFaceRecogAtMs = System.currentTimeMillis() - FACE_RECOG_INTERVAL_MS + 3_000L;
         }
         while ((faceRecogEnabled || livingIdleEnabled || roamingEnabled || thinkingEnabled)
                 && !shutdownRequested && !Thread.currentThread().isInterrupted()) {
@@ -1782,7 +1872,12 @@ public final class AutonomyCenter {
             }
 
             lastDetectedFaces = faces;
-            boolean due30s = faceRecogEnabled && (now - lastFaceRecogAtMs >= FACE_RECOG_INTERVAL_MS);
+            if (faces > 0) {
+                consecutiveFaceFrames++;
+            } else {
+                consecutiveFaceFrames = 0;
+            }
+            boolean due5s = faceRecogEnabled && (now - lastFaceRecogAtMs >= FACE_RECOG_INTERVAL_MS);
             boolean livingOwnsHead = livingIdleEnabled && livingIdle.isActivelyAnimating();
 
             if (livingOwnsHead) {
@@ -1794,7 +1889,7 @@ public final class AutonomyCenter {
                 lastFaceDetectedAtMs = now;
                 markInteresting();
                 detectedScene = "person";
-                // Instant on-device recognition against KnownPeopleStore (no 30s wait or cloud required!)
+                // Instant on-device recognition against KnownPeopleStore (no cloud wait required!)
                 if (faceRecogEnabled && latestJpeg != null && (now - lastLocalMatchAt >= LOCAL_FACE_MATCH_INTERVAL_MS)) {
                     lastLocalMatchAt = now;
                     runFastLocalFaceMatch(latestJpeg);
@@ -1803,12 +1898,20 @@ public final class AutonomyCenter {
                     consciousnessEngine.onFaceObserved(now, lastFaceBoxX, lastFaceBoxY,
                             lastFaceBoxW, lastRecognizedPersonName);
                 }
-                if (faceRecogEnabled && (due30s || pendingFaceAfterLegLookUp)) {
+                if (faceRecogEnabled && (due5s || pendingFaceAfterLegLookUp)) {
                     pendingFaceAfterLegLookUp = false;
                     lastFaceRecogAtMs = now;
-                    byte[] jpeg = latestJpeg != null ? latestJpeg : captureBestEffortJpeg();
-                    if (jpeg != null) {
-                        identifyAndGreetPerson(jpeg, "face_recognition", true, false);
+                    final byte[] jpeg = latestJpeg != null ? latestJpeg : captureBestEffortJpeg();
+                    if (jpeg != null && periodicPhotoInFlight.compareAndSet(false, true)) {
+                        photoExecutor.execute(new Runnable() {
+                            @Override public void run() {
+                                try {
+                                    identifyAndGreetPerson(jpeg, "face_recognition", true, false);
+                                } finally {
+                                    periodicPhotoInFlight.set(false);
+                                }
+                            }
+                        });
                     }
                 }
             } else if (lookUpOnLegsEnabled && legsDetected
@@ -1832,16 +1935,22 @@ public final class AutonomyCenter {
                             "Person's legs detected (" + Math.round(legsConfidence * 100f)
                                     + "%) — moving head UP (" + TILT_LOOK_UP_DEG + "°) to look at their face!");
                 }
-            } else if (due30s && xiaozhiBridge.getConfig().isAutoAnalyzePhotosEnabled()
-                    && !roamingEnabled
-                    && (!thinkingEnabled || (now - lastThinkingPhotoAtMs >= 18_000L))) {
-                // Unconditional 30-second snapshot to Xiaozhi so Xiaozhi sees the room and responds
-                // (or acts bored if nothing interesting happens for a while).
+            } else if (due5s && xiaozhiBridge.getConfig().isAutoAnalyzePhotosEnabled()) {
+                // Non-blocking 5-second camera snapshot to Xiaozhi AI Vision (runs async on photoExecutor
+                // so obstacle/wall/floor-item detection never stalls even while roaming!).
                 pendingFaceAfterLegLookUp = false;
                 lastFaceRecogAtMs = now;
-                byte[] jpeg = captureBestEffortJpeg();
-                if (jpeg != null) {
-                    performPeriodic30sPhotoToXiaozhi(jpeg);
+                final byte[] jpeg = latestJpeg != null ? latestJpeg : captureBestEffortJpeg();
+                if (jpeg != null && periodicPhotoInFlight.compareAndSet(false, true)) {
+                    photoExecutor.execute(new Runnable() {
+                        @Override public void run() {
+                            try {
+                                performPeriodic5sPhotoToXiaozhi(jpeg);
+                            } finally {
+                                periodicPhotoInFlight.set(false);
+                            }
+                        }
+                    });
                 } else {
                     publishAutonomyUpdate();
                 }
@@ -1914,16 +2023,14 @@ public final class AutonomyCenter {
     }
 
     /**
-     * Captures and sends the periodic 30-second photo to Xiaozhi AI Vision, then prompts Xiaozhi
-     * to respond naturally aloud. If consecutive 30-second snapshots show nothing new or empty
-     * stillness for a while, instructs Xiaozhi to act bored (and crouches & loosens all servos
-     * if idle stillness continues).
+     * Captures and sends the periodic 5-second camera snapshot to Xiaozhi AI Vision.
+     * Runs asynchronously on {@code photoExecutor} so obstacle detection and walking never stall.
      */
-    private void performPeriodic30sPhotoToXiaozhi(byte[] jpeg) {
+    private void performPeriodic5sPhotoToXiaozhi(byte[] jpeg) {
         if (jpeg == null || jpeg.length == 0) return;
         String roster = knownPeopleStore.formatRosterForPrompt();
         StringBuilder q = new StringBuilder();
-        q.append("Look at this 30-second camera check from Luma robot. ");
+        q.append("Look at this 5-second camera check from Luma robot. ");
         if (!roster.isEmpty()) {
             q.append("Known people you can recognize: ").append(roster).append(". ");
         }
@@ -1932,7 +2039,7 @@ public final class AutonomyCenter {
         q.append("Append tags at the end: [PERSON:<ExactNameOrUnknown>], [LEGS], [WALL], [OBJECT:<items>], or [NOTHING] if empty/unchanged.");
 
         XiaozhiBridge.VisionAnalysisResult res =
-                xiaozhiBridge.analyzePhotoWithAi(jpeg, q.toString(), "periodic_30s", false);
+                xiaozhiBridge.analyzePhotoWithAi(jpeg, q.toString(), "periodic_5s", false);
         faceScansSent.incrementAndGet();
         lastFaceRecogAtMs = res.timestampMs;
         if (res.thumbBase64 != null && !res.thumbBase64.isEmpty()) {
@@ -1968,22 +2075,22 @@ public final class AutonomyCenter {
                 rememberObservation(cleanDesc);
                 boolean sentLive = xiaozhiBridge.notifyPersonSeenAndGreet(recognized, cleanDesc, cleanDesc);
                 recordThought(thinkingPhase, "face", sentLive
-                        ? ("30s check spotted " + (recognized.isEmpty() ? "someone" : recognized) + " — Xiaozhi is responding!")
-                        : ("30s check spotted " + (recognized.isEmpty() ? "someone" : recognized) + "."));
+                        ? ("5s check spotted " + (recognized.isEmpty() ? "someone" : recognized) + " — Xiaozhi is responding!")
+                        : ("5s check spotted " + (recognized.isEmpty() ? "someone" : recognized) + "."));
                 publishFaceRecogEvent(res);
                 publishAutonomyUpdate();
                 notifyChanged();
                 return;
             }
 
-            if (tags.legsSeen && lookUpOnLegsEnabled && !servosSlackened) {
+            if (tags.legsSeen && lookUpOnLegsEnabled && !servosSlackened && !roamingEnabled && !isRobotBusyWithMotion()) {
                 markInteresting();
                 legsDetected = true;
                 detectedScene = "legs";
                 legsLookUpsCount++;
                 moveHeadSmooth(WalkFollower.PAN_HOME, TILT_LOOK_UP_DEG, 340);
                 headLookUpUntilMs = System.currentTimeMillis() + LEG_LOOKUP_HOLD_MS;
-                recordThought(thinkingPhase, "face", "30s check spotted someone's legs — tilting head UP to greet them!");
+                recordThought(thinkingPhase, "face", "5s check spotted someone's legs — tilting head UP to greet them!");
                 if (sleepInterruptibly(620)) {
                     byte[] upJpeg = captureBestEffortJpeg();
                     if (upJpeg != null) {
@@ -2016,52 +2123,46 @@ public final class AutonomyCenter {
                 consciousnessEngine.onNovelObservation(System.currentTimeMillis(), cleanDesc, "");
                 boolean sent = xiaozhiBridge.respondToPeriodicPhoto(cleanDesc, false, 0);
                 recordThought(thinkingPhase, "vision", sent
-                        ? ("30s photo sent to Xiaozhi: " + cleanDesc)
-                        : ("30s photo: " + cleanDesc));
+                        ? ("5s photo sent to Xiaozhi: " + cleanDesc)
+                        : ("5s photo: " + cleanDesc));
             } else {
                 quietPhotoStreak++;
-                boredomLevel = Math.min(100, quietPhotoStreak * 34);
+                boredomLevel = Math.min(100, (quietPhotoStreak * 100) / CROUCH_QUIET_PHOTOS_THRESHOLD);
                 if (!cleanDesc.isEmpty()) {
                     lastPeriodicSceneSummary = cleanDesc;
                     lastFaceIdentity = cleanDesc;
                 }
                 if (firstCheckEver && !cleanDesc.isEmpty() && quietPhotoStreak == 1) {
-                    // Let Xiaozhi react naturally on the very first check after boot
                     xiaozhiBridge.respondToPeriodicPhoto(cleanDesc, false, 0);
-                    recordThought(thinkingPhase, "vision", "30s photo sent to Xiaozhi: " + cleanDesc);
+                    recordThought(thinkingPhase, "vision", "5s photo sent to Xiaozhi: " + cleanDesc);
                 } else if (quietPhotoStreak >= BORED_QUIET_PHOTOS_THRESHOLD) {
                     boolean shouldSpeakBored = (quietPhotoStreak == BORED_QUIET_PHOTOS_THRESHOLD)
                             || (quietPhotoStreak >= CROUCH_QUIET_PHOTOS_THRESHOLD
-                            && (quietPhotoStreak - CROUCH_QUIET_PHOTOS_THRESHOLD) % 3 == 0);
+                            && (quietPhotoStreak - CROUCH_QUIET_PHOTOS_THRESHOLD) % 12 == 0);
                     if (shouldSpeakBored) {
                         xiaozhiBridge.respondToPeriodicPhoto(cleanDesc, true, quietPhotoStreak);
                         recordThought(thinkingPhase, "reflect",
-                                "Nothing happening for " + (quietPhotoStreak * 30) + "s — Xiaozhi is acting bored.");
+                                "Nothing happening for " + (quietPhotoStreak * 5) + "s — Xiaozhi is acting bored.");
                     }
-                    // If standing idle with nothing happening long enough, crouch & loosen all servos
                     if (quietPhotoStreak >= CROUCH_QUIET_PHOTOS_THRESHOLD
-                            && !thinkingEnabled && !isFollowHumanEnabled()
+                            && !thinkingEnabled && !roamingEnabled && !isFollowHumanEnabled()
                             && !servosSlackened && !isRobotBusyWithMotion()) {
                         performBoredCrouchAndSlacken();
                     }
-                } else {
-                    recordThought(thinkingPhase, "vision",
-                            "30s check: quiet (" + quietPhotoStreak + "/" + BORED_QUIET_PHOTOS_THRESHOLD + ").");
                 }
             }
         } else {
-            // Even if cloud vision isn't configured yet, track quiet time so Xiaozhi can still act bored
             quietPhotoStreak++;
-            boredomLevel = Math.min(100, quietPhotoStreak * 34);
+            boredomLevel = Math.min(100, (quietPhotoStreak * 100) / CROUCH_QUIET_PHOTOS_THRESHOLD);
             if (quietPhotoStreak == BORED_QUIET_PHOTOS_THRESHOLD
                     || (quietPhotoStreak >= CROUCH_QUIET_PHOTOS_THRESHOLD
-                    && (quietPhotoStreak - CROUCH_QUIET_PHOTOS_THRESHOLD) % 3 == 0)) {
+                    && (quietPhotoStreak - CROUCH_QUIET_PHOTOS_THRESHOLD) % 12 == 0)) {
                 xiaozhiBridge.respondToPeriodicPhoto("", true, quietPhotoStreak);
                 recordThought(thinkingPhase, "reflect",
-                        "Quiet for " + (quietPhotoStreak * 30) + "s — Xiaozhi is acting bored.");
+                        "Quiet for " + (quietPhotoStreak * 5) + "s — Xiaozhi is acting bored.");
             }
             if (quietPhotoStreak >= CROUCH_QUIET_PHOTOS_THRESHOLD
-                    && !thinkingEnabled && !isFollowHumanEnabled()
+                    && !thinkingEnabled && !roamingEnabled && !isFollowHumanEnabled()
                     && !servosSlackened && !isRobotBusyWithMotion()) {
                 performBoredCrouchAndSlacken();
             }
@@ -2344,6 +2445,14 @@ public final class AutonomyCenter {
             o.put("lookUpOnLegs", lookUpOnLegsEnabled);
             o.put("improvedWalking", improved);
             o.put("gaitEngine", improved ? "improved_ik" : "ubx");
+            String wMode = walkCenter != null ? walkCenter.getWalkMode() : WalkCenter.WALK_MODE_SLOW;
+            String wStyle = (walkCenter != null && walkCenter.isFastStaticEffective()) ? "fast_static" : "slow_accel";
+            o.put("walkMode", wMode);
+            o.put("activeWalkStyle", wStyle);
+            o.put("walkAccelActive", walkCenter != null && walkCenter.isAccelActive());
+            o.put("walkAccelMistakes", walkCenter != null ? walkCenter.accelMistakes() : 0);
+            o.put("walkAccelCorrections", walkCenter != null ? walkCenter.accelCorrections() : 0);
+            o.put("walkTiltDeg", walkCenter != null ? Math.round(walkCenter.tiltDeg() * 10.0) / 10.0 : 0.0);
             o.put("faceIntervalMs", FACE_RECOG_INTERVAL_MS);
             o.put("nextFaceScanInMs", getNextFaceScanInMs());
             o.put("detectedFaces", lastDetectedFaces);

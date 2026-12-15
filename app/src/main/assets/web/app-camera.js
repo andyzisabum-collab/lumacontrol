@@ -307,17 +307,13 @@ function addCaptureVideoItem(url, filename) {
  *  stop, 否則影相那刻如果剛剛好正在錄影/正在聽聲, 個燈會給這下閃燈永久覆蓋底層長開色。 */
 function flashCaptureLed() {
   const headBrightness = document.getElementById("headBrightness").value;
-  const eyeBrightness = document.getElementById("eyeBrightness").value;
   Alpha2Api.ledHeadSet( { preset: "flash", color: 7, brightness: headBrightness });
-  Alpha2Api.ledEyeSet( { preset: "flash", color: 7, brightness: eyeBrightness });
   setTimeout(restoreBaseLed, 500);
 }
 
-/** 取回現在「底層」應該長開的 LED 狀態 - 錄影中(紅) > 聽機械人中(綠) > 沒有(關)。
- *  影相閃燈完之後、或者其他一次性效果完了之後, 用來還原回正確的長開狀態。 */
+/** 取回現在「底層」應該長開的頭頂 LED 燈條狀態 - 錄影中(紅) > 聽機械人中(綠) > 沒有(關)。 */
 function restoreBaseLed() {
   const headBrightness = document.getElementById("headBrightness").value;
-  const eyeBrightness = document.getElementById("eyeBrightness").value;
   let color = null;
   if (mediaRecorder && mediaRecorder.state === "recording") {
     color = 1; // 紅 - 錄影中
@@ -326,10 +322,8 @@ function restoreBaseLed() {
   }
   if (color === null) {
     Alpha2Api.ledHeadSet( { preset: "stop" });
-    Alpha2Api.ledEyeSet( { preset: "stop" });
   } else {
     Alpha2Api.ledHeadSet( { preset: "long", color: color, brightness: headBrightness });
-    Alpha2Api.ledEyeSet( { preset: "long", color: color, brightness: eyeBrightness });
   }
 }
 
@@ -438,16 +432,13 @@ function stopRecording() {
   setRecordingLed(false);
 }
 
-/** 錄影中頭/眼 LED 長開紅燈, 停止錄影就關回。 */
+/** 錄影中頭頂 LED 燈條長開紅燈, 停止錄影就關回（不動常亮白眼）。 */
 function setRecordingLed(on) {
   if (on) {
     const headBrightness = document.getElementById("headBrightness").value;
-    const eyeBrightness = document.getElementById("eyeBrightness").value;
     Alpha2Api.ledHeadSet( { preset: "long", color: 1, brightness: headBrightness });
-    Alpha2Api.ledEyeSet( { preset: "long", color: 1, brightness: eyeBrightness });
   } else {
     Alpha2Api.ledHeadSet( { preset: "stop" });
-    Alpha2Api.ledEyeSet( { preset: "stop" });
   }
 }
 

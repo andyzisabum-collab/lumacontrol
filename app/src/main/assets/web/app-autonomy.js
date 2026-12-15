@@ -1,6 +1,6 @@
 // Open Alpha2 — Autonomous Cortex & AI Vision UI (app-autonomy.js)
-// Coordinates Thinking Mode, Follow Human, 30s Face Recognition -> AI,
-// Photo-to-AI routing, and Boot AI+Mic telemetry.
+// Coordinates Roaming, Thinking Mode, Follow Human, 5s Vision & Face Recognition -> AI,
+// Photo-to-AI routing, Walk Mode (Slow Accel / Fast Static / Cycle), and Boot AI+Mic telemetry.
 
 (function () {
   let autonomyState = null;
@@ -152,6 +152,35 @@
       }
     }
 
+    const wMode = (s.walkMode || "slow").toLowerCase();
+    const activeStyle = (s.activeWalkStyle || (wMode === "fast" ? "fast" : "slow")).toLowerCase();
+    document.querySelectorAll("[data-walk-mode]").forEach(function (btn) {
+      btn.classList.toggle("is-active", btn.getAttribute("data-walk-mode") === wMode);
+    });
+    const wmReadout = el("autonomyWalkModeReadout");
+    if (wmReadout) {
+      const en = isEn();
+      const tilt = (typeof s.walkTiltDeg === "number") ? s.walkTiltDeg.toFixed(1) + "°" : "";
+      const mistakes = s.walkAccelMistakes || 0;
+      if (wMode === "fast") {
+        wmReadout.textContent = en ? "Fast · Static Loop (no accel)" : "快速 · 純靜態循環";
+      } else if (wMode === "cycle") {
+        if (activeStyle === "fast") {
+          wmReadout.textContent = en ? "Cycle → Fast Static (open)" : "自動 → 快速靜態（空曠）";
+        } else {
+          const suffix = s.walkAccelActive && tilt ? (" · " + tilt) : "";
+          wmReadout.textContent = (en ? "Cycle → Slow Accel" : "自動 → 慢速加速度計") + suffix;
+        }
+      } else {
+        if (s.walkAccelActive) {
+          const mTxt = mistakes > 0 ? (en ? (" · " + mistakes + " err") : (" · 偵錯 " + mistakes)) : "";
+          wmReadout.textContent = (en ? "Slow · Accel ON" : "慢速 · 加速度計運作中") + (tilt ? (" (" + tilt + ")") : "") + mTxt;
+        } else {
+          wmReadout.textContent = en ? "Slow · 370ms + Accel ready" : "慢速 · 370ms＋加速度計就緒";
+        }
+      }
+    }
+
     const restingActive = !!s.servosSlackened
       || s.thinkingPhase === "RESTING"
       || s.thinkingPhase === "SLACKENED"
@@ -207,10 +236,21 @@
 
     const gaitBadge = el("autonomyGaitBadge");
     if (gaitBadge && typeof s.improvedWalking === "boolean") {
-      gaitBadge.textContent = s.improvedWalking
-        ? (isEn() ? "Natural walk" : "自然步行")
-        : (isEn() ? "Standard walk" : "標準步行");
-      gaitBadge.className = "telemetry-pill " + (s.improvedWalking ? "pill-cyan" : "pill-muted");
+      if (!s.improvedWalking) {
+        gaitBadge.textContent = isEn() ? "Standard walk" : "標準步行";
+        gaitBadge.className = "telemetry-pill pill-muted";
+      } else if (wMode === "fast") {
+        gaitBadge.textContent = isEn() ? "Fast static" : "快速靜態";
+        gaitBadge.className = "telemetry-pill pill-violet";
+      } else if (wMode === "cycle") {
+        gaitBadge.textContent = activeStyle === "fast"
+          ? (isEn() ? "Cycle · Fast" : "自動 · 快速")
+          : (isEn() ? "Cycle · Slow" : "自動 · 慢速");
+        gaitBadge.className = "telemetry-pill pill-emerald";
+      } else {
+        gaitBadge.textContent = isEn() ? "Slow · Accel" : "慢速 · 加速度計";
+        gaitBadge.className = "telemetry-pill pill-cyan";
+      }
     }
 
     const aiBadge = el("autonomyAiBadge");
@@ -305,7 +345,7 @@
       }
     }
 
-    const intervalMs = s.faceIntervalMs || 30000;
+    const intervalMs = s.faceIntervalMs || 5000;
     const nextMs = s.nextFaceScanInMs || 0;
     const faceCountdown = el("autonomyFaceCountdown");
     const faceBar = el("autonomyFaceProgressFill");
@@ -524,6 +564,14 @@
   window.autonomySetWallSensor = function (mode) {
     Alpha2Api.autonomyWallSensorSet({ mode: String(mode || "sonar") }).then(function (res) {
       if (res && res.ok) renderAutonomyState(res);
+    }).catch(function () {
+      refreshAutonomyStatus();
+    });
+  };
+
+  window.autonomySetWalkMode = function (mode) {
+    Alpha2Api.walkMode({ mode: String(mode || "slow") }).then(function () {
+      refreshAutonomyStatus();
     }).catch(function () {
       refreshAutonomyStatus();
     });

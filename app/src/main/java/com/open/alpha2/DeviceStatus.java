@@ -558,6 +558,54 @@ public final class DeviceStatus implements SensorEventListener {
         accelerometerEnabled = enabled;
     }
 
+    private final Object walkAccelLock = new Object();
+    private int walkAccelRefs = 0;
+    private boolean accelWasOnBeforeWalk = false;
+
+    /**
+     * Enables the Android accelerometer on the main thread for Slow Walk mistake detection.
+     * Reference-counted so releasing never shuts off an accelerometer stream the user already enabled.
+     */
+    public void acquireWalkAccelerometer() {
+        if (sensorManager == null || accelerometerSensor == null) return;
+        final boolean needEnable;
+        synchronized (walkAccelLock) {
+            if (walkAccelRefs == 0) {
+                accelWasOnBeforeWalk = accelerometerEnabled;
+            }
+            walkAccelRefs++;
+            needEnable = !accelerometerEnabled;
+        }
+        if (needEnable) {
+            mainHandler.post(new Runnable() {
+                @Override public void run() {
+                    setAccelerometerEnabled(true);
+                }
+            });
+        }
+    }
+
+    /** Releases a Slow Walk accelerometer hold acquired via {@link #acquireWalkAccelerometer()}. */
+    public void releaseWalkAccelerometer() {
+        if (sensorManager == null || accelerometerSensor == null) return;
+        final boolean needDisable;
+        synchronized (walkAccelLock) {
+            if (walkAccelRefs <= 0) return;
+            walkAccelRefs--;
+            needDisable = (walkAccelRefs == 0) && !accelWasOnBeforeWalk;
+        }
+        if (needDisable) {
+            mainHandler.post(new Runnable() {
+                @Override public void run() {
+                    synchronized (walkAccelLock) {
+                        if (walkAccelRefs > 0) return;
+                    }
+                    setAccelerometerEnabled(false);
+                }
+            });
+        }
+    }
+
     // -- SensorEventListener（僅限加速度計——見 setAccelerometerEnabled()）-------
     private long lastAccelLogMs = 0;
     // WS 節流窗（實測這部 gsensor ~100Hz 狂洗；逐幀 publish＝main thread JSON＋WS

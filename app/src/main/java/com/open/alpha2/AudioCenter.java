@@ -499,17 +499,11 @@ public final class AudioCenter {
     private void discoStopsNow() {
         for (int attempt = 1; attempt <= 3; attempt++) {
             boolean headOk = false;
-            boolean eyeOk = false;
             boolean mouthOk = true;
             try {
                 headOk = DirectLedController.stopHead5Mic();
             } catch (Throwable ignore) {
                 headOk = false;
-            }
-            try {
-                eyeOk = DirectLedController.stopEye5Mic();
-            } catch (Throwable ignore) {
-                eyeOk = false;
             }
             if (!LedCenter.isMouthTtsActive()) {
                 try {
@@ -518,7 +512,7 @@ public final class AudioCenter {
                     mouthOk = false;
                 }
             }
-            if (headOk && eyeOk && mouthOk) return;
+            if (headOk && mouthOk) return;
             if (attempt < 3) {
                 try {
                     Thread.sleep(50);
@@ -721,11 +715,7 @@ public final class AudioCenter {
                 discoLastVuRight = right;
                 discoPushHeadVu(left, right);
             }
-            if (eyeFire && now - discoLastPushAtMs >= DISCO_PUSH_INTERVAL_MS) {
-                discoLastPushAtMs = now;
-                discoEyeLedAtMs = now;
-                discoPushEyes(1 + discoRandom.nextInt(7), 255, 255);
-            }
+            // 眼燈維持常亮白眼與雙眨眼，節奏燈僅驅動頭頂燈條與嘴燈。
             // 嘴：每幀計一次，有聲即最快呼吸（speed 0，與 TTS 一樣），
             // 變先推（不是每幀 hammer 驅動）；連續靜音 3 秒才真關
             // （不要給間奏／小聲位 chok 關）；TTS 正在播的時候讓路不動（它把聲要個嘴）

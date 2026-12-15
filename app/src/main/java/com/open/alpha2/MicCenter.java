@@ -149,9 +149,8 @@ public final class MicCenter {
                     + "\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.ISO_8859_1));
             out.write(msg);
             out.flush();
-            // 早退不經下面 finally——這裡補關剛才著的綠燈，不是會長亮不關。
+            // 早退不經下面 finally——這裡補關剛才著的頭頂綠燈條，不動常亮白眼。
             DirectLedController.stopHead5Mic();
-            DirectLedController.stopEye5Mic();
             return;
         }
 
@@ -236,7 +235,6 @@ public final class MicCenter {
                 // 瀏覽器端的呼叫就不會發生，LED 否則會
                 // 無限期一直亮著。pure-direct：經 JNI 直關。
                 DirectLedController.stopHead5Mic();
-                DirectLedController.stopEye5Mic();
             }
         }
     }

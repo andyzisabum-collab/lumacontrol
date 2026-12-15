@@ -330,6 +330,11 @@ public final class ApiDispatcher {
                 return walkCenter.speedResponse(query);
             case "walk/improved":
                 return walkCenter.improvedResponse(query);
+            case "walk/mode": {
+                HttpServer.ApiResponse r = walkCenter.modeResponse(query);
+                if (autonomyCenter != null) autonomyCenter.publishAutonomyUpdate();
+                return r;
+            }
             case "walk/status":
                 return walkCenter.statusResponse();
 

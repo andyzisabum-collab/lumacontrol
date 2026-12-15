@@ -58,9 +58,18 @@ public final class WalkCenter {
 
     private static final String PREFS_NAME = "open_alpha2_walk";
     private static final String KEY_IMPROVED = "improved_walking";
+    private static final String KEY_WALK_MODE = "walk_mode";
+
+    /** Slow balanced 3D IK walk (~370 ms motor window) with accelerometer mistake detection enabled. */
+    public static final String WALK_MODE_SLOW = "slow";
+    /** Fast static open-loop loop (300 ms, pure static frames, zero self-correction). */
+    public static final String WALK_MODE_FAST = "fast";
+    /** Automatically cycles between Fast Static and Slow Accel during roaming based on SONAR/PIR distance. */
+    public static final String WALK_MODE_CYCLE = "cycle";
 
     private final Context appContext;
     private final UbxPlayer ubxPlayer;
+    private volatile DeviceStatus deviceStatus;
 
     private volatile GaitProgram program;
     private volatile GaitProgram programBack;
@@ -68,6 +77,8 @@ public final class WalkCenter {
     private volatile String loadErrorBack = "";
     private volatile float baseSpeed = DEFAULT_SPEED;
     private volatile boolean improvedWalking;
+    private volatile String walkMode = WALK_MODE_SLOW;
+    private volatile boolean cycleFastActive = false;
     private volatile String lastError = "";
     private volatile long releasedAtMs;
     private volatile String releasedName = "";
@@ -77,9 +88,23 @@ public final class WalkCenter {
     public WalkCenter(Context context, UbxPlayer ubxPlayer) {
         this.appContext = context.getApplicationContext();
         this.ubxPlayer = ubxPlayer;
-        this.improvedWalking = this.appContext
-                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .getBoolean(KEY_IMPROVED, true);
+        android.content.SharedPreferences sp = this.appContext
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        this.improvedWalking = sp.getBoolean(KEY_IMPROVED, true);
+        this.walkMode = normalizeWalkMode(sp.getString(KEY_WALK_MODE, WALK_MODE_SLOW));
+    }
+
+    public void setDeviceStatus(DeviceStatus ds) {
+        this.deviceStatus = ds;
+    }
+
+    public static String normalizeWalkMode(String raw) {
+        if (raw == null) return WALK_MODE_SLOW;
+        String m = raw.trim().toLowerCase(java.util.Locale.US);
+        if (WALK_MODE_FAST.equals(m) || WALK_MODE_CYCLE.equals(m) || WALK_MODE_SLOW.equals(m)) {
+            return m;
+        }
+        return WALK_MODE_SLOW;
     }
 
     // -- 步態載入 ------------------------------------------------------------
@@ -168,6 +193,71 @@ public final class WalkCenter {
 
     public boolean isImprovedWalking() { return improvedWalking; }
 
+    public String getWalkMode() { return walkMode; }
+
+    public boolean isFastStaticEffective() {
+        String m = walkMode;
+        if (WALK_MODE_FAST.equals(m)) return true;
+        if (WALK_MODE_CYCLE.equals(m)) return cycleFastActive;
+        return false;
+    }
+
+    public boolean isCycleFastActive() { return cycleFastActive; }
+
+    private final java.util.concurrent.atomic.AtomicBoolean activeWalkAccelHeld =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
+
+    private void ensureWalkAccelHeldLocked() {
+        DeviceStatus ds = this.deviceStatus;
+        if (ds != null && activeWalkAccelHeld.compareAndSet(false, true)) {
+            ds.acquireWalkAccelerometer();
+        }
+    }
+
+    private void releaseWalkAccelIfHeld() {
+        DeviceStatus ds = this.deviceStatus;
+        if (activeWalkAccelHeld.compareAndSet(true, false) && ds != null) {
+            ds.releaseWalkAccelerometer();
+        }
+    }
+
+    /**
+     * Sets user walk mode ("slow", "fast", or "cycle") and applies it seamlessly to any active
+     * ImprovedGaitWalker session at the next flat-footed double-support boundary (NO stand-up/restart!).
+     */
+    public synchronized void setWalkMode(String mode) {
+        String clean = normalizeWalkMode(mode);
+        this.walkMode = clean;
+        if (WALK_MODE_SLOW.equals(clean)) {
+            this.cycleFastActive = false;
+        } else if (WALK_MODE_FAST.equals(clean)) {
+            this.cycleFastActive = true;
+        }
+        appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit().putString(KEY_WALK_MODE, clean).apply();
+        // Ensure accelerometer is enabled if switching into slow or cycle while already walking
+        if (!WALK_MODE_FAST.equals(clean) && ubxPlayer.isWalking() && ubxPlayer.isWalkImproved()) {
+            ensureWalkAccelHeldLocked();
+        }
+        if (ubxPlayer.isWalking() && ubxPlayer.isWalkImproved()) {
+            ubxPlayer.setWalkFastStatic(isFastStaticEffective());
+        }
+        Log.i(TAG, "walkMode=" + clean + " fastStaticEffective=" + isFastStaticEffective());
+    }
+
+    /**
+     * Called by AutonomyCenter Roaming loop in Cycle mode to seamlessly toggle between
+     * Fast Static Walk (far from walls) and Slow Accel Walk (approaching wall on SONAR/PIR)
+     * without stopping or standing up!
+     */
+    public void setCycleFastActive(boolean fast) {
+        if (!WALK_MODE_CYCLE.equals(walkMode)) return;
+        this.cycleFastActive = fast;
+        if (ubxPlayer.isWalking() && ubxPlayer.isWalkImproved()) {
+            ubxPlayer.setWalkFastStatic(fast);
+        }
+    }
+
     public synchronized void setImprovedWalking(boolean on) {
         if (this.improvedWalking == on) return;
         this.improvedWalking = on;
@@ -177,6 +267,38 @@ public final class WalkCenter {
             ubxPlayer.releaseWalk();
         }
         Log.i(TAG, "improvedWalking=" + on);
+    }
+
+    private com.ubtechinc.alpha.hardware.ubx.ImprovedGaitWalker.AccelProvider buildAccelProvider() {
+        final DeviceStatus ds = this.deviceStatus;
+        if (ds == null) return null;
+        return new com.ubtechinc.alpha.hardware.ubx.ImprovedGaitWalker.AccelProvider() {
+            @Override public double[] readAccel() {
+                return ds.accelSmoothed(500L);
+            }
+        };
+    }
+
+    private boolean startImprovedWithLifecycle(boolean back, float speed, long leaseMs) {
+        int[][] bounds = calBounds();
+        boolean fastStatic = isFastStaticEffective();
+        // Enable real Android accelerometer for Slow Walk and Cycle Mode (never needed in pure Fast Static mode)
+        if (!WALK_MODE_FAST.equals(walkMode)) {
+            ensureWalkAccelHeldLocked();
+        }
+        Runnable onEnd = new Runnable() {
+            @Override public void run() {
+                releaseWalkAccelIfHeld();
+            }
+        };
+        boolean ok = ubxPlayer.startImprovedWalk(
+                HardwareDirectManager.get(appContext).chest(),
+                bounds[0], bounds[1], back, speed, leaseMs,
+                fastStatic, buildAccelProvider(), onEnd);
+        if (!ok) {
+            releaseWalkAccelIfHeld();
+        }
+        return ok;
     }
 
     private int[][] calBounds() {
@@ -237,9 +359,7 @@ public final class WalkCenter {
         if (ubxPlayer.isPlaying()) {
             ubxPlayer.stop();
         }
-        int[][] bounds = calBounds();
-        boolean ok = ubxPlayer.startImprovedWalk(HardwareDirectManager.get(appContext).chest(),
-                bounds[0], bounds[1], back, sp, dur);
+        boolean ok = startImprovedWithLifecycle(back, sp, dur);
         lastError = ok ? "" : ubxPlayer.lastError();
         return ok;
     }
@@ -263,6 +383,9 @@ public final class WalkCenter {
             if (want.equals(ubxPlayer.walkName()) && ubxPlayer.isWalkImproved() == useImproved) {
                 ubxPlayer.setWalkLeaseMs(leaseMs);
                 ubxPlayer.setWalkSpeed(sp);
+                if (useImproved) {
+                    ubxPlayer.setWalkFastStatic(isFastStaticEffective());
+                }
                 ubxPlayer.beatWalk();
                 return true;
             }
@@ -272,9 +395,7 @@ public final class WalkCenter {
         // 普通動作播放中：搶佔（與 playActionDirect 一致）。
         if (ubxPlayer.isPlaying() && !ubxPlayer.isWalking()) ubxPlayer.stop();
         if (useImproved) {
-            int[][] bounds = calBounds();
-            boolean ok = ubxPlayer.startImprovedWalk(HardwareDirectManager.get(appContext).chest(),
-                    bounds[0], bounds[1], back, sp, leaseMs);
+            boolean ok = startImprovedWithLifecycle(back, sp, leaseMs);
             lastError = ok ? "" : ubxPlayer.lastError();
             return ok;
         }
@@ -389,11 +510,29 @@ public final class WalkCenter {
         return statusResponse();
     }
 
+    /** walk/mode：查詢或設定步行模式（slow=370ms+加速度計防錯 / fast=快速靜態循環 / cycle=漫遊依聲納與PIR自動切換）。 */
+    public HttpServer.ApiResponse modeResponse(Map<String, String> query) {
+        if (query != null && query.containsKey("mode") && query.get("mode") != null && !query.get("mode").isEmpty()) {
+            String m = ApiValidator.requireEnum(query, "mode",
+                    new String[] { WALK_MODE_SLOW, WALK_MODE_FAST, WALK_MODE_CYCLE });
+            setWalkMode(m);
+        }
+        return statusResponse();
+    }
+
+    public boolean isAccelActive() { return ubxPlayer.isWalkAccelActive(); }
+    public int accelMistakes() { return ubxPlayer.walkAccelMistakes(); }
+    public int accelCorrections() { return ubxPlayer.walkAccelCorrections(); }
+    public double tiltDeg() { return ubxPlayer.walkTiltDeg(); }
+
     public HttpServer.ApiResponse statusResponse() {
+        String activeStyle = isFastStaticEffective() ? "fast_static" : "slow_accel";
         return HttpServer.ApiResponse.ok("{\"ok\":true," + ubxPlayer.walkStatusJson()
                 + ",\"defaultSpeed\":" + baseSpeed
                 + ",\"leaseMs\":" + LEASE_MS
                 + ",\"improved\":" + improvedWalking
+                + ",\"walkMode\":\"" + walkMode + "\""
+                + ",\"activeWalkStyle\":\"" + activeStyle + "\""
                 + ",\"loaded\":" + (program != null)
                 + ",\"loadedBack\":" + (programBack != null)
                 + ",\"error\":\"" + JsonUtil.esc(lastError.isEmpty() ? loadError : lastError) + "\"}");

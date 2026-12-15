@@ -35,8 +35,9 @@ public final class LedCenter {
         registerVolumeChangeReceiver();
     }
 
-    /** onDestroy 共用：停 pad LED worker＋meter worker＋反註冊音量廣播。 */
+    /** onDestroy 共用：停 pad LED worker＋meter worker＋眼部眨眼線程＋反註冊音量廣播。 */
     public void shutdown() {
+        stopEyeBlinkLoop();
         padLedExecutor.shutdownNow();
         volumeMeterExecutor.shutdownNow();
         try {
@@ -46,6 +47,143 @@ public final class LedCenter {
         } catch (Throwable ignore) {
         }
         volumeChangeReceiver = null;
+    }
+
+    // -- 常亮白眼＋經典雙眨眼動畫（每 15 秒由上而下眨兩下，約 1 秒，底行常亮） -----
+    // 眼部每邊 8 個 LED 環位圖（見下方註解）：
+    //   Row 0 (頂 12:00): #1 = 16
+    //   Row 1 (上 10:30/1:30): #8=32, #2=8
+    //   Row 2 (中 9:00/3:00): #7=64, #3=4
+    //   Row 3 (下 7:30/4:30): #6=128, #4=2
+    //   Row 4 (底 6:00): #5 = 1（眨眼全程常亮不滅！）
+    public static final int EYE_BLINK_COLOR = 7;          // 7 = 白 (white)
+    public static final int EYE_BLINK_BRIGHTNESS = 9;     // 9 = 最亮
+    public static final int EYE_MASK_ALL = 255;           // 全開
+    public static final int EYE_MASK_BOTTOM_ROW = 1;      // #5 (6:00) 底行常亮
+    public static final int[] EYE_BLINK_CLOSE_MASKS = {
+            239, // 關 #1 (12:00 頂行)
+            199, // 再關 #8, #2 (上行)
+            131, // 再關 #7, #3 (中行)
+            1    // 再關 #6, #4 (下行)，只留底行 #5 常亮
+    };
+    public static final int[] EYE_BLINK_STEP_MS = { 85, 85, 85, 95 };
+    public static final long EYE_BLINK_DOUBLE_GAP_MS = 220L;
+    public static final long EYE_BLINK_INTERVAL_MS = 15_000L;
+    public static final int EYE_BLINK_COUNT = 2;
+
+    private volatile boolean eyeBlinkRunning = false;
+    private volatile int currentEyeBlinkMask = EYE_MASK_ALL;
+    private Thread eyeBlinkThread = null;
+
+    /** 啟動常亮白眼＋每 15 秒雙眨眼背景線程（冪等）。 */
+    public synchronized void startEyeBlinkLoop() {
+        if (eyeBlinkRunning) return;
+        eyeBlinkRunning = true;
+        currentEyeBlinkMask = EYE_MASK_ALL;
+        Thread t = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                runEyeBlinkLoop();
+            }
+        }, "Alpha2-EyeBlink");
+        t.setDaemon(true);
+        eyeBlinkThread = t;
+        t.start();
+    }
+
+    /** 停止眼部眨眼背景線程（onDestroy 呼叫）。 */
+    public synchronized void stopEyeBlinkLoop() {
+        eyeBlinkRunning = false;
+        Thread t = eyeBlinkThread;
+        eyeBlinkThread = null;
+        if (t != null) t.interrupt();
+    }
+
+    private void applyWhiteEyesMask(int mask) {
+        currentEyeBlinkMask = mask;
+        if (com.ubtechinc.alpha.hardware.MotionLock.isFull() || PowerControl.isInSavePower()) {
+            return;
+        }
+        try {
+            DirectLedController.setEye5MicRaw(
+                    EYE_BLINK_COLOR, EYE_BLINK_BRIGHTNESS,
+                    mask, mask, Integer.MAX_VALUE, 0, Integer.MAX_VALUE, 0);
+        } catch (Throwable t) {
+            Log.w(TAG, "applyWhiteEyesMask failed: " + t.getMessage());
+        }
+    }
+
+    private boolean sleepBlinkInterruptible(long ms) {
+        long deadline = android.os.SystemClock.elapsedRealtime() + ms;
+        while (eyeBlinkRunning) {
+            long rem = deadline - android.os.SystemClock.elapsedRealtime();
+            if (rem <= 0L) return true;
+            try {
+                Thread.sleep(Math.min(rem, 400L));
+            } catch (InterruptedException e) {
+                return false;
+            }
+        }
+        return false;
+    }
+
+    private void runEyeBlinkLoop() {
+        // 開機後立即點亮全白眼（並於 1.5 秒後再補一次，防止驅動初始化競態）
+        applyWhiteEyesMask(EYE_MASK_ALL);
+        if (!sleepBlinkInterruptible(1500L)) return;
+        applyWhiteEyesMask(EYE_MASK_ALL);
+
+        long nextBlinkAt = android.os.SystemClock.elapsedRealtime() + EYE_BLINK_INTERVAL_MS;
+        boolean wasPaused = false;
+
+        while (eyeBlinkRunning) {
+            boolean paused = com.ubtechinc.alpha.hardware.MotionLock.isFull()
+                    || PowerControl.isInSavePower();
+            if (paused) {
+                wasPaused = true;
+                if (!sleepBlinkInterruptible(500L)) return;
+                continue;
+            }
+            if (wasPaused) {
+                wasPaused = false;
+                applyWhiteEyesMask(EYE_MASK_ALL);
+                nextBlinkAt = android.os.SystemClock.elapsedRealtime() + EYE_BLINK_INTERVAL_MS;
+            }
+
+            long now = android.os.SystemClock.elapsedRealtime();
+            if (now < nextBlinkAt) {
+                if (!sleepBlinkInterruptible(Math.min(500L, nextBlinkAt - now))) return;
+                continue;
+            }
+
+            nextBlinkAt = now + EYE_BLINK_INTERVAL_MS;
+
+            if (HardwareVersion.is2Mic()) {
+                // 2-mic 硬體無逐粒 mask：維持常亮白眼
+                applyWhiteEyesMask(EYE_MASK_ALL);
+                continue;
+            }
+
+            // 經典雙眨眼：由上至下逐行熄滅（底行 #5 全程常亮），完畢瞬間恢復全白；共眨 2 次，約 1 秒
+            for (int b = 0; b < EYE_BLINK_COUNT && eyeBlinkRunning; b++) {
+                if (com.ubtechinc.alpha.hardware.MotionLock.isFull() || PowerControl.isInSavePower()) {
+                    break;
+                }
+                for (int s = 0; s < EYE_BLINK_CLOSE_MASKS.length && eyeBlinkRunning; s++) {
+                    applyWhiteEyesMask(EYE_BLINK_CLOSE_MASKS[s]);
+                    if (!sleepBlinkInterruptible(EYE_BLINK_STEP_MS[s])) return;
+                }
+                // 上面各行熄完後，瞬間恢復全白眼
+                applyWhiteEyesMask(EYE_MASK_ALL);
+                if (b + 1 < EYE_BLINK_COUNT) {
+                    if (!sleepBlinkInterruptible(EYE_BLINK_DOUBLE_GAP_MS)) return;
+                }
+            }
+            // 保底確保眨眼結束後保持全白眼
+            if (eyeBlinkRunning) {
+                applyWhiteEyesMask(EYE_MASK_ALL);
+            }
+        }
     }
 
     // 任何路改系統音量（實體 V+/V-、HTML 音量 slider、Android 設定）都會出這個
@@ -360,10 +498,16 @@ public final class LedCenter {
             ops.add(DirectLedController.LedOp.head(h[0], h[1], h[2], h[3],
                     Integer.MAX_VALUE, 0, Integer.MAX_VALUE, 0));
         }
-        int[] e = DirectLedController.lastEyeParams();
-        if (e != null) {
-            ops.add(DirectLedController.LedOp.eye(e[0], e[1], e[2], e[3],
-                    Integer.MAX_VALUE, 0, Integer.MAX_VALUE, 0));
+        if (eyeBlinkRunning && !PowerControl.isInSavePower()) {
+            int eyeMask = currentEyeBlinkMask;
+            ops.add(DirectLedController.LedOp.eye(EYE_BLINK_COLOR, EYE_BLINK_BRIGHTNESS,
+                    eyeMask, eyeMask, Integer.MAX_VALUE, 0, Integer.MAX_VALUE, 0));
+        } else {
+            int[] e = DirectLedController.lastEyeParams();
+            if (e != null) {
+                ops.add(DirectLedController.LedOp.eye(e[0], e[1], e[2], e[3],
+                        Integer.MAX_VALUE, 0, Integer.MAX_VALUE, 0));
+            }
         }
         synchronized (padToggleLock) {
             if (keepPads) {
@@ -668,10 +812,9 @@ public final class LedCenter {
         // setHeadEyeLedLong()/stop——後到者胜，無需取消任何東西。
         try {
             if (triggered) {
-                setHeadEyeLedLong(1, 9); // 1 = 紅 (red), 9 = 最光
+                setHeadStripLedLong(1, 9); // 1 = 紅 (red), 9 = 最光（僅頭頂燈條，不改白眼）
             } else {
                 DirectLedController.stopHead5Mic();
-                DirectLedController.stopEye5Mic();
             }
         } catch (Throwable t) {
             // 5-mic head/eye LED 路徑失敗時記 warning（PIR 警示只走這條路，不加 mouth fallback）。
@@ -776,28 +919,26 @@ public final class LedCenter {
         return HttpServer.ApiResponse.okTrue();
     }
 
-    /** 與 led/head/set 及 led/eye/set 的 preset=long 相同的「long」（恆亮、常
-     * 開）LED 效果，但可直接在伺服器端呼叫，無需 HTTP 往返。
-     *  pure-direct 下單發即穩住。 */
-    public void setHeadEyeLedLong(int color, int brightness) {
+    /** 狀態指示燈（恆亮）：僅控制頭頂左右 LED 燈條，永遠不改動常亮白眼。 */
+    public void setHeadStripLedLong(int color, int brightness) {
         DirectLedController.setHead5MicRaw(color, brightness, 31, 31, Integer.MAX_VALUE, 0, Integer.MAX_VALUE, 0);
-        DirectLedController.setEye5MicRaw(color, brightness, 255, 255, Integer.MAX_VALUE, 0, Integer.MAX_VALUE, 0);
     }
 
-    /** 這台機器 (head board / firmware 1.1.1.14) 的 obstacle LED 指示：
-     *  頭/眼經 DirectLedController（pure-direct JNI，與 LED tab／disco 同一路，
-     *  實機識著）長亮紫燈，同時閃嘴燈做多重提示。兩條路獨立 try/catch，
-     *  其中一條失敗不會擋住另一條。 */
+    /** 狀態燈入口（保留舊方法名供各模組相容）：僅亮頭頂 LED 燈條，不動眼睛 LED。 */
+    public void setHeadEyeLedLong(int color, int brightness) {
+        setHeadStripLedLong(color, brightness);
+    }
+
+    /** 障礙物接近狀態燈：僅控制頭頂 LED 燈條（紫燈）與嘴部呼吸，不改動常亮白眼。 */
     public void applyObstacleIndicator(boolean triggered) {
         try {
             if (triggered) {
-                setHeadEyeLedLong(5, 9); // 5 = 紫 (purple), see led/head/set color-code comment
+                setHeadStripLedLong(5, 9); // 5 = 紫 (purple), see led/head/set color-code comment
             } else {
                 DirectLedController.stopHead5Mic();
-                DirectLedController.stopEye5Mic();
             }
         } catch (Throwable t) {
-            Log.w(TAG, "applyObstacleIndicator: 5-mic head/eye LED path failed (known unsupported on this head board, see MouthLedData javadoc)", t);
+            Log.w(TAG, "applyObstacleIndicator: 5-mic head LED path failed", t);
         }
         try {
             if (triggered) {
@@ -1330,7 +1471,7 @@ public final class LedCenter {
         }
         UbxErrorCode.API_ERROR_CODE code;
         if ("stop".equals(preset)) {
-            code = MainActivity.directCode(DirectLedController.stopEye5Mic());
+            code = MainActivity.directCode(DirectLedController.stopHead5Mic());
         } else {
             if (!arguments.has("color") || !arguments.has("brightness")) {
                 return SonarCenter.McpResult.err("color and brightness are required unless preset=stop");
@@ -1348,9 +1489,10 @@ public final class LedCenter {
                         + ApiValidator.LED_BRIGHTNESS_MIN + " and " + ApiValidator.LED_BRIGHTNESS_MAX
                         + ", got: " + brightness);
             }
-            int[] pp = eyePresetParams(preset, -1);
+            // 常亮白眼不可被覆蓋：狀態燈效一律改由頭頂左右 LED 燈條顯示
+            int[] pp = headPresetParams(preset, -1);
             int p5 = pp[0], p6 = pp[1], p8 = pp[2];
-            code = MainActivity.directCode(DirectLedController.setEye5MicRaw(color, brightness, 255, 255, p5, p6, Integer.MAX_VALUE, p8));
+            code = MainActivity.directCode(DirectLedController.setHead5MicRaw(color, brightness, 31, 31, p5, p6, Integer.MAX_VALUE, p8));
         }
         boolean eReady = headerReady();
         return new SonarCenter.McpResult(!MainActivity.isOk(code) || !eReady,

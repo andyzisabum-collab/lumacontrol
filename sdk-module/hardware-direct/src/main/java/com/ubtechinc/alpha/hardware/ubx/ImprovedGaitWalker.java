@@ -3,33 +3,33 @@ package com.ubtechinc.alpha.hardware.ubx;
 import com.ubtechinc.alpha.hardware.MotionLock;
 
 /**
- * Direct-servo hardware-calibrated 3D IK continuous walking controller for UBTECH Alpha2.
+ * Direct-servo hardware-calibrated walking controller for UBTECH Alpha2 with two distinct,
+ * seamlessly switchable walking engines:
  *
- * <p>Designed directly around Alpha2's verified URDF leg kinematics and real-hardware balance
- * envelope (matching {@code walk_fwd.json}'s proven stability window while upgrading foot
- * clearance, L/R straight-line symmetry, loop seamlessness, and stop recovery):</p>
  * <ul>
- *   <li><b>Hardware-safe chest-board cadence ({@code 320 ms} base, {@code >= 300 ms} floor)</b>:
- *       strictly respects Alpha2's real-hardware 300 ms servo/UART update floor
- *       ({@link GaitWalker#WALK_MIN_UPDATE_MS}) so commands never pile up, drop, or snap.</li>
- *   <li><b>Real-hardware ZMP balance &amp; hip/ankle roll coupling</b>: forward center-of-gravity
- *       equilibrium ({@code X_BASE_M = 0.044 m}, {@code FOOT_PITCH_DEG = -8.5 deg}) and
- *       same-sign hip/ankle roll transfer ({@code hr = 120 +/- 10.2 deg},
- *       {@code ar = 120 +/- 14.2 deg}) shift weight solidly over the stance sole without tipping.</li>
- *   <li><b>High, floor-clearing swing foot lift (~18 mm)</b> — nearly 3x higher than the stock
- *       UBX walk — with exact L/R kinematic symmetry so feet clear carpet/hardwood cleanly and
- *       track in a straight line without sliding.</li>
- *   <li><b>100% C-infinity / C2 periodic loop &amp; human-like phase-aligned stop</b>: exact
- *       12-frame periodic cycle with zero wrap seam; startup steps forward cleanly without
- *       dragging; stopping lifts the trailing foot up beside the front foot before standing
- *       upright so legs NEVER jerk backward or topple at the end of a loop.</li>
- *   <li><b>Live gaze offset support</b> so Follow Human keeps looking at faces while walking.</li>
+ *   <li><b>Slow Balanced Walk (default, {@code 370 ms/frame})</b>: preserves the exact verified
+ *       3D IK stability envelope ({@code X_BASE_M = 0.044 m}, {@code LIFT_HEIGHT_M = 0.018 m},
+ *       same-sign hip/ankle ZMP roll coupling, forward-only half-step start, phase-aligned closing
+ *       stop) at a calm ~370 ms motor-correction cadence, with <b>real Android Accelerometer
+ *       feedback enabled</b> to detect pitch/roll mistakes or stumbles and gently self-correct.</li>
+ *   <li><b>Fast Static Walk ({@code 300 ms/frame})</b>: a pure open-loop precomputed 8-frame
+ *       static loop ({@code 2.40 s} full L+R cycle) with <b>zero accelerometer feedback and zero
+ *       self-correction</b> — nothing fancy, deterministic, brisk, and seamless across wrap.</li>
+ *   <li><b>Seamless In-Phase Switching (Cycle Mode)</b>: calling {@link #setFastStaticMode(boolean)}
+ *       while walking switches cleanly at the next flat-footed double-support boundary
+ *       ({@code phi = 0} or {@code pi}) without stopping or standing up.</li>
  * </ul>
  */
 public final class ImprovedGaitWalker implements WalkSession {
     public static final int AXES = 20;
 
+    /** Optional pure-Java accelerometer provider returning raw [ax, ay, az] in m/s^2 (Android TYPE_ACCELEROMETER). */
+    public interface AccelProvider {
+        double[] readAccel();
+    }
+
     private static final double D2R = Math.PI / 180.0;
+    private static final double R2D = 180.0 / Math.PI;
     private static final double TWO_PI = 2.0 * Math.PI;
 
     // Alpha2 verified URDF leg chain parameters (matches IkPose.java).
@@ -73,7 +73,7 @@ public final class ImprovedGaitWalker implements WalkSession {
             120, 120, 120, 120
     };
 
-    // Real-hardware-verified Alpha2 stability envelope (grounded in walk_fwd.json FK).
+    // Real-hardware-verified Alpha2 stability envelope (PRESERVED EXACTLY — do not alter!).
     private static final double X_BASE_M = 0.044;          // +44 mm puts CG squarely over sole center
     private static final double Z_STAND_M = -0.199;        // stable athletic stance (close to BOOT -213 mm)
     private static final double STEP_AMP_M = 0.016;        // 32 mm symmetric stride (+28..+60 mm, never behind heel!)
@@ -90,11 +90,17 @@ public final class ImprovedGaitWalker implements WalkSession {
     private static final double HEAD_STAB_PAN_DEG = 2.4;
     private static final double HEAD_STAB_TILT_DEG = 1.4;
 
-    // Strictly honors Alpha2's real-hardware 300 ms chest-board stability floor.
-    public static final int BASE_PERIOD_MS = 320;
-    public static final int MIN_PERIOD_MS = GaitWalker.WALK_MIN_UPDATE_MS; // 300 ms hard floor
-    public static final int SAMPLES_PER_CYCLE = 12;        // 12 * 320 ms = 3.84 s full L+R cycle (exact 30 deg steps)
+    // Slow Balanced Walk cadence (~370 ms motor-correction window; NOT snail speed: 4.44 s full L+R cycle)
+    public static final int SLOW_PERIOD_MS = 370;
+    public static final int BASE_PERIOD_MS = SLOW_PERIOD_MS;
+    public static final int MIN_PERIOD_MS = GaitWalker.WALK_MIN_UPDATE_MS; // 300 ms chest-board floor
+    public static final int SAMPLES_PER_CYCLE = 12;        // 12 * 370 ms = 4.44 s full L+R cycle (exact 30 deg steps)
     private static final double STEP_PHI_RAD = TWO_PI / SAMPLES_PER_CYCLE;
+
+    // Fast Static Walk cadence (pure static 8-frame open-loop loop: 8 * 300 ms = 2.40 s full L+R cycle)
+    public static final int FAST_PERIOD_MS = GaitWalker.WALK_MIN_UPDATE_MS; // 300 ms crisp static loop
+    public static final int FAST_SAMPLES_PER_CYCLE = 8;    // 8 * 300 ms = 2.40 s full L+R cycle (~1.85x faster)
+
     private static final float MOVE_OVERLAP = 1.04f;       // clean handoff without command backlog
     private static final int MAX_SLEW_PER_TICK = 24;       // steady, stall-free servo speed
     private static final int MAX_SEND_FAILS = 5;
@@ -103,10 +109,23 @@ public final class ImprovedGaitWalker implements WalkSession {
     private static final float SPEED_SMOOTH = 0.35f;
 
     // Single-support lift window in normalized half-cycle [0, pi]:
-    // Outside [LIFT_START_RAD, LIFT_END_RAD] both feet are planted while ZMP transfers cleanly.
     private static final double LIFT_START_RAD = 0.12 * Math.PI;
     private static final double LIFT_END_RAD = 0.88 * Math.PI;
     private static final double LIFT_SPAN_RAD = LIFT_END_RAD - LIFT_START_RAD;
+
+    // Accelerometer balance-mistake detection thresholds (ONLY active during Slow Walk!)
+    // Matches Alpha2 real-hardware verified sensor->head axes: "-y+x+z" (Alpha2PolicyIo.DEFAULT_ACCEL_AXES).
+    private static final double ACCEL_PITCH_DEADBAND_DEG = 4.5;
+    private static final double ACCEL_ROLL_DEADBAND_DEG = 5.5;
+    private static final double ACCEL_PITCH_TRIM_MAX_DEG = 3.2;
+    private static final double ACCEL_ROLL_TRIM_MAX_DEG = 2.8;
+    private static final double ACCEL_STUMBLE_PITCH_DEG = 15.0;
+    private static final double ACCEL_STUMBLE_ROLL_DEG = 16.0;
+    private static final double ACCEL_STUMBLE_TILT_DEG = 19.0;
+    private static final double ACCEL_IMMEDIATE_STUMBLE_DEG = 23.0;
+    private static final double ACCEL_RECOVERED_TILT_DEG = 10.5;
+    private static final double ACCEL_FALL_TILT_DEG = 42.0;
+    private static final double ACCEL_EXPECTED_SWAY_ROLL_DEG = 5.5;
 
     private final boolean backward;
     private final GaitWalker.Sender sender;
@@ -114,6 +133,13 @@ public final class ImprovedGaitWalker implements WalkSession {
     private final int[] lo;
     private final int[] hi;
     private final Object lock = new Object();
+
+    // Precomputed pure static open-loop keyframe cycle for Fast Walk (zero self-correction!)
+    private final int[][] fastStaticCycle;
+
+    private volatile AccelProvider accelProvider;
+    private volatile boolean targetFastStatic;
+    private volatile boolean activeFastStatic;
 
     private volatile float targetSpeed;
     private volatile long leaseMs;
@@ -126,6 +152,17 @@ public final class ImprovedGaitWalker implements WalkSession {
     private volatile double gazePanOffsetDeg = 0.0;
     private volatile double gazeTiltOffsetDeg = 0.0;
 
+    // Live accelerometer feedback state & telemetry (Slow Walk only)
+    private double pitchTrimDeg = 0.0;
+    private double rollTrimDeg = 0.0;
+    private int consecutiveStumbleTicks = 0;
+    private volatile int accelMistakesDetected = 0;
+    private volatile int accelCorrections = 0;
+    private volatile double lastTiltDeg = 0.0;
+    private volatile double lastPitchDeg = 0.0;
+    private volatile double lastRollDeg = 0.0;
+    private volatile boolean accelActiveNow = false;
+
     private int[] cmdPose;
     private boolean sentAny;
     private int sendFails;
@@ -134,6 +171,12 @@ public final class ImprovedGaitWalker implements WalkSession {
 
     public ImprovedGaitWalker(boolean backward, GaitWalker.Sender sender, int[] startPose,
             int[] lo20, int[] hi20, float speed, long leaseMs) {
+        this(backward, sender, startPose, lo20, hi20, speed, leaseMs, false, null);
+    }
+
+    public ImprovedGaitWalker(boolean backward, GaitWalker.Sender sender, int[] startPose,
+            int[] lo20, int[] hi20, float speed, long leaseMs,
+            boolean fastStaticInitial, AccelProvider accelProvider) {
         if (sender == null) throw new IllegalArgumentException("null sender");
         this.backward = backward;
         this.sender = sender;
@@ -155,6 +198,59 @@ public final class ImprovedGaitWalker implements WalkSession {
         this.effSpeed = this.targetSpeed;
         this.leaseMs = Math.max(0L, leaseMs);
         this.lastBeatMs = nowMs();
+        this.targetFastStatic = fastStaticInitial;
+        this.activeFastStatic = fastStaticInitial;
+        this.accelProvider = accelProvider;
+        this.fastStaticCycle = buildFastStaticCycle(backward ? -1.0 : 1.0);
+    }
+
+    /**
+     * Precomputes the fixed static open-loop keyframe table for Fast Static Walk once.
+     * Nothing dynamic, no accelerometer, no self-correction — just a clean seamless loop.
+     */
+    private int[][] buildFastStaticCycle(double dir) {
+        int[][] table = new int[FAST_SAMPLES_PER_CYCLE][AXES];
+        for (int i = 0; i < FAST_SAMPLES_PER_CYCLE; i++) {
+            double phi = (TWO_PI * i) / FAST_SAMPLES_PER_CYCLE;
+            table[i] = evaluatePoseWithTrim(
+                    phi,
+                    rollWave(phi),
+                    strideWave(phi),
+                    smoothLiftArc(phi),
+                    smoothLiftArc(phi - Math.PI),
+                    dir,
+                    1.0,
+                    0.0,
+                    0.0);
+        }
+        return table;
+    }
+
+    /** Returns a copy of the precomputed Fast Static Walk keyframe table (for deterministic verification). */
+    public int[][] getFastStaticCycle() {
+        int[][] copy = new int[fastStaticCycle.length][AXES];
+        for (int i = 0; i < fastStaticCycle.length; i++) {
+            System.arraycopy(fastStaticCycle[i], 0, copy[i], 0, AXES);
+        }
+        return copy;
+    }
+
+    /** Seamlessly switches between Slow Accel Walk (false) and Fast Static Walk (true) at the next flat-footed boundary. */
+    public void setFastStaticMode(boolean fast) {
+        this.targetFastStatic = fast;
+    }
+
+    public boolean isFastStaticTarget() { return targetFastStatic; }
+    public boolean isFastStaticActive() { return activeFastStatic; }
+    public boolean isAccelActiveNow() { return accelActiveNow; }
+    public int getAccelMistakesDetected() { return accelMistakesDetected; }
+    public int getAccelCorrections() { return accelCorrections; }
+    public double getLastTiltDeg() { return lastTiltDeg; }
+    public double getLastPitchDeg() { return lastPitchDeg; }
+    public double getLastRollDeg() { return lastRollDeg; }
+
+    public void setAccelProvider(AccelProvider provider) {
+        this.accelProvider = provider;
     }
 
     /** Optional live gaze offset (degrees relative to 120/120) so Luma keeps looking at you while walking. */
@@ -189,6 +285,7 @@ public final class ImprovedGaitWalker implements WalkSession {
         } catch (InterruptedException e) {
             endReason = "stopped";
         } finally {
+            accelActiveNow = false;
             phase = GaitWalker.PHASE_DONE;
         }
     }
@@ -198,14 +295,19 @@ public final class ImprovedGaitWalker implements WalkSession {
         cmdPose = startPose != null ? clampPose(startPose) : clampPose(BOOT_POSE);
         final double dir = backward ? -1.0 : 1.0;
         long next = nowMs();
+        activeFastStatic = targetFastStatic;
+        pitchTrimDeg = 0.0;
+        rollTrimDeg = 0.0;
+        consecutiveStumbleTicks = 0;
 
         // 1) Gentle crouch lead-in: settle smoothly into neutral centered athletic stance
         //    (both feet side-by-side at X = +44 mm, Z = -199 mm, roll = 0).
         phase = GaitWalker.PHASE_LEAD_IN;
-        int[] readyPose = evaluatePose(0.0, 0.0, 0.0, 0.0, 0.0, dir, 0.0);
+        int[] readyPose = evaluatePoseWithTrim(0.0, 0.0, 0.0, 0.0, 0.0, dir, 0.0, 0.0, 0.0);
         int dev = maxDelta(cmdPose, readyPose);
         int crouchSteps = dev <= 4 ? 1 : 2;
-        int crouchStepMs = Math.max(BASE_PERIOD_MS, Math.min(480, Math.max(340, dev * 18) / crouchSteps));
+        int crouchPeriod = activeFastStatic ? FAST_PERIOD_MS : SLOW_PERIOD_MS;
+        int crouchStepMs = Math.max(crouchPeriod, Math.min(480, Math.max(340, dev * 18) / crouchSteps));
         int[] basePose = cmdPose.clone();
         for (int s = 1; s <= crouchSteps && !shouldRelease(); s++) {
             if (MotionLock.isLocked()) {
@@ -219,29 +321,63 @@ public final class ImprovedGaitWalker implements WalkSession {
             if (!waitUntil(next)) break;
         }
 
-        // 2) Clean half-step startup (phi: 0 -> pi):
+        // 2) Clean forward-only half-step startup (phi: 0 -> pi):
         //    Weight shifts cleanly onto Left foot while Right foot lifts and steps ONLY FORWARD
         //    from 0 -> +STEP_AMP (never dragging backward on startup).
-        //    Ends at exact steady-state pose phi = pi with zero discontinuity!
-        int stepIdx = 0; // 0..SAMPLES_PER_CYCLE-1 (each step = 30 deg)
+        int stepIdx = 0;  // Slow index 0..11
+        int fastIdx = 0;  // Fast static index 0..7
         double currentStrideR = 0.0;
-        final int halfSteps = SAMPLES_PER_CYCLE / 2; // 6 steps to reach phi = pi
-        for (int s = 1; s <= halfSteps && !shouldRelease(); s++) {
+        final int halfStepsSlow = SAMPLES_PER_CYCLE / 2;       // 6
+        final int halfStepsFast = FAST_SAMPLES_PER_CYCLE / 2;  // 4
+        final int startHalfSteps = activeFastStatic ? halfStepsFast : halfStepsSlow;
+
+        for (int s = 1; s <= startHalfSteps && !shouldRelease(); s++) {
             if (MotionLock.isLocked()) {
                 endReason = "motion-lock";
                 return;
             }
             effSpeed = smooth(effSpeed, GaitWalker.clampSpeed(targetSpeed));
-            int periodMs = stepPeriodMs(effSpeed);
-            stepIdx = s; // 1..6 -> 30..180 deg
-            double phi = stepIdx * STEP_PHI_RAD;
+            double phi = (Math.PI * s) / startHalfSteps;
+            if (activeFastStatic) {
+                fastIdx = s;
+                stepIdx = (s * SAMPLES_PER_CYCLE) / FAST_SAMPLES_PER_CYCLE;
+            } else {
+                stepIdx = s;
+                fastIdx = (s * FAST_SAMPLES_PER_CYCLE) / SAMPLES_PER_CYCLE;
+            }
             double rollNorm = rollWave(phi);
             double liftR = smoothLiftArc(phi);
             double liftL = smoothLiftArc(phi - Math.PI);
-            // Smooth forward-only start from 0 -> +1.0 (zero slope at both 0 and pi!)
             currentStrideR = 0.5 * (1.0 - Math.cos(phi));
-            double upperScale = quintic((double) s / halfSteps);
-            int[] target = evaluatePose(phi, rollNorm, currentStrideR, liftR, liftL, dir, upperScale);
+            double upperScale = quintic((double) s / startHalfSteps);
+
+            int periodMs;
+            int[] target;
+            if (activeFastStatic) {
+                // Fast static mode: NO accelerometer reads, NO self-correction
+                accelActiveNow = false;
+                periodMs = FAST_PERIOD_MS;
+                target = evaluatePoseWithTrim(phi, rollNorm, currentStrideR, liftR, liftL, dir, upperScale, 0.0, 0.0);
+            } else {
+                // Slow balanced mode: ~370 ms motor-correction window + accelerometer enabled
+                AccelAction act = sampleAccelerometerSlow(rollNorm);
+                if (act.fallDetected) {
+                    endReason = "accel-fall";
+                    return;
+                }
+                if (act.stumblePause) {
+                    if (!performStumbleStabilize(readyPose, currentStrideR, dir)) return;
+                    currentStrideR = 0.0;
+                    stepIdx = 0;
+                    fastIdx = 0;
+                    next = nowMs();
+                    break;
+                }
+                periodMs = slowStepPeriodMs(effSpeed) + act.extraSettleMs;
+                target = evaluatePoseWithTrim(phi, rollNorm, currentStrideR, liftR, liftL,
+                        dir, upperScale, pitchTrimDeg, rollTrimDeg);
+            }
+
             int[] wp = slewLimit(cmdPose, target, MAX_SLEW_PER_TICK);
             int moveMs = Math.round(periodMs * MOVE_OVERLAP) + carryMs;
             if (!emit(wp, moveMs)) return;
@@ -250,61 +386,130 @@ public final class ImprovedGaitWalker implements WalkSession {
             if (!waitUntil(next)) break;
         }
 
-        // 3) Seamless continuous periodic walking loop (exact 12-frame C-infinity limit cycle):
-        //    Frame 11 -> Frame 0 is mathematically identical in smoothness to every mid-cycle step.
+        // 3) Continuous walking loop:
+        //    - In Slow Walk: exact 12-frame stability cycle (~370 ms/frame) + live accelerometer mistake detection.
+        //    - In Fast Static Walk: pure precomputed 8-frame static loop (300 ms/frame), ZERO self-correction.
+        //    - Switching between Slow & Fast happens cleanly at flat-footed double-support (phi = 0 or pi)
+        //      so the robot NEVER stops, NEVER stands up, and NEVER glitches mid-stride!
         phase = GaitWalker.PHASE_WALKING;
         while (!shouldRelease()) {
             if (MotionLock.isLocked()) {
                 endReason = "motion-lock";
                 return;
             }
-            effSpeed = smooth(effSpeed, GaitWalker.clampSpeed(targetSpeed));
-            int periodMs = stepPeriodMs(effSpeed);
-            stepIdx = (stepIdx + 1) % SAMPLES_PER_CYCLE;
-            if (stepIdx == 0) {
-                cycles++;
+
+            // Check for seamless flat-footed double-support mode transition (Slow <-> Fast Static)
+            boolean wantFast = targetFastStatic;
+            if (wantFast != activeFastStatic) {
+                boolean atBoundary = activeFastStatic
+                        ? (fastIdx == 0 || fastIdx == halfStepsFast)
+                        : (stepIdx == 0 || stepIdx == halfStepsSlow);
+                if (atBoundary) {
+                    boolean atPi = activeFastStatic ? (fastIdx == halfStepsFast) : (stepIdx == halfStepsSlow);
+                    activeFastStatic = wantFast;
+                    if (activeFastStatic) {
+                        fastIdx = atPi ? halfStepsFast : 0;
+                        pitchTrimDeg = 0.0;
+                        rollTrimDeg = 0.0;
+                        consecutiveStumbleTicks = 0;
+                        accelActiveNow = false;
+                    } else {
+                        stepIdx = atPi ? halfStepsSlow : 0;
+                    }
+                }
             }
-            double phi = stepIdx * STEP_PHI_RAD;
-            currentStrideR = strideWave(phi);
-            int[] target = samplePose(phi, dir, 1.0);
-            int[] wp = slewLimit(cmdPose, target, MAX_SLEW_PER_TICK);
-            int moveMs = Math.round(periodMs * MOVE_OVERLAP) + carryMs;
-            if (!emit(wp, moveMs)) return;
-            carryMs = lastEmitOk ? 0 : carryMs + periodMs;
-            next = advance(next, periodMs, nowMs());
-            if (!waitUntil(next)) break;
+
+            if (activeFastStatic) {
+                // ---- FAST STATIC WALK: pure static open-loop loop, NO accelerometer, NO self-correction ----
+                accelActiveNow = false;
+                fastIdx = (fastIdx + 1) % FAST_SAMPLES_PER_CYCLE;
+                if (fastIdx == 0) {
+                    cycles++;
+                }
+                stepIdx = (fastIdx * SAMPLES_PER_CYCLE) / FAST_SAMPLES_PER_CYCLE;
+                double phi = (TWO_PI * fastIdx) / FAST_SAMPLES_PER_CYCLE;
+                currentStrideR = strideWave(phi);
+                int[] staticFrame = fastStaticCycle[fastIdx];
+                int[] wp = applyGazeToStaticFrame(staticFrame);
+                int periodMs = FAST_PERIOD_MS;
+                int moveMs = Math.round(periodMs * MOVE_OVERLAP) + carryMs;
+                if (!emit(wp, moveMs)) return;
+                carryMs = lastEmitOk ? 0 : carryMs + periodMs;
+                next = advance(next, periodMs, nowMs());
+                if (!waitUntil(next)) break;
+            } else {
+                // ---- SLOW BALANCED WALK: ~370 ms cadence + Accelerometer enabled for mistake detection ----
+                effSpeed = smooth(effSpeed, GaitWalker.clampSpeed(targetSpeed));
+                int nextIdx = (stepIdx + 1) % SAMPLES_PER_CYCLE;
+                double nextPhi = nextIdx * STEP_PHI_RAD;
+                double nextRollNorm = rollWave(nextPhi);
+
+                AccelAction act = sampleAccelerometerSlow(nextRollNorm);
+                if (act.fallDetected) {
+                    endReason = "accel-fall";
+                    return;
+                }
+                if (act.stumblePause) {
+                    if (!performStumbleStabilize(readyPose, currentStrideR, dir)) return;
+                    // Resume cleanly from flat-footed double-support
+                    currentStrideR = 0.0;
+                    stepIdx = 0;
+                    fastIdx = 0;
+                    next = nowMs();
+                    continue;
+                }
+
+                stepIdx = nextIdx;
+                if (stepIdx == 0) {
+                    cycles++;
+                }
+                fastIdx = (stepIdx * FAST_SAMPLES_PER_CYCLE) / SAMPLES_PER_CYCLE;
+                currentStrideR = strideWave(nextPhi);
+                int[] target = evaluatePoseWithTrim(
+                        nextPhi,
+                        nextRollNorm,
+                        currentStrideR,
+                        smoothLiftArc(nextPhi),
+                        smoothLiftArc(nextPhi - Math.PI),
+                        dir,
+                        1.0,
+                        pitchTrimDeg,
+                        rollTrimDeg);
+                int[] wp = slewLimit(cmdPose, target, MAX_SLEW_PER_TICK);
+                int periodMs = slowStepPeriodMs(effSpeed) + act.extraSettleMs;
+                int moveMs = Math.round(periodMs * MOVE_OVERLAP) + carryMs;
+                if (!emit(wp, moveMs)) return;
+                carryMs = lastEmitOk ? 0 : carryMs + periodMs;
+                next = advance(next, periodMs, nowMs());
+                if (!waitUntil(next)) break;
+            }
         }
         if (endReason.isEmpty()) endReason = releaseReq ? "released" : "lease";
 
         // 4) Human-like phase-aligned stop (eliminates end-of-loop backward leg jerk & tipping!):
-        //    NEVER snaps legs backward mid-stride. Instead:
-        //    a) If the currently swinging foot has already passed mid-swing (> 90 deg into half-step),
-        //       finish planting it gently to the half-step boundary (1-2 ticks).
-        //    b) Then execute a smooth closing half-step that LIFTS the trailing foot cleanly off
-        //       the floor and sets it down squarely side-by-side with the front foot (stride = 0, roll = 0).
-        //    c) Finally straighten smoothly from centered crouch up to BOOT_POSE.
+        //    Works seamlessly whether stopping from Slow Walk OR Fast Static Walk!
         phase = GaitWalker.PHASE_STANDING;
+        accelActiveNow = false;
         if (!sentAny || MotionLock.isLocked()) return;
 
-        int inHalf = stepIdx % halfSteps; // 0..5
+        int stopPeriod = activeFastStatic ? FAST_PERIOD_MS : SLOW_PERIOD_MS;
+        int inHalf = stepIdx % halfStepsSlow; // 0..5
         if (inHalf > 3) {
-            // Swinging foot is almost touching down ahead — finish setting it down cleanly first!
-            for (int rem = inHalf + 1; rem <= halfSteps; rem++) {
+            for (int rem = inHalf + 1; rem <= halfStepsSlow; rem++) {
                 if (MotionLock.isLocked()) return;
                 stepIdx = (stepIdx + 1) % SAMPLES_PER_CYCLE;
                 double phi = stepIdx * STEP_PHI_RAD;
                 currentStrideR = strideWave(phi);
                 int[] wp = slewLimit(cmdPose, samplePose(phi, dir, 1.0), MAX_SLEW_PER_TICK);
-                if (!sender.send(wp, Math.round(BASE_PERIOD_MS * MOVE_OVERLAP))) break;
+                if (!sender.send(wp, Math.round(stopPeriod * MOVE_OVERLAP))) break;
                 cmdPose = wp;
-                sleepQuiet(nowMs() + BASE_PERIOD_MS);
+                sleepQuiet(nowMs() + stopPeriod);
             }
             inHalf = 0;
         }
 
-        // Now step from current inHalf (0..3) to halfSteps (6), smoothly bringing stride -> 0
-        // WHILE the trailing foot is lifted in the air so NO planted foot ever jerks backward!
-        int closeTicks = halfSteps - inHalf;
+        // Closing half-step: lifts trailing foot cleanly off the floor and sets it beside front foot
+        int closeTicks = halfStepsSlow - inHalf;
         double strideStart = currentStrideR;
         if (Math.abs(strideStart) > 0.05 || inHalf > 0) {
             for (int k = 1; k <= closeTicks; k++) {
@@ -317,20 +522,20 @@ public final class ImprovedGaitWalker implements WalkSession {
                 double liftR = smoothLiftArc(phi);
                 double liftL = smoothLiftArc(phi - Math.PI);
                 double upperNow = 1.0 - quintic(u);
-                int[] target = evaluatePose(phi, rollNow, strideNow, liftR, liftL, dir, upperNow);
+                int[] target = evaluatePoseWithTrim(phi, rollNow, strideNow, liftR, liftL, dir, upperNow, 0.0, 0.0);
                 int[] wp = slewLimit(cmdPose, target, MAX_SLEW_PER_TICK);
-                if (!sender.send(wp, Math.round(BASE_PERIOD_MS * MOVE_OVERLAP))) break;
+                if (!sender.send(wp, Math.round(stopPeriod * MOVE_OVERLAP))) break;
                 cmdPose = wp;
-                sleepQuiet(nowMs() + BASE_PERIOD_MS);
+                sleepQuiet(nowMs() + stopPeriod);
             }
         }
 
         // Brief settled double-support pause in centered neutral crouch before rising upright.
         if (!MotionLock.isLocked()) {
             int[] wpNeutral = slewLimit(cmdPose, readyPose, MAX_SLEW_PER_TICK);
-            if (sender.send(wpNeutral, 360)) {
+            if (sender.send(wpNeutral, 380)) {
                 cmdPose = wpNeutral;
-                sleepQuiet(nowMs() + 340);
+                sleepQuiet(nowMs() + 360);
             }
         }
 
@@ -350,6 +555,211 @@ public final class ImprovedGaitWalker implements WalkSession {
         sleepQuiet(nowMs() + standMs);
     }
 
+    // ---- Accelerometer Mistake Detection & Gentle Self-Correction (Slow Walk ONLY) ----
+
+    private static final class AccelAction {
+        final int extraSettleMs;
+        final boolean stumblePause;
+        final boolean fallDetected;
+
+        AccelAction(int extraSettleMs, boolean stumblePause, boolean fallDetected) {
+            this.extraSettleMs = extraSettleMs;
+            this.stumblePause = stumblePause;
+            this.fallDetected = fallDetected;
+        }
+    }
+
+    /**
+     * Reads the Android accelerometer (Slow Walk only), projects gravity into the robot's torso
+     * base frame using Alpha2's verified real-hardware "-y+x+z" axes and current head angles,
+     * and computes bounded pitch/roll balance trims or triggers a safe double-support stumble recovery.
+     */
+    private AccelAction sampleAccelerometerSlow(double expectedRollNorm) {
+        AccelProvider ap = this.accelProvider;
+        if (ap == null) {
+            accelActiveNow = false;
+            decayTrims();
+            return new AccelAction(0, false, false);
+        }
+        double[] raw;
+        try {
+            raw = ap.readAccel();
+        } catch (Throwable t) {
+            accelActiveNow = false;
+            decayTrims();
+            return new AccelAction(0, false, false);
+        }
+        double[] g = computeGravityBase(raw, cmdPose != null ? cmdPose[18] : 120,
+                cmdPose != null ? cmdPose[19] : 120);
+        if (g == null) {
+            accelActiveNow = false;
+            decayTrims();
+            return new AccelAction(0, false, false);
+        }
+
+        accelActiveNow = true;
+        double negGz = Math.max(0.05, -g[2]);
+        double pitchDeg = Math.atan2(g[0], negGz) * R2D; // + = leaning forward, - = leaning backward
+        double rollDeg = Math.atan2(g[1], negGz) * R2D;  // + = leaning left, - = leaning right
+        double tiltDeg = Math.acos(clampDouble(-g[2], -1.0, 1.0)) * R2D;
+
+        lastPitchDeg = pitchDeg;
+        lastRollDeg = rollDeg;
+        lastTiltDeg = tiltDeg;
+
+        // Actual fall detected -> yield immediately without fighting the fall
+        if (tiltDeg >= ACCEL_FALL_TILT_DEG) {
+            accelMistakesDetected++;
+            return new AccelAction(0, false, true);
+        }
+
+        // Subtract normal lateral sway so intentional weight shift isn't misread as an error
+        double rollErr = rollDeg - (ACCEL_EXPECTED_SWAY_ROLL_DEG * expectedRollNorm);
+        double pitchErr = pitchDeg;
+
+        boolean severeTilt = tiltDeg >= ACCEL_IMMEDIATE_STUMBLE_DEG;
+        boolean moderateStumble = Math.abs(pitchErr) >= ACCEL_STUMBLE_PITCH_DEG
+                || Math.abs(rollErr) >= ACCEL_STUMBLE_ROLL_DEG
+                || tiltDeg >= ACCEL_STUMBLE_TILT_DEG;
+        if (moderateStumble) {
+            consecutiveStumbleTicks++;
+        } else {
+            consecutiveStumbleTicks = 0;
+        }
+
+        if (severeTilt || consecutiveStumbleTicks >= 2) {
+            consecutiveStumbleTicks = 0;
+            accelMistakesDetected++;
+            // Set gentle counter-trim for recovery stance
+            pitchTrimDeg = clampDouble(-pitchErr * 0.16, -ACCEL_PITCH_TRIM_MAX_DEG, ACCEL_PITCH_TRIM_MAX_DEG);
+            rollTrimDeg = clampDouble(-rollErr * 0.14, -ACCEL_ROLL_TRIM_MAX_DEG, ACCEL_ROLL_TRIM_MAX_DEG);
+            return new AccelAction(50, true, false);
+        }
+
+        // Gentle bounded self-correction for minor walking tilt mistakes
+        int extraSettle = 0;
+        boolean corrected = false;
+        if (Math.abs(pitchErr) > ACCEL_PITCH_DEADBAND_DEG) {
+            double excess = pitchErr - Math.signum(pitchErr) * ACCEL_PITCH_DEADBAND_DEG;
+            double desiredPitch = clampDouble(-excess * 0.25, -ACCEL_PITCH_TRIM_MAX_DEG, ACCEL_PITCH_TRIM_MAX_DEG);
+            pitchTrimDeg += clampDouble(desiredPitch - pitchTrimDeg, -1.2, 1.2);
+            extraSettle = Math.max(extraSettle, 30);
+            corrected = true;
+        } else {
+            pitchTrimDeg *= 0.72;
+            if (Math.abs(pitchTrimDeg) < 0.15) pitchTrimDeg = 0.0;
+        }
+
+        if (Math.abs(rollErr) > ACCEL_ROLL_DEADBAND_DEG) {
+            double excess = rollErr - Math.signum(rollErr) * ACCEL_ROLL_DEADBAND_DEG;
+            double desiredRoll = clampDouble(-excess * 0.20, -ACCEL_ROLL_TRIM_MAX_DEG, ACCEL_ROLL_TRIM_MAX_DEG);
+            rollTrimDeg += clampDouble(desiredRoll - rollTrimDeg, -1.0, 1.0);
+            extraSettle = Math.max(extraSettle, 30);
+            corrected = true;
+        } else {
+            rollTrimDeg *= 0.72;
+            if (Math.abs(rollTrimDeg) < 0.15) rollTrimDeg = 0.0;
+        }
+
+        if (corrected) {
+            accelCorrections++;
+        }
+        return new AccelAction(extraSettle, false, false);
+    }
+
+    private void decayTrims() {
+        pitchTrimDeg *= 0.75;
+        rollTrimDeg *= 0.75;
+        if (Math.abs(pitchTrimDeg) < 0.15) pitchTrimDeg = 0.0;
+        if (Math.abs(rollTrimDeg) < 0.15) rollTrimDeg = 0.0;
+        consecutiveStumbleTicks = 0;
+    }
+
+    /**
+     * Recover cleanly from an accelerometer-detected walking mistake/stumble:
+     * lowers both feet into balanced double-support stance without standing up or snapping legs,
+     * waits until torso stabilizes upright (< 10.5 deg), then resumes walking smoothly.
+     */
+    private boolean performStumbleStabilize(int[] readyPose, double currentStrideR, double dir)
+            throws InterruptedException {
+        if (MotionLock.isLocked()) {
+            endReason = "motion-lock";
+            return false;
+        }
+        // Step 1: Drop any lifted foot gently to flat floor at reduced stride with counter-trim
+        int[] plantPose = evaluatePoseWithTrim(0.0, 0.0, currentStrideR * 0.35, 0.0, 0.0, dir, 0.0,
+                pitchTrimDeg, rollTrimDeg);
+        if (!emit(slewLimit(cmdPose, plantPose, MAX_SLEW_PER_TICK), 380)) return false;
+        if (!waitUntil(nowMs() + 380)) return false;
+
+        // Step 2: Center smoothly into neutral athletic crouch
+        int[] centerPose = evaluatePoseWithTrim(0.0, 0.0, 0.0, 0.0, 0.0, dir, 0.0,
+                pitchTrimDeg * 0.5, rollTrimDeg * 0.5);
+        if (!emit(slewLimit(cmdPose, centerPose, MAX_SLEW_PER_TICK), 400)) return false;
+        if (!waitUntil(nowMs() + 400)) return false;
+
+        // Step 3: Wait briefly until accelerometer confirms torso is upright again (max 1.2 s)
+        long waitEnd = nowMs() + 1200L;
+        while (nowMs() < waitEnd && !shouldRelease()) {
+            AccelProvider ap = this.accelProvider;
+            if (ap == null) break;
+            double[] raw = null;
+            try { raw = ap.readAccel(); } catch (Throwable ignored) {}
+            double[] g = computeGravityBase(raw, cmdPose[18], cmdPose[19]);
+            if (g != null) {
+                double tilt = Math.acos(clampDouble(-g[2], -1.0, 1.0)) * R2D;
+                lastTiltDeg = tilt;
+                if (tilt >= ACCEL_FALL_TILT_DEG) {
+                    endReason = "accel-fall";
+                    return false;
+                }
+                if (tilt <= ACCEL_RECOVERED_TILT_DEG) {
+                    break;
+                }
+            }
+            if (!waitUntil(nowMs() + 120L)) return false;
+        }
+        pitchTrimDeg = 0.0;
+        rollTrimDeg = 0.0;
+        return !shouldRelease();
+    }
+
+    /**
+     * Projects raw Android TYPE_ACCELEROMETER [ax, ay, az] (m/s^2) into torso base gravity unit
+     * vector (upright = (0, 0, -1)) using Alpha2's verified real-hardware "-y+x+z" axes and head
+     * yaw/pitch joints. Public for deterministic unit verification.
+     */
+    public static double[] computeGravityBase(double[] accel, int headPanServo, int headTiltServo) {
+        if (accel == null || accel.length < 3) return null;
+        double mag = Math.sqrt(accel[0] * accel[0] + accel[1] * accel[1] + accel[2] * accel[2]);
+        if (!(mag >= 5.0 && mag <= 15.0)) return null;
+        // Alpha2 verified sensor -> head axes "-y+x+z":
+        // head_x (fwd) = -sensor_y, head_y (left) = +sensor_x, head_z (up) = +sensor_z
+        double hx = -(-accel[1]) / mag; // gravity = -specific_force
+        double hy = -(accel[0]) / mag;
+        double hz = -(accel[2]) / mag;
+        // Rotate head -> base using Alpha2 URDF joint offsets (servo 19 home=120, servo 20 q0=135)
+        double qYaw = (headPanServo - 120.0) * D2R;
+        double qPitch = (headTiltServo - 135.0) * D2R;
+        double cp = Math.cos(qPitch), sp = Math.sin(qPitch);
+        double x1 = cp * hx + sp * hz;
+        double y1 = hy;
+        double z1 = -sp * hx + cp * hz;
+        double cy = Math.cos(-qYaw), sy = Math.sin(-qYaw);
+        return new double[]{cy * x1 - sy * y1, sy * x1 + cy * y1, z1};
+    }
+
+    private int[] applyGazeToStaticFrame(int[] staticFrame) {
+        int[] out = staticFrame.clone();
+        if (gazePanOffsetDeg != 0.0 || gazeTiltOffsetDeg != 0.0) {
+            int p = (int) Math.round(out[18] + gazePanOffsetDeg);
+            int t = (int) Math.round(out[19] + gazeTiltOffsetDeg);
+            out[18] = p < lo[18] ? lo[18] : (p > hi[18] ? hi[18] : p);
+            out[19] = t < lo[19] ? lo[19] : (t > hi[19] ? hi[19] : t);
+        }
+        return out;
+    }
+
     // ---- Continuous 100% periodic 3D IK biomechanical gait trajectory ----
 
     /**
@@ -363,15 +773,16 @@ public final class ImprovedGaitWalker implements WalkSession {
         double strideR = strideWave(p) * ampScale;
         double liftR = smoothLiftArc(p) * ampScale;
         double liftL = smoothLiftArc(p - Math.PI) * ampScale;
-        return evaluatePose(p, rollNorm, strideR, liftR, liftL, dir, Math.min(1.0, ampScale));
+        return evaluatePoseWithTrim(p, rollNorm, strideR, liftR, liftL, dir, Math.min(1.0, ampScale), 0.0, 0.0);
     }
 
     /**
-     * Evaluates a 20-servo pose from explicit normalized gait coordinates so startup, steady-state
-     * looping, and phase-aligned stopping all share the exact same hardware-calibrated IK solver.
+     * Evaluates a 20-servo pose from explicit normalized gait coordinates plus optional bounded
+     * accelerometer balance trim (always 0 in Fast Static Walk; active in Slow Walk only).
      */
-    private int[] evaluatePose(double phiRad, double rollNorm, double strideR,
-            double liftR, double liftL, double dir, double upperScale) {
+    private int[] evaluatePoseWithTrim(double phiRad, double rollNorm, double strideR,
+            double liftR, double liftL, double dir, double upperScale,
+            double pitchTrim, double rollTrim) {
         double p = ((phiRad % TWO_PI) + TWO_PI) % TWO_PI;
         double strideL = -strideR;
 
@@ -385,16 +796,15 @@ public final class ImprovedGaitWalker implements WalkSession {
         double lz = Z_STAND_M + comBobM + LIFT_HEIGHT_M * liftL;
 
         // Hardware-calibrated same-sign hip & ankle lateral ZMP coupling (matches walk_fwd.json!)
-        // Left stance (rollNorm > 0) -> hr ~ 130, ar ~ 134 on both legs;
-        // Right stance (rollNorm < 0) -> hr ~ 110, ar ~ 106 on both legs.
-        double hrR = 120.0 + ROLL_HIP_AMP_DEG * rollNorm;
-        double arR = 120.0 + ROLL_ANKLE_AMP_DEG * rollNorm;
-        double hrL = 120.0 + ROLL_HIP_AMP_DEG * rollNorm;
-        double arL = 120.0 + ROLL_ANKLE_AMP_DEG * rollNorm;
+        double hrR = 120.0 + ROLL_HIP_AMP_DEG * rollNorm + rollTrim * 0.7;
+        double arR = 120.0 + ROLL_ANKLE_AMP_DEG * rollNorm + rollTrim;
+        double hrL = 120.0 + ROLL_HIP_AMP_DEG * rollNorm + rollTrim * 0.7;
+        double arL = 120.0 + ROLL_ANKLE_AMP_DEG * rollNorm + rollTrim;
 
-        // Solve 2-DOF sagittal DLS IK with walk_fwd-matched equilibrium pitch (-8.5 deg)
-        double[] rSag = solveXzPitch(true, hrR, arR, rx, rz, FOOT_PITCH_DEG, 52.0, 124.0);
-        double[] lSag = solveXzPitch(false, hrL, arL, lx, lz, FOOT_PITCH_DEG, 188.0, 116.0);
+        // Solve 2-DOF sagittal DLS IK with walk_fwd-matched equilibrium pitch (-8.5 deg + bounded trim)
+        double footPitch = FOOT_PITCH_DEG + pitchTrim;
+        double[] rSag = solveXzPitch(true, hrR, arR, rx, rz, footPitch, 52.0, 124.0);
+        double[] lSag = solveXzPitch(false, hrL, arL, lx, lz, footPitch, 188.0, 116.0);
 
         // Natural anti-phase arm counter-swing & coupled elbow flexion
         double armPhase = dir * strideR;
@@ -414,7 +824,7 @@ public final class ImprovedGaitWalker implements WalkSession {
         double rWrist = 120.0 + upperScale * WRIST_SWING_DEG * armPhase;
         double lWrist = 120.0 + upperScale * WRIST_SWING_DEG * armPhase;
 
-        // Vestibulo-ocular head stabilization + live gaze offset (keeps eye contact in Follow Me!)
+        // Vestibulo-ocular head stabilization + live gaze offset
         double headPan = 120.0 - upperScale * HEAD_STAB_PAN_DEG * rollNorm + gazePanOffsetDeg;
         double headTilt = 119.0 + upperScale * HEAD_STAB_TILT_DEG * bobNorm + gazeTiltOffsetDeg;
 
@@ -665,11 +1075,12 @@ public final class ImprovedGaitWalker implements WalkSession {
         return m;
     }
 
-    private static int stepPeriodMs(float speed) {
-        double p = BASE_PERIOD_MS / (1.0 + (speed - 1.0) * 0.14);
+    private static int slowStepPeriodMs(float speed) {
+        // Keeps Slow Walk anchored right around ~370 ms motor-correction window (340..370 ms)
+        double p = SLOW_PERIOD_MS / (1.0 + (speed - 1.0) * 0.08);
         int v = (int) Math.round(p);
-        if (v < MIN_PERIOD_MS) return MIN_PERIOD_MS;
-        if (v > BASE_PERIOD_MS) return BASE_PERIOD_MS;
+        if (v < 340) return 340;
+        if (v > SLOW_PERIOD_MS) return SLOW_PERIOD_MS;
         return v;
     }
 

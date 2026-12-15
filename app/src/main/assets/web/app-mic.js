@@ -152,12 +152,9 @@ function setListenLed(on) {
   if (currentBackend !== "alpha2") return;
   if (on) {
     const headBrightness = document.getElementById("headBrightness").value;
-    const eyeBrightness = document.getElementById("eyeBrightness").value;
     Alpha2Api.ledHeadSet( { preset: "long", color: 2, brightness: headBrightness });
-    Alpha2Api.ledEyeSet( { preset: "long", color: 2, brightness: eyeBrightness });
   } else {
     Alpha2Api.ledHeadSet( { preset: "stop" });
-    Alpha2Api.ledEyeSet( { preset: "stop" });
   }
 }
 

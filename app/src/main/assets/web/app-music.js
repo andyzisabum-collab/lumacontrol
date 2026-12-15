@@ -2027,8 +2027,7 @@ function musicStopAll() {
     Alpha2Api.speechStop(),
     Alpha2Api.audioLocalMusicStop(),
     Alpha2Api.audioRadioStop(),
-    Alpha2Api.ledHeadSet({ preset: "stop" }), // 總停埋頭燈（嘴燈跟 TTS 停）。
-    Alpha2Api.ledEyeSet({ preset: "stop" }), // 眼燈同上。
+    Alpha2Api.ledHeadSet({ preset: "stop" }), // 總停埋頭頂燈條（不動常亮白眼）。
   ]).then(function () {
     musicStopStatusPolling();
     musicCurrentName = null;

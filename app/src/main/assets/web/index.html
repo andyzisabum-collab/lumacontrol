@@ -199,8 +199,8 @@
 
     <label class="card autonomy-switch-card accent-emerald" for="autonomyFaceRecogToggle">
       <div class="autonomy-sw-copy">
-        <div class="autonomy-sw-title" data-i18n="autonomy_sw_face_t">每 30 秒看世界與認人</div>
-        <div class="autonomy-sw-desc" data-i18n="autonomy_sw_face_d">每 30 秒拍一張相片傳給小智回應、認人問候，太久沒事做會表現無聊</div>
+        <div class="autonomy-sw-title" data-i18n="autonomy_sw_face_t">每 5 秒看世界與認人</div>
+        <div class="autonomy-sw-desc" data-i18n="autonomy_sw_face_d">每 5 秒拍一張相片傳給小智回應、認人問候，太久沒事做會表現無聊</div>
       </div>
       <span class="cyber-switch">
         <input id="autonomyFaceRecogToggle" type="checkbox" checked onchange="autonomyToggleFaceRecog(this.checked)">
@@ -251,6 +251,21 @@
         <span class="cyber-switch-track"></span>
       </span>
     </label>
+
+    <div class="card autonomy-switch-card autonomy-sensor-card accent-cyan is-on">
+      <div class="autonomy-sensor-head">
+        <div class="autonomy-sw-copy">
+          <div class="autonomy-sw-title" data-i18n="autonomy_walk_mode_t">步行模式</div>
+          <div class="autonomy-sw-desc" data-i18n="autonomy_walk_mode_d">慢速啟用加速度計偵錯（~370ms）、快速純靜態循環，或自動切換依牆距變換</div>
+        </div>
+        <span id="autonomyWalkModeReadout" class="autonomy-subtle-meta">Slow · Accel</span>
+      </div>
+      <div class="autonomy-sensor-pills" role="group" aria-label="Walk mode">
+        <button type="button" class="autonomy-sensor-pill is-active" data-walk-mode="slow" onclick="autonomySetWalkMode('slow')" data-i18n="autonomy_wm_slow">慢速（加速度計）</button>
+        <button type="button" class="autonomy-sensor-pill" data-walk-mode="fast" onclick="autonomySetWalkMode('fast')" data-i18n="autonomy_wm_fast">快速（靜態循環）</button>
+        <button type="button" class="autonomy-sensor-pill" data-walk-mode="cycle" onclick="autonomySetWalkMode('cycle')" data-i18n="autonomy_wm_cycle">自動切換</button>
+      </div>
+    </div>
 
     <div class="card autonomy-switch-card autonomy-sensor-card accent-amber is-on">
       <div class="autonomy-sensor-head">
@@ -2081,18 +2096,15 @@
     if (el) el.textContent = text;
   }
 
-  /** 關閉頭/眼 LED。 */
+  /** 關閉頭頂 LED 燈條（不動常亮白眼）。 */
   function stopTiltLed() {
     api("led/head/set", { preset: "stop" });
-    api("led/eye/set", { preset: "stop" });
   }
 
-  /** 用指定顏色開啟頭/眼 LED (「閃燈」preset, 5-mic 序列協議)。 */
+  /** 用指定顏色開啟頭頂 LED 燈條 (「閃燈」preset, 5-mic 序列協議)。 */
   function applyTiltLed(wantColor) {
     const headBrightness = document.getElementById("headBrightness").value;
-    const eyeBrightness = document.getElementById("eyeBrightness").value;
     api("led/head/set", { preset: "flash", color: wantColor, brightness: headBrightness });
-    api("led/eye/set", { preset: "flash", color: wantColor, brightness: eyeBrightness });
   }
 
   function resetTiltLed() {
