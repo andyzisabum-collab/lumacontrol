@@ -99,16 +99,25 @@ public final class LivingEngineTest {
                     "gait wrap kink/jitter axis " + (i + 1) + ": prev=" + prev[i]
                             + " first=" + first[i] + " second=" + second[i]);
         }
-        // Verify real high foot clearance (>= 24 mm) & symmetric L/R straight-line stride!
+        // Verify real-hardware stability timing (>= 300 ms chest-board floor)
+        check(ImprovedGaitWalker.BASE_PERIOD_MS >= GaitWalker.WALK_MIN_UPDATE_MS,
+                "BASE_PERIOD_MS must be >= 300ms hardware floor, got " + ImprovedGaitWalker.BASE_PERIOD_MS);
+        check(ImprovedGaitWalker.MIN_PERIOD_MS >= GaitWalker.WALK_MIN_UPDATE_MS,
+                "MIN_PERIOD_MS must be >= 300ms hardware floor, got " + ImprovedGaitWalker.MIN_PERIOD_MS);
+
+        // Verify real high foot clearance (>= 16 mm, ~3x stock walk_fwd), forward CG stability
+        // (never yanking behind heel: X >= 22 mm), & symmetric L/R straight-line stride!
         double liftR = maxZR - minZR;
         double liftL = maxZL - minZL;
         double spanR = maxXR - minXR;
         double spanL = maxXL - minXL;
-        check(liftR >= 0.024, "right foot vertical lift >= 24mm, got " + (liftR * 1000.0) + "mm");
-        check(liftL >= 0.024, "left foot vertical lift >= 24mm, got " + (liftL * 1000.0) + "mm");
+        check(liftR >= 0.016, "right foot vertical lift >= 16mm, got " + (liftR * 1000.0) + "mm");
+        check(liftL >= 0.016, "left foot vertical lift >= 16mm, got " + (liftL * 1000.0) + "mm");
         check(Math.abs(liftR - liftL) <= 0.002, "L/R lift symmetry <= 2mm, got R="
                 + (liftR * 1000.0) + "mm L=" + (liftL * 1000.0) + "mm");
-        check(spanR >= 0.022 && spanL >= 0.022, "stride span >= 22mm, got R="
+        check(minXR >= 0.022 && minXL >= 0.022, "feet never jerk behind heel (X >= 22mm), got R="
+                + (minXR * 1000.0) + "mm L=" + (minXL * 1000.0) + "mm");
+        check(spanR >= 0.026 && spanL >= 0.026, "stride span >= 26mm, got R="
                 + (spanR * 1000.0) + "mm L=" + (spanL * 1000.0) + "mm");
         check(Math.abs(spanR - spanL) <= 0.002, "L/R straight-line stride symmetry <= 2mm, got R="
                 + (spanR * 1000.0) + "mm L=" + (spanL * 1000.0) + "mm");
@@ -116,8 +125,8 @@ public final class LivingEngineTest {
         // Verify natural lifelike upper-body articulation & head stabilization
         check((maxV[0] - minV[0]) >= 20, "right shoulder pitch swing >= 20 deg, got " + (maxV[0] - minV[0]));
         check((maxV[3] - minV[3]) >= 20, "left shoulder pitch swing >= 20 deg, got " + (maxV[3] - minV[3]));
-        check((maxV[2] - minV[2]) >= 10, "right elbow flexion range >= 10 deg, got " + (maxV[2] - minV[2]));
-        check((maxV[5] - minV[5]) >= 10, "left elbow flexion range >= 10 deg, got " + (maxV[5] - minV[5]));
+        check((maxV[2] - minV[2]) >= 8, "right elbow flexion range >= 8 deg, got " + (maxV[2] - minV[2]));
+        check((maxV[5] - minV[5]) >= 8, "left elbow flexion range >= 8 deg, got " + (maxV[5] - minV[5]));
         check((maxV[18] - minV[18]) >= 4, "head pan counter-sway >= 4 deg, got " + (maxV[18] - minV[18]));
         check((maxV[19] - minV[19]) >= 2, "head tilt horizon stab >= 2 deg, got " + (maxV[19] - minV[19]));
 
@@ -136,8 +145,9 @@ public final class LivingEngineTest {
             }
         }
         System.out.println(String.format(
-                "  [OK] ImprovedGaitWalker: lift R=%.1fmm L=%.1fmm, stride R=%.1fmm L=%.1fmm, seamless C2 loop & live gaze",
-                liftR * 1000.0, liftL * 1000.0, spanR * 1000.0, spanL * 1000.0));
+                "  [OK] ImprovedGaitWalker: period=%dms, lift R=%.1fmm L=%.1fmm, stride R=%.1fmm L=%.1fmm, Xmin=%.1fmm, seamless C2 loop",
+                ImprovedGaitWalker.BASE_PERIOD_MS, liftR * 1000.0, liftL * 1000.0,
+                spanR * 1000.0, spanL * 1000.0, Math.min(minXR, minXL) * 1000.0));
     }
 
     private static void testConsciousnessEngine() {

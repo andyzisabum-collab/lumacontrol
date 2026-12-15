@@ -335,8 +335,24 @@ const Alpha2Api = (function() {
   }
 
   function autonomyThinkingSet(params) {
-    // 開關「思維模式」(自主行走、聲納避障、細看物品、影相送 AI、邊行邊講)
+    // 開關「思維模式」(原地深入觀察環境、認人、記憶與思考)
     return api('autonomy/thinking/set', params);
+  }
+
+  function autonomyRoamingSet(params) {
+    // 開關「漫遊模式」(自動行走、避開牆壁、偵測物品與踢球/踢物品)
+    return api('autonomy/roaming/set', params);
+  }
+
+  function autonomyKickObjectsSet(params) {
+    // 開關「自動踢物品」(偵測到合適大小的地面物品時自動踢開)
+    return api('autonomy/kick_objects/set', params);
+  }
+
+  function autonomyKickNow(params) {
+    if (params && params.side != null) assertEnum(params.side, ['auto', 'left', 'right'], 'side');
+    // 手動執行平衡單腳踢動作（auto / left / right）
+    return api('autonomy/kick_now', params);
   }
 
   function autonomyWallSensorSet(params) {
@@ -1689,6 +1705,8 @@ const Alpha2Api = (function() {
     autonomyAnalyzeNow,
     autonomyFaceRecogSet,
     autonomyFollowSet,
+    autonomyKickNow,
+    autonomyKickObjectsSet,
     autonomyLivingIdleSet,
     autonomyLookUpLegsSet,
     autonomyPeopleDelete,
@@ -1696,6 +1714,7 @@ const Alpha2Api = (function() {
     autonomyPeopleGreet,
     autonomyPeopleList,
     autonomyPhotoAiSet,
+    autonomyRoamingSet,
     autonomyStatus,
     autonomyThinkingSet,
     autonomyWallSensorSet,

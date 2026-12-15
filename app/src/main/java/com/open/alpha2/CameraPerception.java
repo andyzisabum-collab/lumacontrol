@@ -46,11 +46,23 @@ public final class CameraPerception {
         public final float wallConfidence;
         public final float meanLuma;
         public final float edgeRatio;
-        public final String primaryScene; // "person", "legs", "wall", "obstacle", "objects", "clear"
+        public final String primaryScene; // "person", "legs", "wall", "kickable", "obstacle", "objects", "clear"
+        public final boolean kickableItemDetected;
+        public final float kickableConfidence;
+        public final float kickableCenterX;
+        public final float kickableSizeFrac;
 
         public FrameAnalysis(boolean legsDetected, float legsConfidence, float legsCenterX,
                 boolean wallDetected, float wallConfidence, float meanLuma, float edgeRatio,
                 String primaryScene) {
+            this(legsDetected, legsConfidence, legsCenterX, wallDetected, wallConfidence,
+                    meanLuma, edgeRatio, primaryScene, false, 0f, 0.5f, 0f);
+        }
+
+        public FrameAnalysis(boolean legsDetected, float legsConfidence, float legsCenterX,
+                boolean wallDetected, float wallConfidence, float meanLuma, float edgeRatio,
+                String primaryScene, boolean kickableItemDetected, float kickableConfidence,
+                float kickableCenterX, float kickableSizeFrac) {
             this.legsDetected = legsDetected;
             this.legsConfidence = legsConfidence;
             this.legsCenterX = legsCenterX;
@@ -59,6 +71,10 @@ public final class CameraPerception {
             this.meanLuma = meanLuma;
             this.edgeRatio = edgeRatio;
             this.primaryScene = primaryScene;
+            this.kickableItemDetected = kickableItemDetected;
+            this.kickableConfidence = kickableConfidence;
+            this.kickableCenterX = kickableCenterX;
+            this.kickableSizeFrac = kickableSizeFrac;
         }
     }
 
@@ -342,6 +358,152 @@ public final class CameraPerception {
 
         boolean legsDetected = legsConf >= 0.58f && !wallDetected;
 
+        // 3) Good-sized kickable floor-item detection (lower-central floor zone y: 52%..95%, x: 16%..84%)
+        //    Looks for a distinct compact object (ball, bottle, cup, plushie, small box) contrasting
+        //    against the surrounding floor—excluding tiny floor specks, huge walls, and human legs.
+        float kickConf = 0f;
+        float kickCenterX = 0.5f;
+        float kickSizeFrac = 0f;
+        if (faceCount == 0 && !wallDetected && !legsDetected && !visualFlatSurface && meanLuma >= 20f) {
+            int ky0 = (int) (gh * 0.52f);
+            int ky1 = (int) (gh * 0.95f);
+            int kx0 = (int) (gw * 0.16f);
+            int kx1 = (int) (gw * 0.84f);
+
+            // Estimate floor background color from lower-left and lower-right border strips
+            int flR = 0, flG = 0, flB = 0, flN = 0;
+            for (int y = ky0; y < ky1; y++) {
+                int row = y * gw;
+                for (int x = 2; x < Math.min(11, kx0); x++) {
+                    flR += rCh[row + x] + rCh[row + (gw - 1 - x)];
+                    flG += gCh[row + x] + gCh[row + (gw - 1 - x)];
+                    flB += bCh[row + x] + bCh[row + (gw - 1 - x)];
+                    flN += 2;
+                }
+            }
+            if (flN > 0) { flR /= flN; flG /= flN; flB /= flN; }
+
+            int[] colHits = new int[gw];
+            int[] rowHits = new int[gh];
+            int totalFg = 0;
+            float weightedX = 0f;
+            int totalColorDiff = 0;
+            int strongEdgeHits = 0;
+
+            for (int y = ky0; y < ky1; y++) {
+                int row = y * gw;
+                for (int x = kx0; x < kx1; x++) {
+                    int cDiff = Math.abs(rCh[row + x] - flR)
+                            + Math.abs(gCh[row + x] - flG)
+                            + Math.abs(bCh[row + x] - flB);
+                    int gxGrad = Math.abs(luma[row + x + 1] - luma[row + x - 1]);
+                    int gyGrad = Math.abs(luma[(y + 1) * gw + x] - luma[(y - 1) * gw + x]);
+                    int grad = gxGrad + gyGrad;
+                    if (cDiff >= 56 || grad >= 28) {
+                        colHits[x]++;
+                        rowHits[y]++;
+                        totalFg++;
+                        weightedX += x;
+                        totalColorDiff += cDiff;
+                        if (grad >= 28) strongEdgeHits++;
+                    }
+                }
+            }
+
+            int bandW = Math.max(1, kx1 - kx0);
+            int bandH = Math.max(1, ky1 - ky0);
+            int bandArea = bandW * bandH;
+            float areaFrac = (float) totalFg / bandArea;
+
+            // Find the largest contiguous horizontal object span in the floor zone
+            int colMinHits = Math.max(3, Math.round(bandH * 0.22f));
+            int bestStart = -1, bestEnd = -1, bestSpan = 0;
+            int curStart = -1;
+            for (int x = kx0; x < kx1; x++) {
+                if (colHits[x] >= colMinHits) {
+                    if (curStart < 0) curStart = x;
+                } else if (curStart >= 0) {
+                    int span = x - curStart;
+                    if (span > bestSpan) { bestSpan = span; bestStart = curStart; bestEnd = x - 1; }
+                    curStart = -1;
+                }
+            }
+            if (curStart >= 0) {
+                int span = kx1 - curStart;
+                if (span > bestSpan) { bestSpan = span; bestStart = curStart; bestEnd = kx1 - 1; }
+            }
+
+            int rowMinHits = Math.max(3, Math.round(Math.max(4, bestSpan) * 0.24f));
+            int minY = ky1, maxY = ky0 - 1;
+            if (bestSpan > 0) {
+                for (int y = ky0; y < ky1; y++) {
+                    if (rowHits[y] >= rowMinHits) {
+                        if (y < minY) minY = y;
+                        if (y > maxY) maxY = y;
+                    }
+                }
+            }
+
+            int spanH = (maxY >= minY) ? (maxY - minY + 1) : 0;
+            float wFrac = (float) bestSpan / gw;
+            float hFrac = (float) spanH / gh;
+            kickSizeFrac = wFrac * hFrac;
+
+            // Measure fill density strictly inside the candidate object's bounding box
+            int boxFg = 0;
+            int boxCells = Math.max(1, bestSpan * spanH);
+            if (bestStart >= 0 && spanH > 0) {
+                for (int y = minY; y <= maxY; y++) {
+                    int row = y * gw;
+                    for (int x = bestStart; x <= bestEnd; x++) {
+                        int cDiff = Math.abs(rCh[row + x] - flR)
+                                + Math.abs(gCh[row + x] - flG)
+                                + Math.abs(bCh[row + x] - flB);
+                        int grad = Math.abs(luma[row + x + 1] - luma[row + x - 1])
+                                + Math.abs(luma[(y + 1) * gw + x] - luma[(y - 1) * gw + x]);
+                        if (cDiff >= 56 || grad >= 28) boxFg++;
+                    }
+                }
+            }
+            float boxFill = (float) boxFg / boxCells;
+            float meanDiff = totalFg > 0 ? (float) totalColorDiff / totalFg : 0f;
+            float edgeShare = totalFg > 0 ? (float) strongEdgeHits / totalFg : 0f;
+
+            // Good-sized kickable item bounds:
+            //   width: 12%..56% of frame, height: 11%..42% of frame, solid fill >= 30%,
+            //   overall floor-zone coverage 5%..55% (excludes tiny dust AND huge walls/furniture).
+            boolean goodSize = wFrac >= 0.12f && wFrac <= 0.56f
+                    && hFrac >= 0.11f && hFrac <= 0.42f
+                    && areaFrac >= 0.05f && areaFrac <= 0.55f
+                    && boxFill >= 0.30f;
+            if (goodSize) {
+                float score = 0f;
+                // Solid coherent foreground silhouette (0..0.34)
+                score += Math.min(0.34f, (boxFill - 0.24f) * 0.65f);
+                // Ideal medium-sized item width/height sweet spot (0..0.28)
+                float wDist = Math.abs(wFrac - 0.28f);
+                float hDist = Math.abs(hFrac - 0.24f);
+                score += Math.max(0f, 0.28f - (wDist * 0.45f + hDist * 0.45f));
+                // Visual contrast & crisp object edges vs floor (0..0.24)
+                score += Math.min(0.16f, Math.max(0f, (meanDiff - 52f) / 140f) * 0.16f);
+                score += Math.min(0.08f, edgeShare * 0.18f);
+                // Sonar proximity boost when physical object is right in kicking reach (14..58 cm)
+                if (sonarCm >= 14 && sonarCm <= 58) {
+                    score += 0.18f;
+                } else if (sonarCm > 0 && sonarCm < 12) {
+                    score -= 0.12f; // pressed flush against surface
+                }
+                kickConf = Math.max(0f, Math.min(1f, score));
+                if (bestStart >= 0 && bestEnd >= bestStart) {
+                    kickCenterX = Math.max(0.16f, Math.min(0.84f, ((bestStart + bestEnd) * 0.5f) / gw));
+                } else if (totalFg > 0) {
+                    kickCenterX = Math.max(0.16f, Math.min(0.84f, (weightedX / totalFg) / gw));
+                }
+            }
+        }
+
+        boolean kickableDetected = kickConf >= 0.58f && !wallDetected && !legsDetected && faceCount == 0;
+
         String scene;
         if (faceCount > 0) {
             scene = "person";
@@ -349,6 +511,8 @@ public final class CameraPerception {
             scene = "legs";
         } else if (wallDetected) {
             scene = "wall";
+        } else if (kickableDetected) {
+            scene = "kickable";
         } else if (sonarClose) {
             scene = "obstacle";
         } else if (edgeRatio >= 0.12f) {
@@ -358,7 +522,8 @@ public final class CameraPerception {
         }
 
         return new FrameAnalysis(legsDetected, legsConf, legsCenterX,
-                wallDetected, wallConf, meanLuma, edgeRatio, scene);
+                wallDetected, wallConf, meanLuma, edgeRatio, scene,
+                kickableDetected, kickConf, kickCenterX, kickSizeFrac);
     }
 
     /**

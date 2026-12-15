@@ -32,13 +32,15 @@
     const p = phase || "IDLE";
     const en = isEn();
     if (p === "AWAKENING") return en ? "Waking up and looking around" : "剛醒來，正在看看四周";
-    if (p === "WALKING" || p === "EXPLORING") return en ? "Exploring the room" : "正在輕鬆探索空間";
+    if (p === "ROAMING" || p === "WALKING" || p === "EXPLORING") return en ? "Roaming & detecting walls/objects" : "正在漫遊並偵測牆壁與物品";
+    if (p === "THINKING") return en ? "Inspecting environment in place" : "原地仔細觀察周圍環境中";
+    if (p === "KICKING") return en ? "Kicking a floor item!" : "正在平衡踢開地面物品！";
     if (p === "BACKING_UP") return en ? "Stepping back gently" : "輕輕後退騰出空間";
     if (p === "AVOIDING_WALL") return en ? "Stepping around a wall" : "繞開前方的牆壁";
     if (p === "LOOKING_UP") return en ? "Looking up to see you" : "抬頭看看你是誰";
-    if (p === "INSPECTING_ITEM") return en ? "Taking a closer look" : "正仔細觀察眼前的事物";
+    if (p === "INSPECTING_ITEM") return en ? "Inspecting surroundings closely" : "正仔細觀察眼前的事物";
     if (p === "GREETING_HUMAN") return en ? "Saying hello" : "正在親切打招呼";
-    if (p === "REFLECTING") return en ? "Sharing a thought" : "正在分享剛才的想法";
+    if (p === "REFLECTING") return en ? "Reflecting on the room" : "正在整理剛才的觀察想法";
     if (p === "FOLLOWING") return en ? "Following along with you" : "正在跟在你的身邊";
     if (p === "BORED_RESTING") return en ? "Feeling bored — crouching down to rest" : "有點無聊了，正慢慢蹲下放鬆";
     if (p === "RESTING") return en ? "Crouched & resting — servos loosened" : "已蹲下休息，所有舵機已放鬆";
@@ -51,7 +53,8 @@
     }
     if (state && state.headTiltedUp) return en ? "Looking up to see you" : "正抬頭看著你";
     if (state && state.followHuman) return en ? "Following along with you" : "正在跟在你的身邊";
-    if (state && state.thinkingMode) return en ? "Exploring the room" : "正在輕鬆探索空間";
+    if (state && state.roamingMode) return en ? "Roaming & detecting walls/objects" : "正在漫遊並偵測牆壁與物品";
+    if (state && state.thinkingMode) return en ? "Inspecting environment in place" : "原地仔細觀察周圍環境中";
     if (state && state.livingIdleActive) {
       return state.consciousnessThought
         ? (en ? state.consciousnessThought : "正自然呼吸、環顧四周並保持活潑律動")
@@ -86,6 +89,9 @@
     if (sc === "wall" || s.wallDetected) {
       return isEn() ? "Wall nearby" : "附近有牆壁";
     }
+    if (sc === "kickable" || s.kickableItemDetected) {
+      return isEn() ? "Kickable item!" : "發現可踢物品！";
+    }
     if (sc === "obstacle") {
       return isEn() ? "Something ahead" : "前方有物品";
     }
@@ -106,7 +112,9 @@
     if (!s || typeof s !== "object") return;
     autonomyState = s;
 
+    setSwitchUi("autonomyRoamingToggle", !!s.roamingMode);
     setSwitchUi("autonomyThinkingToggle", !!s.thinkingMode);
+    setSwitchUi("autonomyKickObjectsToggle", s.kickObjects !== false);
     setSwitchUi("autonomyFollowToggle", !!s.followHuman);
     setSwitchUi("autonomyFaceRecogToggle", !!s.faceRecognition);
     setSwitchUi("autonomyLookUpLegsToggle", s.lookUpOnLegs !== false);
@@ -158,8 +166,8 @@
     if (orb) {
       orb.classList.toggle("resting", restingActive);
       orb.classList.toggle("social", socialActive);
-      orb.classList.toggle("thinking", !restingActive && !socialActive && !!s.thinkingMode);
-      orb.classList.toggle("following", !restingActive && !socialActive && !s.thinkingMode && !!s.followHuman);
+      orb.classList.toggle("thinking", !restingActive && !socialActive && (!!s.thinkingMode || !!s.roamingMode));
+      orb.classList.toggle("following", !restingActive && !socialActive && !s.thinkingMode && !s.roamingMode && !!s.followHuman);
     }
 
     const slackenBtn = el("homeSlackenBtn");
@@ -191,6 +199,7 @@
       let cls = "pill-muted";
       if (sc === "person") cls = "pill-emerald";
       else if (sc === "legs" || s.legsDetected || s.headTiltedUp) cls = "pill-cyan";
+      else if (sc === "kickable" || s.kickableItemDetected) cls = "pill-warn";
       else if (sc === "wall" || s.wallDetected || sc === "obstacle") cls = "pill-rose";
       else if (sc === "objects") cls = "pill-violet";
       sceneBadge.className = "telemetry-pill " + cls;
@@ -427,6 +436,7 @@
       if (s.lastRecognizedPersonName) tags.push({ text: s.lastRecognizedPersonName, kind: "person" });
       else if (s.detectedFaces > 0) tags.push({ text: isEn() ? "Person" : "人類", kind: "person" });
       if (s.legsDetected) tags.push({ text: isEn() ? "Someone standing nearby" : "有人站在身旁", kind: "legs" });
+      if (s.kickableItemDetected) tags.push({ text: isEn() ? "Kickable floor item" : "可踢地面物品", kind: "obj" });
       if (s.wallDetected) tags.push({ text: isEn() ? "Wall ahead" : "前方有牆", kind: "wall" });
       const objs = Array.isArray(s.detectedObjects) ? s.detectedObjects : [];
       objs.forEach(function (o) {
@@ -461,9 +471,27 @@
     }).catch(function () {});
   }
 
+  window.autonomyToggleRoaming = function (enabled) {
+    Alpha2Api.autonomyRoamingSet({ enabled: String(!!enabled) }).then(function (res) {
+      if (res && res.ok) renderAutonomyState(res);
+    });
+  };
+
   window.autonomyToggleThinking = function (enabled) {
     Alpha2Api.autonomyThinkingSet({ enabled: String(!!enabled) }).then(function (res) {
       if (res && res.ok) renderAutonomyState(res);
+    });
+  };
+
+  window.autonomyToggleKickObjects = function (enabled) {
+    Alpha2Api.autonomyKickObjectsSet({ enabled: String(!!enabled) }).then(function (res) {
+      if (res && res.ok) renderAutonomyState(res);
+    });
+  };
+
+  window.autonomyKickNow = function (side) {
+    Alpha2Api.autonomyKickNow({ side: side || "auto" }).then(function () {
+      setTimeout(refreshAutonomyStatus, 450);
     });
   };
 

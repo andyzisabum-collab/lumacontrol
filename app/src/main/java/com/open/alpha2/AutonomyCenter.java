@@ -41,6 +41,7 @@ public final class AutonomyCenter {
     private static final String PREF_LOOK_UP_LEGS_ENABLED = "autonomy_look_up_legs_enabled";
     private static final String PREF_LIVING_IDLE_ENABLED = "autonomy_living_idle_enabled";
     private static final String PREF_WALL_SENSOR_MODE = "autonomy_wall_sensor_mode";
+    private static final String PREF_KICK_OBJECTS_ENABLED = "autonomy_kick_objects_enabled";
     public static final String WALL_SENSOR_SONAR = "sonar";
     public static final String WALL_SENSOR_PIR = "pir";
     public static final String WALL_SENSOR_BOTH = "both";
@@ -51,11 +52,12 @@ public final class AutonomyCenter {
     private static final int DEFAULT_AVOID_SONAR_CM = 45;
     private static final int CLOSE_BACKUP_SONAR_CM = 30;
     private static final int TILT_LOOK_UP_DEG = WalkFollower.TILT_MIN; // 105 = verified UP on Alpha2 servo 20
-    private static final long INSPECT_INTERVAL_MS = 15_000L;
+    private static final long INSPECT_INTERVAL_MS = 12_000L;
     private static final long WALK_TALK_INTERVAL_MS = 13_000L;
     private static final long FACE_GREET_COOLDOWN_MS = 25_000L;
     private static final long LEG_LOOKUP_COOLDOWN_MS = 7_500L;
     private static final long LEG_LOOKUP_HOLD_MS = 5_000L;
+    private static final long KICK_COOLDOWN_MS = 8_000L;
     private static final long CORNER_WINDOW_MS = 14_000L;
     private static final long BOREDOM_REST_MS = 75_000L;
     private static final int MAX_THOUGHT_LOG = 14;
@@ -103,12 +105,14 @@ public final class AutonomyCenter {
     private final Random random = new Random();
 
     private volatile boolean thinkingEnabled = false;
+    private volatile boolean roamingEnabled = false;
+    private volatile boolean kickObjectsEnabled = true;
     private volatile boolean faceRecogEnabled = true;
     private volatile boolean lookUpOnLegsEnabled = true;
     private volatile boolean livingIdleEnabled = true;
     private volatile String wallSensorMode = WALL_SENSOR_SONAR;
     private volatile String thinkingPhase = "IDLE";
-    private volatile String lastThought = "Autonomous cortex ready. Toggle Thinking Mode to explore.";
+    private volatile String lastThought = "Autonomous cortex ready. Toggle Roaming or Thinking Mode to start.";
     private volatile String lastFaceIdentity = "Watching for faces (local recognition + 30s AI check)";
     private volatile String lastRecognizedPersonName = "";
     private volatile String lastFaceThumbB64 = "";
@@ -123,11 +127,12 @@ public final class AutonomyCenter {
     private volatile int avoidanceTurns = 0;
     private volatile int itemsInspected = 0;
     private volatile int explorationCycles = 0;
+    private volatile int kickCount = 0;
     private final AtomicInteger faceScansSent = new AtomicInteger(0);
     private volatile boolean shutdownRequested = false;
     private volatile StateListener stateListener;
 
-    // Live camera scene perception (people, legs, walls, objects, head gaze)
+    // Live camera scene perception (people, legs, walls, kickable floor items, head gaze)
     private volatile String detectedScene = "clear";
     private volatile boolean legsDetected = false;
     private volatile float legsConfidence = 0f;
@@ -142,6 +147,13 @@ public final class AutonomyCenter {
     private volatile float wallConfidence = 0f;
     private volatile int consecutiveVisualWallFrames = 0;
     private volatile int consecutiveLegsFrames = 0;
+    private volatile boolean kickableItemDetected = false;
+    private volatile float kickableConfidence = 0f;
+    private volatile float kickableCenterX = 0.5f;
+    private volatile int consecutiveKickableFrames = 0;
+    private volatile long lastKickAtMs = 0L;
+    private final java.util.concurrent.atomic.AtomicBoolean kickInProgress =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
 
     // Boredom & servo power-cut resting state
     private volatile boolean servosSlackened = false;
@@ -157,6 +169,7 @@ public final class AutonomyCenter {
     private static final int CROUCH_QUIET_PHOTOS_THRESHOLD = 5;
 
     private Thread thinkingThread;
+    private Thread roamingThread;
     private Thread faceMonitorThread;
     private final Object modeLock = new Object();
     private final Object memoryLock = new Object();
@@ -198,6 +211,7 @@ public final class AutonomyCenter {
         this.faceRecogEnabled = prefs.getBoolean(PREF_FACE_RECOG_ENABLED, true);
         this.lookUpOnLegsEnabled = prefs.getBoolean(PREF_LOOK_UP_LEGS_ENABLED, true);
         this.livingIdleEnabled = prefs.getBoolean(PREF_LIVING_IDLE_ENABLED, true);
+        this.kickObjectsEnabled = prefs.getBoolean(PREF_KICK_OBJECTS_ENABLED, true);
         this.wallSensorMode = normalizeWallSensorMode(prefs.getString(PREF_WALL_SENSOR_MODE, WALL_SENSOR_SONAR));
         if (this.sonarCenter != null && usesPirForWalls()) {
             this.sonarCenter.setPirEnabled(true);
@@ -275,7 +289,7 @@ public final class AutonomyCenter {
             if (sonarCenter != null) {
                 sonarCenter.setPirEnabled(usesPirForWalls());
             }
-            if (thinkingEnabled) {
+            if (thinkingEnabled || roamingEnabled) {
                 ensureObstacleSonarConfigured();
             }
             String label = WALL_SENSOR_PIR.equals(clean) ? "PIR + Camera"
@@ -292,8 +306,8 @@ public final class AutonomyCenter {
     }
 
     private boolean isServosBusyForLivingIdle() {
-        if (shutdownRequested || servosSlackened || crouchInProgress.get()
-                || thinkingEnabled || isFollowHumanEnabled() || isRobotBusyWithMotion()) {
+        if (shutdownRequested || servosSlackened || crouchInProgress.get() || kickInProgress.get()
+                || thinkingEnabled || roamingEnabled || isFollowHumanEnabled() || isRobotBusyWithMotion()) {
             return true;
         }
         if (colorTrackCenter != null && colorTrackCenter.isRunning()) return true;
@@ -308,6 +322,8 @@ public final class AutonomyCenter {
     }
 
     public boolean isThinkingEnabled() { return thinkingEnabled; }
+    public boolean isRoamingEnabled() { return roamingEnabled; }
+    public boolean isKickObjectsEnabled() { return kickObjectsEnabled; }
 
     public boolean isFollowHumanEnabled() {
         return faceTrackCenter != null && faceTrackCenter.isRunning() && faceTrackCenter.isWalkFollowEnabled();
@@ -336,6 +352,7 @@ public final class AutonomyCenter {
                     recordThought("IDLE", "warn", "Low battery motion lock active — cannot enter Thinking Mode.");
                     return;
                 }
+                if (roamingEnabled) stopRoamingInternal();
                 stopHumanFollowInternal();
                 if (colorTrackCenter != null && colorTrackCenter.isRunning()) {
                     try { colorTrackCenter.stop(); } catch (Throwable ignored) {}
@@ -351,18 +368,91 @@ public final class AutonomyCenter {
                 consciousnessEngine.onInteractionWake(System.currentTimeMillis());
                 markInteresting();
                 thinkingEnabled = true;
-                thinkingPhase = "AWAKENING";
-                String gaitTag = isImprovedWalkActive() ? "Improved 3D IK gait" : "standard gait";
-                recordThought("AWAKENING", "action",
-                        "Thinking Mode awakened using " + gaitTag + " — scanning room, avoiding obstacles, and building memory.");
+                thinkingPhase = "THINKING";
+                recordThought("THINKING", "action",
+                        "Thinking Mode active — staying in place to inspect the environment, recognize people, and build room memory.");
+                startFaceMonitorLocked();
                 startThinkingLoopLocked();
             } else {
                 stopThinkingInternal();
-                recordThought("IDLE", "action", "Thinking Mode paused — standing down smoothly.");
+                recordThought("IDLE", "action", "Thinking Mode paused.");
             }
         }
         publishAutonomyUpdate();
         notifyChanged();
+    }
+
+    public void setRoamingMode(boolean enabled) {
+        synchronized (modeLock) {
+            if (shutdownRequested) return;
+            if (enabled == roamingEnabled) return;
+            if (enabled) {
+                if (MotionLock.isLocked()) {
+                    recordThought("IDLE", "warn", "Low battery motion lock active — cannot enter Roaming Mode.");
+                    return;
+                }
+                if (thinkingEnabled) stopThinkingInternal();
+                stopHumanFollowInternal();
+                if (colorTrackCenter != null && colorTrackCenter.isRunning()) {
+                    try { colorTrackCenter.stop(); } catch (Throwable ignored) {}
+                }
+                if (objectTrackCenter != null && objectTrackCenter.isRunning()) {
+                    try { objectTrackCenter.stop(); } catch (Throwable ignored) {}
+                }
+                if (servosSlackened) {
+                    servosSlackened = false;
+                    needStandUpOnWake = true;
+                }
+                livingIdle.notifyExternalMotionYield();
+                consciousnessEngine.onInteractionWake(System.currentTimeMillis());
+                markInteresting();
+                roamingEnabled = true;
+                thinkingPhase = "ROAMING";
+                String gaitTag = isImprovedWalkActive() ? "Improved 3D IK gait" : "standard gait";
+                recordThought("ROAMING", "action",
+                        "Roaming Mode active (" + gaitTag + ") — auto-walking, avoiding walls, detecting objects"
+                                + (kickObjectsEnabled ? " & kicking good-sized items!" : "."));
+                startFaceMonitorLocked();
+                startRoamingLoopLocked();
+            } else {
+                stopRoamingInternal();
+                recordThought("IDLE", "action", "Roaming Mode stopped — standing down cleanly.");
+            }
+        }
+        publishAutonomyUpdate();
+        notifyChanged();
+    }
+
+    public void setKickObjectsEnabled(boolean enabled) {
+        synchronized (modeLock) {
+            if (shutdownRequested) return;
+            kickObjectsEnabled = enabled;
+            appContext.getSharedPreferences(MainActivity.PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit().putBoolean(PREF_KICK_OBJECTS_ENABLED, enabled).apply();
+            recordThought(thinkingPhase, "action",
+                    enabled ? "Auto-Kick Objects enabled — will kick good-sized floor items."
+                            : "Auto-Kick Objects disabled.");
+        }
+        publishAutonomyUpdate();
+        notifyChanged();
+    }
+
+    public void triggerKickNow(final String side) {
+        if (shutdownRequested || MotionLock.isLocked()) return;
+        markInteresting();
+        photoExecutor.execute(new Runnable() {
+            @Override public void run() {
+                boolean useLeft;
+                if ("left".equalsIgnoreCase(side)) {
+                    useLeft = true;
+                } else if ("right".equalsIgnoreCase(side)) {
+                    useLeft = false;
+                } else {
+                    useLeft = kickableItemDetected ? (kickableCenterX < 0.50f) : (kickCount % 2 == 1);
+                }
+                performBalancedKick(useLeft, "manual");
+            }
+        });
     }
 
     public String setFollowHuman(boolean enabled) {
@@ -371,6 +461,7 @@ public final class AutonomyCenter {
             if (enabled) {
                 if (MotionLock.isLocked()) return "low battery motion lock";
                 if (thinkingEnabled) stopThinkingInternal();
+                if (roamingEnabled) stopRoamingInternal();
                 if (servosSlackened) {
                     servosSlackened = false;
                     needStandUpOnWake = false;
@@ -544,6 +635,7 @@ public final class AutonomyCenter {
     public void stopAllMotion() {
         synchronized (modeLock) {
             if (thinkingEnabled) stopThinkingInternal();
+            if (roamingEnabled) stopRoamingInternal();
             stopHumanFollowInternal();
         }
         publishAutonomyUpdate();
@@ -555,6 +647,7 @@ public final class AutonomyCenter {
         livingIdle.shutdown();
         synchronized (modeLock) {
             stopThinkingInternal();
+            stopRoamingInternal();
             stopHumanFollowInternal();
             stopFaceMonitorLocked();
         }
@@ -664,10 +757,20 @@ public final class AutonomyCenter {
 
     private void stopThinkingInternal() {
         thinkingEnabled = false;
-        thinkingPhase = "IDLE";
+        if (!roamingEnabled) thinkingPhase = "IDLE";
         if (thinkingThread != null) {
             thinkingThread.interrupt();
             thinkingThread = null;
+        }
+        try { cameraController.stopIfIdle(); } catch (Throwable ignored) {}
+    }
+
+    private void stopRoamingInternal() {
+        roamingEnabled = false;
+        if (!thinkingEnabled) thinkingPhase = "IDLE";
+        if (roamingThread != null) {
+            roamingThread.interrupt();
+            roamingThread = null;
         }
         try { walkCenter.release(); } catch (Throwable ignored) {}
         try { cameraController.stopIfIdle(); } catch (Throwable ignored) {}
@@ -690,13 +793,28 @@ public final class AutonomyCenter {
         thinkingThread.start();
     }
 
+    private void startRoamingLoopLocked() {
+        if (roamingThread != null && roamingThread.isAlive()) return;
+        roamingThread = new Thread(new Runnable() {
+            @Override public void run() {
+                runRoamingLoop();
+            }
+        }, "Alpha2RoamingLoop");
+        roamingThread.start();
+    }
+
+    /**
+     * Thinking Mode (stationary deep environment inspection):
+     * stays in place without auto-walking, sweeps its head across multiple angles to inspect the
+     * room, recognizes people (tilting up for legs), builds room/object memory, and reflects.
+     */
     private void runThinkingLoop() {
         ensureObstacleSonarConfigured();
         ensureCameraStartedBestEffort();
+        try { walkCenter.release(); } catch (Throwable ignored) {}
         try { ledCenter.setHeadEyeLedLong(6, 7); } catch (Throwable ignored) {}
         markInteresting();
 
-        // If waking from a crouched / slackened rest, stand back up smoothly first
         if (needStandUpOnWake) {
             needStandUpOnWake = false;
             thinkingPhase = "AWAKENING";
@@ -705,26 +823,25 @@ public final class AutonomyCenter {
             if (!sleepInterruptibly(2150)) return;
         }
 
-        // Awakening orientation glance before walking off
-        thinkingPhase = "AWAKENING";
-        moveHeadSmooth(138, 118, 420);
-        if (!sleepInterruptibly(480)) return;
-        moveHeadSmooth(102, 118, 420);
-        if (!sleepInterruptibly(480)) return;
-        moveHeadSmooth(WalkFollower.PAN_HOME, WalkFollower.TILT_HOME, 380);
-        if (!sleepInterruptibly(420)) return;
-
-        // Take an initial baseline observation of the room right away
+        // Initial curious panoramic inspection in place
+        thinkingPhase = "THINKING";
         if (thinkingEnabled && !shutdownRequested) {
             performDetailedInspection(true);
         }
 
+        final int[][] scanAngles = {
+                {148, 122}, // left floor/mid
+                {138, 110}, // left-up
+                {120, 116}, // center
+                {102, 110}, // right-up
+                {92, 122},  // right floor/mid
+                {120, 128}  // lower floor inspection
+        };
+        int scanIdx = 0;
         long lastInspectAt = System.currentTimeMillis();
         long lastTalkAt = System.currentTimeMillis();
         long lastFaceGreetAt = 0L;
-        long lastWallAt = 0L;
-        int consecutiveWallHits = 0;
-        boolean turnLeftNext = true;
+        long lastScanStepAt = System.currentTimeMillis();
 
         while (thinkingEnabled && !shutdownRequested && !Thread.currentThread().isInterrupted()) {
             if (MotionLock.isLocked()) {
@@ -735,7 +852,125 @@ public final class AutonomyCenter {
             }
             long now = System.currentTimeMillis();
 
-            // 1. User-selected Sensor (Sonar / PIR / Both / Camera-only) + Camera Visual Wall & Corner Escape
+            // 1. Legs detected while inspecting -> tilt head UP (105 deg) to see the person's face!
+            if (lookUpOnLegsEnabled && legsDetected && lastDetectedFaces == 0
+                    && (now - lastLegsDetectedAtMs) <= 3000L
+                    && (now - lastLegLookUpAtMs) >= LEG_LOOKUP_COOLDOWN_MS) {
+                performLegLookUpAndGreet();
+                if (!thinkingEnabled || shutdownRequested) break;
+                lastTalkAt = System.currentTimeMillis();
+                continue;
+            }
+
+            // 2. Face spotted -> pause scan, recognize & greet politely
+            if (lastDetectedFaces > 0
+                    && (now - lastFaceDetectedAtMs) <= 4500L
+                    && (now - lastFaceGreetAt) >= FACE_GREET_COOLDOWN_MS) {
+                lastFaceGreetAt = now;
+                performSocialGreeting();
+                if (!thinkingEnabled || shutdownRequested) break;
+                lastTalkAt = System.currentTimeMillis();
+                continue;
+            }
+
+            // 3. Periodic full multi-angle environment inspection & AI scene reasoning (stationary!)
+            if (now - lastInspectAt >= INSPECT_INTERVAL_MS) {
+                lastInspectAt = now;
+                performDetailedInspection(false);
+                if (!thinkingEnabled || shutdownRequested) break;
+                lastTalkAt = System.currentTimeMillis();
+                continue;
+            }
+
+            // 4. Slow, curious stationary head glances inspecting different parts of the room
+            if (now - lastScanStepAt >= 2_400L) {
+                lastScanStepAt = now;
+                thinkingPhase = "THINKING";
+                int[] ang = scanAngles[scanIdx % scanAngles.length];
+                scanIdx++;
+                moveHeadSmooth(ang[0], ang[1], 560);
+                try { ledCenter.setHeadEyeLedLong(6, 7); } catch (Throwable ignored) {}
+            }
+
+            // 5. Reflective environmental thought
+            if (now - lastTalkAt >= WALK_TALK_INTERVAL_MS) {
+                lastTalkAt = now;
+                thinkingPhase = "REFLECTING";
+                int sonarCm = usesSonarForWalls() ? sonarCenter.getSonarDistanceCm() : -1;
+                String remark = buildThinkingReflection(sonarCm);
+                recordThought("REFLECTING", "reflect", remark);
+                thinkingPhase = "THINKING";
+            }
+
+            // 6. Boredom check if completely quiet for a long stretch
+            long quietMs = Math.max(0L, now - lastInterestingAtMs);
+            int timePct = (int) Math.min(100L, (quietMs * 100L) / BOREDOM_REST_MS);
+            int streakBoost = boringInspectStreak >= 2 ? (boringInspectStreak - 1) * 18 : 0;
+            boredomLevel = Math.min(100, timePct + streakBoost);
+            boolean personRecently = (now - lastFaceDetectedAtMs) <= 8_000L
+                    || (now - lastLegsDetectedAtMs) <= 8_000L;
+            if (boredomLevel >= 100 && !personRecently) {
+                performBoredCrouchAndSlacken();
+                break;
+            }
+
+            if (!sleepInterruptibly(360)) break;
+        }
+        moveHeadSmooth(WalkFollower.PAN_HOME, WalkFollower.TILT_HOME, 360);
+    }
+
+    /**
+     * Roaming Mode (autonomous walking, wall avoidance, object detection & kicking good-sized items):
+     * continuously walks forward using the selected wall sensor + camera for obstacle avoidance,
+     * detects floor-level objects, and executes a balanced kick whenever a good-sized item is ahead.
+     */
+    private void runRoamingLoop() {
+        ensureObstacleSonarConfigured();
+        ensureCameraStartedBestEffort();
+        try { ledCenter.setHeadEyeLedLong(4, 7); } catch (Throwable ignored) {}
+        markInteresting();
+
+        if (needStandUpOnWake) {
+            needStandUpOnWake = false;
+            thinkingPhase = "AWAKENING";
+            recordThought("AWAKENING", "action", "Standing back up smoothly before roaming...");
+            try { actionDirect.standUp(); } catch (Throwable ignored) {}
+            if (!sleepInterruptibly(2150)) return;
+        }
+
+        // Center head slightly down-level so floor items and walls ahead are clearly visible
+        moveHeadSmooth(WalkFollower.PAN_HOME, WalkFollower.TILT_HOME + 3, 360);
+        if (!sleepInterruptibly(380)) return;
+
+        long lastWallAt = 0L;
+        long lastTalkAt = System.currentTimeMillis();
+        int consecutiveWallHits = 0;
+        boolean turnLeftNext = true;
+
+        while (roamingEnabled && !shutdownRequested && !Thread.currentThread().isInterrupted()) {
+            if (MotionLock.isLocked()) {
+                roamingEnabled = false;
+                thinkingPhase = "IDLE";
+                recordThought("IDLE", "warn", "Low battery motion lock triggered — stopping roam.");
+                break;
+            }
+            long now = System.currentTimeMillis();
+
+            // 1. Good-sized kickable floor item detected directly ahead -> stop walk cleanly & kick it!
+            if (kickObjectsEnabled && kickableItemDetected
+                    && (consecutiveKickableFrames >= 2 || kickableConfidence >= 0.72f)
+                    && lastDetectedFaces == 0 && !legsDetected && !wallDetected
+                    && (now - lastKickAtMs) >= KICK_COOLDOWN_MS) {
+                boolean useLeft = kickableCenterX < 0.50f;
+                consecutiveKickableFrames = 0;
+                performBalancedKick(useLeft, "roam_auto");
+                if (!roamingEnabled || shutdownRequested) break;
+                moveHeadSmooth(WalkFollower.PAN_HOME, WalkFollower.TILT_HOME + 3, 340);
+                thinkingPhase = "ROAMING";
+                continue;
+            }
+
+            // 2. Wall & obstacle avoidance (uses user-selected Sonar / PIR / Both / Camera + visual wall)
             boolean useSonar = usesSonarForWalls();
             boolean usePir = usesPirForWalls();
             int threshold = Math.max(30, sonarCenter.getSonarThreshold());
@@ -743,6 +978,21 @@ public final class AutonomyCenter {
             boolean sonarWall = useSonar && sonarCm > 0 && sonarCm <= threshold;
             boolean pirWall = usePir && isPirWallTriggered(now) && lastDetectedFaces == 0 && !legsDetected;
             boolean visualWall = wallDetected && consecutiveVisualWallFrames >= 2 && lastDetectedFaces == 0 && !legsDetected;
+
+            // If a good-sized item is right in front and sonar triggered because of that item (14..45cm),
+            // kick it instead of treating it as a wall!
+            if (kickObjectsEnabled && kickableItemDetected && !visualWall
+                    && sonarWall && sonarCm >= 14 && lastDetectedFaces == 0 && !legsDetected
+                    && (now - lastKickAtMs) >= KICK_COOLDOWN_MS) {
+                boolean useLeft = kickableCenterX < 0.50f;
+                consecutiveKickableFrames = 0;
+                performBalancedKick(useLeft, "roam_sonar_item");
+                if (!roamingEnabled || shutdownRequested) break;
+                moveHeadSmooth(WalkFollower.PAN_HOME, WalkFollower.TILT_HOME + 3, 340);
+                thinkingPhase = "ROAMING";
+                continue;
+            }
+
             if (sonarWall || pirWall || visualWall) {
                 avoidanceTurns++;
                 if (now - lastWallAt <= CORNER_WINDOW_MS) {
@@ -758,6 +1008,7 @@ public final class AutonomyCenter {
 
                 try { walkCenter.release(); } catch (Throwable ignored) {}
                 try { ledCenter.setHeadEyeLedLong(5, 8); } catch (Throwable ignored) {}
+                if (!sleepInterruptibly(850)) break;
 
                 String wallSource;
                 if (sonarWall && visualWall) {
@@ -776,13 +1027,12 @@ public final class AutonomyCenter {
                     thinkingPhase = "BACKING_UP";
                     String backMsg = bigTurn
                             ? ("Corner detected (" + wallSource + ") — stepping back to make room.")
-                            : ("Obstacle very close (" + wallSource + ") — stepping backward carefully.");
+                            : ("Wall very close (" + wallSource + ") — stepping backward carefully.");
                     recordThought("BACKING_UP", "avoid", backMsg);
-                    if (!sleepInterruptibly(520)) break;
-                    if (!walkTimedStep(true, 1.0f, 1900L)) break;
+                    if (!walkTimedStep(true, 1.0f, 2200L)) break;
                 }
 
-                // Look left and right before choosing escape direction
+                // Quick left/right clearance glance before turning
                 thinkingPhase = "AVOIDING_WALL";
                 moveHeadSmooth(150, 120, 380);
                 if (!sleepInterruptibly(430)) break;
@@ -790,7 +1040,7 @@ public final class AutonomyCenter {
                 moveHeadSmooth(90, 120, 420);
                 if (!sleepInterruptibly(460)) break;
                 int rightSonar = useSonar ? sonarCenter.getSonarDistanceCm() : -1;
-                moveHeadSmooth(WalkFollower.PAN_HOME, WalkFollower.TILT_HOME, 340);
+                moveHeadSmooth(WalkFollower.PAN_HOME, WalkFollower.TILT_HOME + 3, 340);
                 if (!sleepInterruptibly(360)) break;
 
                 boolean goLeft;
@@ -817,83 +1067,135 @@ public final class AutonomyCenter {
                 try { actionDirect.stopActionWithRecovery(); } catch (Throwable ignored) {}
                 if (!sleepInterruptibly(650)) break;
 
-                lastInspectAt = System.currentTimeMillis() - INSPECT_INTERVAL_MS + 3500L;
-                thinkingPhase = "EXPLORING";
+                thinkingPhase = "ROAMING";
                 continue;
             }
 
-            // 1.5. Legs detected while roaming -> pause walk, tilt head UP (105 deg), look for person's face & greet!
-            if (lookUpOnLegsEnabled && legsDetected && lastDetectedFaces == 0
-                    && (now - lastLegsDetectedAtMs) <= 3000L
-                    && (now - lastLegLookUpAtMs) >= LEG_LOOKUP_COOLDOWN_MS) {
-                performLegLookUpAndGreet();
-                if (!thinkingEnabled || shutdownRequested) break;
-                lastTalkAt = System.currentTimeMillis();
+            // 3. Human safety: if a person or their legs are directly in front, pause politely (never walk into or kick humans!)
+            if ((lastDetectedFaces > 0 && (now - lastFaceDetectedAtMs) <= 2500L)
+                    || (legsDetected && (now - lastLegsDetectedAtMs) <= 2000L)) {
+                try { walkCenter.release(); } catch (Throwable ignored) {}
+                thinkingPhase = "AVOIDING_WALL";
+                recordThought("AVOIDING_WALL", "face", "Person right ahead — pausing roam and turning around safely.");
+                if (!sleepInterruptibly(900)) break;
+                String turnAct = turnLeftNext ? WalkFollower.DEFAULT_WALK_LEFT : WalkFollower.DEFAULT_WALK_RIGHT;
+                turnLeftNext = !turnLeftNext;
+                try { actionDirect.playActionDirect(turnAct); } catch (Throwable ignored) {}
+                if (!sleepInterruptibly(2400)) break;
+                try { actionDirect.stopActionWithRecovery(); } catch (Throwable ignored) {}
+                if (!sleepInterruptibly(650)) break;
+                thinkingPhase = "ROAMING";
                 continue;
             }
 
-            // 2. Social awareness: if a human face is spotted while exploring, pause to wave, recognize & tell Xiaozhi to greet
-            if (lastDetectedFaces > 0
-                    && (now - lastFaceDetectedAtMs) <= 4500L
-                    && (now - lastFaceGreetAt) >= FACE_GREET_COOLDOWN_MS) {
-                lastFaceGreetAt = now;
-                performSocialGreeting();
-                if (!thinkingEnabled || shutdownRequested) break;
-                lastTalkAt = System.currentTimeMillis();
-                continue;
-            }
-
-            // 3. Periodically stop for deep multi-angle inspection & AI-steered curiosity decision
-            if (now - lastInspectAt >= INSPECT_INTERVAL_MS) {
-                lastInspectAt = now;
-                performDetailedInspection(false);
-                if (!thinkingEnabled || shutdownRequested) break;
-                lastTalkAt = System.currentTimeMillis();
-                continue;
-            }
-
-            // 3.5. Boredom check: if roaming quietly with no people or new discoveries for long enough,
-            // smoothly crouch down and loosen ALL servos to rest.
-            long quietMs = Math.max(0L, now - lastInterestingAtMs);
-            int timePct = (int) Math.min(100L, (quietMs * 100L) / BOREDOM_REST_MS);
-            int streakBoost = boringInspectStreak >= 2 ? (boringInspectStreak - 1) * 18 : 0;
-            boredomLevel = Math.min(100, timePct + streakBoost);
-            boolean personRecently = (now - lastFaceDetectedAtMs) <= 8_000L
-                    || (now - lastLegsDetectedAtMs) <= 8_000L;
-            if (boredomLevel >= 100 && !personRecently) {
-                performBoredCrouchAndSlacken();
-                break;
-            }
-
-            // 4. Continuous smooth walking (uses Improved Walking 3D IK automatically when enabled)
-            if (!"WALKING".equals(thinkingPhase)) {
-                thinkingPhase = "WALKING";
+            // 4. Continuous smooth walking
+            if (!"ROAMING".equals(thinkingPhase)) {
+                thinkingPhase = "ROAMING";
                 publishAutonomyUpdate();
                 notifyChanged();
             }
             explorationCycles++;
-            float walkSpd = walkCenter != null ? walkCenter.baseSpeed() : 1.05f;
+            float walkSpd = walkCenter != null ? walkCenter.baseSpeed() : 1.0f;
             try { walkCenter.hold(Math.max(1.0f, walkSpd), false); } catch (Throwable ignored) {}
-            try { ledCenter.setHeadEyeLedLong(6, 7); } catch (Throwable ignored) {}
+            try { ledCenter.setHeadEyeLedLong(4, 7); } catch (Throwable ignored) {}
 
-            // 5. Reflective consciousness monologue while walking (logged silently; no TTS voice)
             if (now - lastTalkAt >= WALK_TALK_INTERVAL_MS) {
                 lastTalkAt = now;
-                thinkingPhase = "REFLECTING";
-                String remark = buildLiveReflection(sonarCm);
-                recordThought("REFLECTING", "reflect", remark);
-                thinkingPhase = "WALKING";
+                String remark = sonarCm > 0
+                        ? ("Roaming forward smoothly. Clearance ahead: " + sonarCm + " cm.")
+                        : "Roaming forward — scanning floor for objects and walls.";
+                recordThought("ROAMING", "action", remark);
             }
 
-            // Fast 320ms tick keeps WalkCenter lease rock-solid and sonar/camera reaction crisp
             if (!sleepInterruptibly(320)) break;
         }
         try { walkCenter.release(); } catch (Throwable ignored) {}
     }
 
+    /**
+     * Executes a hardware-balanced single-leg kick using UBTECH Alpha2's verified IkPose
+     * KICK_L_POSE / KICK_R_POSE keyframes: settles to BOOT_POSE -> shifts weight cleanly onto
+     * stance foot -> winds up -> crisp kick -> retracts -> returns smoothly to balanced BOOT_POSE.
+     */
+    private void performBalancedKick(boolean useLeft, String source) {
+        if (shutdownRequested || MotionLock.isLocked() || !kickInProgress.compareAndSet(false, true)) {
+            return;
+        }
+        String prevPhase = thinkingPhase;
+        try {
+            lastKickAtMs = System.currentTimeMillis();
+            markInteresting();
+            livingIdle.notifyExternalMotionYield();
+
+            // 1) Stop walking cleanly and let legs finish phase-aligned landing before balancing on one foot
+            boolean wasWalking = walkCenter != null && walkCenter.isWalking();
+            try { walkCenter.release(); } catch (Throwable ignored) {}
+            if (wasWalking && !sleepInterruptibly(1400)) return;
+
+            thinkingPhase = "KICKING";
+            String sideWord = useLeft ? "left" : "right";
+            int confPct = Math.round(kickableConfidence * 100f);
+            recordThought("KICKING", "action",
+                    "manual".equals(source)
+                            ? ("Executing balanced " + sideWord + "-leg kick!")
+                            : ("Detected good-sized floor item (" + confPct + "%) — kicking with " + sideWord + " leg!"));
+            try { ledCenter.setHeadEyeLedLong(3, 8); } catch (Throwable ignored) {}
+
+            int sign = useLeft ? -1 : 1;
+            int[] boot = IkPose.bootPose();
+
+            // 2) Settle squarely onto both flat feet in BOOT_POSE first
+            if (ubxApi != null) {
+                ubxApi.sendPose20(boot, 480);
+            }
+            if (!sleepInterruptibly(540)) return;
+
+            // 3) Balanced 5-stage kick sequence using verified KICK_L/R_POSE interpolation
+            int[] pcts = { sign * 32, sign * 64, sign * 100, sign * 40, 0 };
+            int[] times = { 520, 380, 280, 420, 560 };
+            int[] pauses = { 560, 410, 330, 460, 620 };
+            for (int i = 0; i < pcts.length && !shutdownRequested; i++) {
+                if (MotionLock.isLocked()) return;
+                int[] pose = (pcts[i] == 0)
+                        ? boot
+                        : IkPose.compute("kick", pcts[i], boot, boot);
+                if (ubxApi != null) {
+                    ubxApi.sendPose20(pose, times[i]);
+                }
+                if (!sleepInterruptibly(pauses[i])) return;
+            }
+            kickCount++;
+            recordThought("KICKING", "action",
+                    "Balanced " + sideWord + " kick complete (#" + kickCount + ") — steady on both feet.");
+        } finally {
+            kickInProgress.set(false);
+            if (!roamingEnabled && !thinkingEnabled) {
+                thinkingPhase = "IDLE";
+            } else {
+                thinkingPhase = prevPhase;
+            }
+            publishAutonomyUpdate();
+            notifyChanged();
+        }
+    }
+
+    private String buildThinkingReflection(int sonarCm) {
+        String mem = pickMemorySnippet();
+        if (mem != null && random.nextInt(100) < 70) {
+            return "Inspecting the room carefully. Earlier I noticed: " + mem;
+        }
+        if (kickableItemDetected) {
+            return "Spotted a medium-sized item on the floor ahead (" + Math.round(kickableConfidence * 100f) + "%).";
+        }
+        if (sonarCm > 0) {
+            return "Studying my surroundings in place. Nearest surface ahead is " + sonarCm + " cm away.";
+        }
+        return "Scanning the room thoughtfully — observing objects, lighting, and anyone nearby.";
+    }
+
     private boolean walkTimedStep(boolean back, float speed, long durationMs) {
         long deadline = System.currentTimeMillis() + durationMs;
-        while (thinkingEnabled && !shutdownRequested && System.currentTimeMillis() < deadline) {
+        while ((roamingEnabled || thinkingEnabled) && !shutdownRequested && System.currentTimeMillis() < deadline) {
             try { walkCenter.hold(speed, back); } catch (Throwable ignored) {}
             if (!sleepInterruptibly(300)) {
                 try { walkCenter.release(); } catch (Throwable ignored) {}
@@ -901,7 +1203,7 @@ public final class AutonomyCenter {
             }
         }
         try { walkCenter.release(); } catch (Throwable ignored) {}
-        return sleepInterruptibly(650);
+        return sleepInterruptibly(1100);
     }
 
     private void moveHeadSmooth(int pan, int tilt, int timeMs) {
@@ -1338,12 +1640,13 @@ public final class AutonomyCenter {
             servosSlackened = true;
             needStandUpOnWake = true;
             thinkingEnabled = false;
+            roamingEnabled = false;
             headTiltedUp = false;
             headLookUpUntilMs = 0L;
             thinkingPhase = "RESTING";
             consciousnessEngine.setResting(true);
             recordThought("RESTING", "action",
-                    "Crouched down and loosened all servos (" + slackened + " servos resting). Toggle Thinking Mode to wake up.");
+                    "Crouched down and loosened all servos (" + slackened + " servos resting). Toggle Thinking or Roaming to wake up.");
             publishAutonomyUpdate();
             notifyChanged();
         } finally {
@@ -1355,12 +1658,11 @@ public final class AutonomyCenter {
         thinkingPhase = "INSPECTING_ITEM";
         recordThought("INSPECTING_ITEM", "action",
                 initialScan
-                        ? "Orienting in the room — scanning for people, walls & objects..."
-                        : "Pausing walk for multi-angle scene inspection and AI reasoning...");
+                        ? "Inspecting the room in place — scanning for people, walls & objects..."
+                        : "Running multi-angle stationary environment inspection & AI scene analysis...");
 
-        try { walkCenter.release(); } catch (Throwable ignored) {}
         try { ledCenter.setHeadEyeLedLong(4, 7); } catch (Throwable ignored) {}
-        if (!sleepInterruptibly(680)) return;
+        if (!sleepInterruptibly(340)) return;
 
         // Multi-angle curiosity scan (left-mid -> right-up -> center-focus)
         int[] pans = {144, 96, WalkFollower.PAN_HOME};
@@ -1373,7 +1675,8 @@ public final class AutonomyCenter {
         byte[] jpeg = captureBestEffortJpeg();
         if (jpeg != null && thinkingEnabled && !shutdownRequested) {
             lastThinkingPhotoAtMs = System.currentTimeMillis();
-            inspectSceneWithPerception(jpeg, "thinking_mode", true, true);
+            // Stationary Thinking Mode: inspect environment & people without walking off!
+            inspectSceneWithPerception(jpeg, "thinking_mode", true, false);
         } else {
             recordThought("INSPECTING_ITEM", "warn", "Camera frame unavailable during inspection.");
         }
@@ -1434,7 +1737,8 @@ public final class AutonomyCenter {
             // Take first periodic snapshot ~8s after startup, then strictly every 30 seconds
             lastFaceRecogAtMs = System.currentTimeMillis() - FACE_RECOG_INTERVAL_MS + 8_000L;
         }
-        while ((faceRecogEnabled || livingIdleEnabled) && !shutdownRequested && !Thread.currentThread().isInterrupted()) {
+        while ((faceRecogEnabled || livingIdleEnabled || roamingEnabled || thinkingEnabled)
+                && !shutdownRequested && !Thread.currentThread().isInterrupted()) {
             long now = System.currentTimeMillis();
             int faces = 0;
             byte[] latestJpeg = null;
@@ -1509,7 +1813,7 @@ public final class AutonomyCenter {
                 }
             } else if (lookUpOnLegsEnabled && legsDetected
                     && !servosSlackened
-                    && !thinkingEnabled && !isFollowHumanEnabled()
+                    && !thinkingEnabled && !roamingEnabled && !isFollowHumanEnabled()
                     && (consecutiveLegsFrames >= 2 || legsConfidence >= 0.72f)
                     && !isRobotBusyWithMotion()) {
                 // Feed legs perception to consciousness so Living Idle tilts head UP smoothly toward them
@@ -1529,6 +1833,7 @@ public final class AutonomyCenter {
                                     + "%) — moving head UP (" + TILT_LOOK_UP_DEG + "°) to look at their face!");
                 }
             } else if (due30s && xiaozhiBridge.getConfig().isAutoAnalyzePhotosEnabled()
+                    && !roamingEnabled
                     && (!thinkingEnabled || (now - lastThinkingPhotoAtMs >= 18_000L))) {
                 // Unconditional 30-second snapshot to Xiaozhi so Xiaozhi sees the room and responds
                 // (or acts bored if nothing interesting happens for a while).
@@ -1540,7 +1845,7 @@ public final class AutonomyCenter {
                 } else {
                     publishAutonomyUpdate();
                 }
-            } else if (headTiltedUp && !livingOwnsHead && !thinkingEnabled && !isFollowHumanEnabled()
+            } else if (headTiltedUp && !livingOwnsHead && !thinkingEnabled && !roamingEnabled && !isFollowHumanEnabled()
                     && headLookUpUntilMs > 0L && now >= headLookUpUntilMs) {
                 // Hold window elapsed with no face remaining -> gently return head to level
                 pendingFaceAfterLegLookUp = false;
@@ -1553,11 +1858,13 @@ public final class AutonomyCenter {
                 publishAutonomyUpdate();
             }
 
-            // Adaptive passive perception cadence: crisp ~4 Hz while actively following a face or legs,
-            // ~2 Hz while scanning in Living Idle, and relaxed ~1 Hz when resting/sleeping.
+            // Adaptive passive perception cadence: crisp ~4 Hz while roaming (wall + floor item detection)
+            // or tracking a face/legs, ~2 Hz in Living Idle, and relaxed ~1 Hz when resting.
             long loopSleepMs;
             boolean faceFresh = faces > 0 || (lastFaceDetectedAtMs > 0L && (now - lastFaceDetectedAtMs) <= 2_600L);
-            if (livingIdleEnabled && !servosSlackened && !thinkingEnabled && !isFollowHumanEnabled()) {
+            if (roamingEnabled) {
+                loopSleepMs = 260L;
+            } else if (livingIdleEnabled && !servosSlackened && !thinkingEnabled && !isFollowHumanEnabled()) {
                 loopSleepMs = (faceFresh || legsDetected) ? 240L : 520L;
             } else {
                 loopSleepMs = 950L;
@@ -1837,6 +2144,9 @@ public final class AutonomyCenter {
             legsCenterX = pa.legsCenterX;
             wallDetected = pa.wallDetected;
             wallConfidence = pa.wallConfidence;
+            kickableItemDetected = pa.kickableItemDetected;
+            kickableConfidence = pa.kickableConfidence;
+            kickableCenterX = pa.kickableCenterX;
             detectedScene = pa.primaryScene;
 
             if (pa.legsDetected) {
@@ -1849,6 +2159,11 @@ public final class AutonomyCenter {
                 consecutiveVisualWallFrames++;
             } else {
                 consecutiveVisualWallFrames = 0;
+            }
+            if (pa.kickableItemDetected) {
+                consecutiveKickableFrames++;
+            } else {
+                consecutiveKickableFrames = 0;
             }
             return validFaces;
         } catch (Throwable t) {
@@ -2017,6 +2332,12 @@ public final class AutonomyCenter {
             boolean improved = isImprovedWalkActive();
             o.put("ok", true);
             o.put("thinkingMode", thinkingEnabled);
+            o.put("roamingMode", roamingEnabled);
+            o.put("kickObjects", kickObjectsEnabled);
+            o.put("kickCount", kickCount);
+            o.put("kickableItemDetected", kickableItemDetected);
+            o.put("kickableConfidence", Math.round(kickableConfidence * 100f) / 100.0);
+            o.put("kickableCenterX", Math.round(kickableCenterX * 100f) / 100.0);
             o.put("thinkingPhase", thinkingPhase);
             o.put("followHuman", isFollowHumanEnabled());
             o.put("faceRecognition", faceRecogEnabled);
@@ -2126,6 +2447,25 @@ public final class AutonomyCenter {
         boolean enabled = ApiValidator.requireBoolean(query, "enabled");
         setThinkingMode(enabled);
         return statusResponse();
+    }
+
+    public HttpServer.ApiResponse roamingSetResponse(Map<String, String> query) {
+        boolean enabled = ApiValidator.requireBoolean(query, "enabled");
+        setRoamingMode(enabled);
+        return statusResponse();
+    }
+
+    public HttpServer.ApiResponse kickObjectsSetResponse(Map<String, String> query) {
+        boolean enabled = ApiValidator.requireBoolean(query, "enabled");
+        setKickObjectsEnabled(enabled);
+        return statusResponse();
+    }
+
+    public HttpServer.ApiResponse kickNowResponse(Map<String, String> query) {
+        String side = ApiValidator.optionalEnum(query, "side",
+                new String[]{"auto", "left", "right"}, "auto");
+        triggerKickNow(side);
+        return HttpServer.ApiResponse.ok("{\"ok\":true,\"queued\":true,\"side\":\"" + side + "\"}");
     }
 
     public HttpServer.ApiResponse followSetResponse(Map<String, String> query) {
@@ -2311,6 +2651,11 @@ public final class AutonomyCenter {
             if (thinkingThread != null) {
                 thinkingThread.interrupt();
                 thinkingThread = null;
+            }
+            roamingEnabled = false;
+            if (roamingThread != null) {
+                roamingThread.interrupt();
+                roamingThread = null;
             }
             if (faceTrackCenter != null && faceTrackCenter.isRunning()) {
                 try { cameraApi.faceTrackStop(); } catch (Throwable ignored) {}

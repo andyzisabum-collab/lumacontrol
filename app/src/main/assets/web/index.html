@@ -153,13 +153,35 @@
   </section>
 
   <section class="autonomy-switches-grid">
+    <label class="card autonomy-switch-card accent-cyan" for="autonomyRoamingToggle">
+      <div class="autonomy-sw-copy">
+        <div class="autonomy-sw-title" data-i18n="autonomy_sw_roaming_t">漫遊模式</div>
+        <div class="autonomy-sw-desc" data-i18n="autonomy_sw_roaming_d">自動行走、偵測並避開牆壁、尋找物品並踢開合適大小的物品</div>
+      </div>
+      <span class="cyber-switch">
+        <input id="autonomyRoamingToggle" type="checkbox" onchange="autonomyToggleRoaming(this.checked)">
+        <span class="cyber-switch-track"></span>
+      </span>
+    </label>
+
     <label class="card autonomy-switch-card accent-cyan" for="autonomyThinkingToggle">
       <div class="autonomy-sw-copy">
         <div class="autonomy-sw-title" data-i18n="autonomy_sw_thinking_t">思維模式</div>
-        <div class="autonomy-sw-desc" data-i18n="autonomy_sw_thinking_d">自由漫步探索、避開牆壁、觀察事物並與你分享想法</div>
+        <div class="autonomy-sw-desc" data-i18n="autonomy_sw_thinking_d">原地環顧並深入觀察環境、辨識人物與物件並建立空間記憶</div>
       </div>
       <span class="cyber-switch">
         <input id="autonomyThinkingToggle" type="checkbox" onchange="autonomyToggleThinking(this.checked)">
+        <span class="cyber-switch-track"></span>
+      </span>
+    </label>
+
+    <label class="card autonomy-switch-card accent-amber" for="autonomyKickObjectsToggle">
+      <div class="autonomy-sw-copy">
+        <div class="autonomy-sw-title" data-i18n="autonomy_sw_kick_t">自動踢物品</div>
+        <div class="autonomy-sw-desc" data-i18n="autonomy_sw_kick_d">漫遊時偵測到地面合適大小的物品會平衡單腳踢開</div>
+      </div>
+      <span class="cyber-switch">
+        <input id="autonomyKickObjectsToggle" type="checkbox" checked onchange="autonomyToggleKickObjects(this.checked)">
         <span class="cyber-switch-track"></span>
       </span>
     </label>
@@ -261,6 +283,7 @@
       <div id="autonomyDetectedObjects" class="autonomy-memory-chips" style="margin-top:12px"></div>
       <div class="row" style="margin-top:14px">
         <button type="button" onclick="autonomyAnalyzeNow('general')" data-i18n="autonomy_inspect_btn">看看周圍</button>
+        <button type="button" class="secondary" onclick="autonomyKickNow('auto')" data-i18n="autonomy_kick_btn">踢一下物品</button>
         <label class="inline-soft-toggle" for="autonomyPhotoAiToggle">
           <span data-i18n="autonomy_sw_photo_t">自動解析相片</span>
           <span class="cyber-switch">

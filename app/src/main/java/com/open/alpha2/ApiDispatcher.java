@@ -871,6 +871,12 @@ public final class ApiDispatcher {
                 return autonomyCenter != null ? autonomyCenter.statusResponse() : HttpServer.ApiResponse.error("autonomy not initialised");
             case "autonomy/thinking/set":
                 return autonomyCenter != null ? autonomyCenter.thinkingSetResponse(query) : HttpServer.ApiResponse.error("autonomy not initialised");
+            case "autonomy/roaming/set":
+                return autonomyCenter != null ? autonomyCenter.roamingSetResponse(query) : HttpServer.ApiResponse.error("autonomy not initialised");
+            case "autonomy/kick_objects/set":
+                return autonomyCenter != null ? autonomyCenter.kickObjectsSetResponse(query) : HttpServer.ApiResponse.error("autonomy not initialised");
+            case "autonomy/kick_now":
+                return autonomyCenter != null ? autonomyCenter.kickNowResponse(query) : HttpServer.ApiResponse.error("autonomy not initialised");
             case "autonomy/follow/set":
                 return autonomyCenter != null ? autonomyCenter.followSetResponse(query) : HttpServer.ApiResponse.error("autonomy not initialised");
             case "autonomy/face_recog/set":
