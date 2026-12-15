@@ -121,6 +121,29 @@
       }
     }
 
+    const wsMode = (s.wallSensorMode || "sonar").toLowerCase();
+    document.querySelectorAll("[data-wall-sensor]").forEach(function (btn) {
+      btn.classList.toggle("is-active", btn.getAttribute("data-wall-sensor") === wsMode);
+    });
+    const wsReadout = el("autonomyWallSensorReadout");
+    if (wsReadout) {
+      const en = isEn();
+      const sonarText = (typeof s.sonarCm === "number" && s.sonarCm > 0)
+        ? (s.sonarCm + " cm") : (en ? "no reading" : "無讀數");
+      const pirText = s.pirState === 1
+        ? (en ? "triggered" : "觸發")
+        : (s.pirState === 0 ? (en ? "clear" : "正常") : (en ? "standby" : "待命"));
+      if (wsMode === "pir") {
+        wsReadout.textContent = "PIR: " + pirText + " · " + (en ? "Cam" : "相機");
+      } else if (wsMode === "both") {
+        wsReadout.textContent = "Sonar: " + sonarText + " · PIR: " + pirText;
+      } else if (wsMode === "camera") {
+        wsReadout.textContent = en ? "Camera vision only" : "僅相機視覺";
+      } else {
+        wsReadout.textContent = "Sonar: " + sonarText + " · " + (en ? "Cam" : "相機");
+      }
+    }
+
     const restingActive = !!s.servosSlackened
       || s.thinkingPhase === "RESTING"
       || s.thinkingPhase === "SLACKENED"
@@ -467,6 +490,14 @@
   window.autonomyToggleLivingIdle = function (enabled) {
     Alpha2Api.autonomyLivingIdleSet({ enabled: String(!!enabled) }).then(function (res) {
       if (res && res.ok) renderAutonomyState(res);
+    });
+  };
+
+  window.autonomySetWallSensor = function (mode) {
+    Alpha2Api.autonomyWallSensorSet({ mode: String(mode || "sonar") }).then(function (res) {
+      if (res && res.ok) renderAutonomyState(res);
+    }).catch(function () {
+      refreshAutonomyStatus();
     });
   };
 

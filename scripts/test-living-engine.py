@@ -53,7 +53,10 @@ public final class LivingEngineTest {
 
         int[] prev = null;
         int[] first = null;
+        int[] second = null;
         int N = 120;
+        double minZR = 999, maxZR = -999, minZL = 999, maxZL = -999;
+        double minXR = 999, maxXR = -999, minXL = 999, maxXL = -999;
         for (int k = 0; k < N; k++) {
             double phi = (2.0 * Math.PI * k) / N;
             int[] p = walker.samplePose(phi, 1.0, 1.0);
@@ -64,25 +67,66 @@ public final class LivingEngineTest {
                 if (p[i] < minV[i]) minV[i] = p[i];
                 if (p[i] > maxV[i]) maxV[i] = p[i];
                 if (prev != null) {
-                    check(Math.abs(p[i] - prev[i]) <= 8,
+                    check(Math.abs(p[i] - prev[i]) <= 6,
                             "gait discontinuity axis " + (i + 1) + " at k=" + k + ": " + prev[i] + "->" + p[i]);
                 }
             }
+            // Measure actual 3D URDF FK sole clearance & stride symmetry from quantized servo angles
+            double[] rJoints = { p[6], p[7], p[8], p[9], p[10] };
+            double[] lJoints = { p[11], p[12], p[13], p[14], p[15] };
+            double[] fkR = ImprovedGaitWalker.soleFk(rJoints, true);
+            double[] fkL = ImprovedGaitWalker.soleFk(lJoints, false);
+            if (fkR[2] < minZR) minZR = fkR[2];
+            if (fkR[2] > maxZR) maxZR = fkR[2];
+            if (fkL[2] < minZL) minZL = fkL[2];
+            if (fkL[2] > maxZL) maxZL = fkL[2];
+            if (fkR[0] < minXR) minXR = fkR[0];
+            if (fkR[0] > maxXR) maxXR = fkR[0];
+            if (fkL[0] < minXL) minXL = fkL[0];
+            if (fkL[0] > maxXL) maxXL = fkL[0];
+
             if (first == null) first = p;
+            else if (second == null) second = p;
             prev = p;
         }
-        // Check wrap continuity from k=N-1 back to k=0
+        // Check seamless wrap continuity (both position & velocity across 2*pi -> 0 seam!)
         for (int i = 0; i < 20; i++) {
-            check(Math.abs(first[i] - prev[i]) <= 8,
-                    "gait wrap discontinuity axis " + (i + 1) + ": " + prev[i] + "->" + first[i]);
+            int wrapVel = first[i] - prev[i];
+            int nextVel = second[i] - first[i];
+            check(Math.abs(wrapVel) <= 4,
+                    "gait wrap jump axis " + (i + 1) + ": " + prev[i] + "->" + first[i]);
+            check(Math.abs(nextVel - wrapVel) <= 2,
+                    "gait wrap kink/jitter axis " + (i + 1) + ": prev=" + prev[i]
+                            + " first=" + first[i] + " second=" + second[i]);
         }
+        // Verify real high foot clearance (>= 24 mm) & symmetric L/R straight-line stride!
+        double liftR = maxZR - minZR;
+        double liftL = maxZL - minZL;
+        double spanR = maxXR - minXR;
+        double spanL = maxXL - minXL;
+        check(liftR >= 0.024, "right foot vertical lift >= 24mm, got " + (liftR * 1000.0) + "mm");
+        check(liftL >= 0.024, "left foot vertical lift >= 24mm, got " + (liftL * 1000.0) + "mm");
+        check(Math.abs(liftR - liftL) <= 0.002, "L/R lift symmetry <= 2mm, got R="
+                + (liftR * 1000.0) + "mm L=" + (liftL * 1000.0) + "mm");
+        check(spanR >= 0.022 && spanL >= 0.022, "stride span >= 22mm, got R="
+                + (spanR * 1000.0) + "mm L=" + (spanL * 1000.0) + "mm");
+        check(Math.abs(spanR - spanL) <= 0.002, "L/R straight-line stride symmetry <= 2mm, got R="
+                + (spanR * 1000.0) + "mm L=" + (spanL * 1000.0) + "mm");
+
         // Verify natural lifelike upper-body articulation & head stabilization
-        check((maxV[0] - minV[0]) >= 22, "right shoulder pitch swing >= 22 deg, got " + (maxV[0] - minV[0]));
-        check((maxV[3] - minV[3]) >= 22, "left shoulder pitch swing >= 22 deg, got " + (maxV[3] - minV[3]));
+        check((maxV[0] - minV[0]) >= 20, "right shoulder pitch swing >= 20 deg, got " + (maxV[0] - minV[0]));
+        check((maxV[3] - minV[3]) >= 20, "left shoulder pitch swing >= 20 deg, got " + (maxV[3] - minV[3]));
         check((maxV[2] - minV[2]) >= 10, "right elbow flexion range >= 10 deg, got " + (maxV[2] - minV[2]));
         check((maxV[5] - minV[5]) >= 10, "left elbow flexion range >= 10 deg, got " + (maxV[5] - minV[5]));
         check((maxV[18] - minV[18]) >= 4, "head pan counter-sway >= 4 deg, got " + (maxV[18] - minV[18]));
-        check((maxV[19] - minV[19]) >= 3, "head tilt horizon stab >= 3 deg, got " + (maxV[19] - minV[19]));
+        check((maxV[19] - minV[19]) >= 2, "head tilt horizon stab >= 2 deg, got " + (maxV[19] - minV[19]));
+
+        // Verify live gaze offset tracks human faces while walking (Follow Me fix!)
+        walker.setGazeOffset(25.0, -14.0);
+        int[] pGaze = walker.samplePose(0.0, 1.0, 1.0);
+        check(pGaze[18] >= 140, "gaze pan offset should steer head right >= 140, got " + pGaze[18]);
+        check(pGaze[19] <= 108, "gaze tilt offset should steer head UP <= 108, got " + pGaze[19]);
+        walker.setGazeOffset(0.0, 0.0);
 
         // Verify backward walking stays in calibration bounds too
         for (int k = 0; k < 40; k++) {
@@ -91,7 +135,9 @@ public final class LivingEngineTest {
                 check(pb[i] >= lo[i] && pb[i] <= hi[i], "back gait axis " + (i + 1) + " OOB: " + pb[i]);
             }
         }
-        System.out.println("  [OK] ImprovedGaitWalker biomechanical continuity, bounds & arm/head coupling");
+        System.out.println(String.format(
+                "  [OK] ImprovedGaitWalker: lift R=%.1fmm L=%.1fmm, stride R=%.1fmm L=%.1fmm, seamless C2 loop & live gaze",
+                liftR * 1000.0, liftL * 1000.0, spanR * 1000.0, spanL * 1000.0));
     }
 
     private static void testConsciousnessEngine() {

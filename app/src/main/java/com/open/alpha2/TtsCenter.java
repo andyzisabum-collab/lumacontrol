@@ -528,115 +528,16 @@ public final class TtsCenter {
     // old，各自 new 一個，其中一個實例沒有人 shutdown（洩漏）；加 generation 令遲到的舊 onInit
     // callback 不可以覆蓋新一輪的 androidTtsReady／androidTtsEnginePkg。
     public synchronized void initAndroidTts(String enginePackage) {
-        final int gen = ttsInitGen.incrementAndGet();
+        ttsInitGen.incrementAndGet();
         TextToSpeech old = androidTts;
+        androidTts = null;
         androidTtsReady = false;
+        androidTtsEnginePkg = "";
         if (old != null) {
-            old.stop();
-            old.shutdown();
+            try { old.stop(); } catch (Throwable ignored) {}
+            try { old.shutdown(); } catch (Throwable ignored) {}
         }
-        // 使用持有者，讓 initListener 即使在 onInit() 同步觸發時（在建構子返回、
-        // 「created」／androidTts 欄位被指派之前），仍能參照正在建構的實例——某些
-        // OEM 引擎在失敗時確實會當場回呼，而不是一律非同步投遞。
-        final TextToSpeech[] holder = new TextToSpeech[1];
-        TextToSpeech.OnInitListener initListener = status -> {
-            if (gen != ttsInitGen.get()) {
-                // 已有更新的 initAndroidTts() 接管（這個實例已被後繼 shutdown），忽略遲到 callback。
-                Log.w(TAG, "stale Android TTS init callback ignored (gen " + gen + ")");
-                return;
-            }
-            androidTtsReady = (status == TextToSpeech.SUCCESS);
-            if (androidTtsReady) {
-                // 使用「被請求的」enginePackage，而不是 getDefaultEngine()——真實硬體上由
-                // 使用者確認的缺陷：getDefaultEngine() 回報的是裝置全系統預設的 TTS 引擎
-                // （設定層級的概念），而「不是」這個特定 TextToSpeech 實例綁定到哪個引擎。
-                // 透過下方三參數建構子切換到 Pico 之後，getDefaultEngine() 仍持續回報
-                // com.google.android.tts（系統預設，未變）——因此每次切換後
-                // androidTtsEnginePkg 都悄悄維持錯誤，而 checkTtsDataSync() 繼續查詢「舊」
-                // 引擎的語言，UI 卻顯示「新」引擎的名稱（可見於 logcat：切換到
-                // com.svox.pico 之後，ACTION_CHECK_TTS_DATA 的 cmp=.../CheckVoiceData 仍
-                // 指向 com.google.android.tts）。若 enginePackage 為 null（裝置預設的請
-                // 求，例如 onCreate() 中的第一次初始化），則退而使用 getDefaultEngine()，
-                // 因為沒有明確的請求可供信任。
-                androidTtsEnginePkg = (enginePackage != null && !enginePackage.isEmpty())
-                        ? enginePackage
-                        : (holder[0] != null ? holder[0].getDefaultEngine() : "");
-            } else {
-                // status == LANG_MISSING_DATA／ERROR 通常表示此引擎在這台裝置上沒有可用
-                // 的語音資料，或（若 enginePackage 無效）該套件不存在／不是 TTS 引擎——無
-                // 論哪種，本應用程式都無法自行修好，除非自己附帶引擎／語音資料。
-                Log.e(TAG, "Android TTS init failed, status=" + status + ", engine="
-                        + (enginePackage != null ? enginePackage : "(default)"));
-            }
-        };
-        TextToSpeech created = (enginePackage != null && !enginePackage.isEmpty())
-                ? new TextToSpeech(activity, initListener, enginePackage)
-                : new TextToSpeech(activity, initListener);
-        holder[0] = created;
-        // 不同於 onServerPlayEnd（機器人端 TTS），Android 系統 TTS 只透過這個監
-        // 聽器回報逐段語音的完成，而不是透過 onInit——需要它才能知道何時停止在
-        // speech/tts 的 engine=android 分支中啟動的嘴部 LED 呼吸效果。
-        // 「panel_tts」是當時傳給 speak() 的 utteranceId；由於 QUEUE_FLUSH 表示
-        // 本應用程式同一時間只會有一段語音在進行，onStart／onDone／onError 都會
-        // 對目前進行中的任何 id 觸發。
-        created.setOnUtteranceProgressListener(new UtteranceProgressListener() {
-            @Override
-            public void onStart(String utteranceId) {
-                // 空操作：嘴部 LED 已在 speak() 被呼叫之前啟動，而不是在這裡，
-                // 因此它不必等待此回呼的
-                // round-trip.
-                // Vosk 聆聽中就暫停回去，不要將自己的聲音再識別回去造成無限迴音。
-                // mic 照樣 hold 住（pause 不放 recorder），播完 onDone 延遲 resume
-                //（見 VoskController.onTtsFinished，等殘響散去先解封）。
-                if (vosk != null) {
-                    try {
-                        vosk.onTtsStarted();
-                    } catch (Throwable ignore) {
-                    }
-                }
-            }
-
-            @Override
-            public void onDone(String utteranceId) {
-                LedCenter.stopMouthLedForTts();
-                if (vosk != null) {
-                    try {
-                        vosk.onTtsFinished();
-                    } catch (Throwable ignore) {
-                    }
-                }
-                // 和 robot-side TTS 的 onServerPlayEnd 一致, publish tts_end
-                // 讓前端知道這句讀完了 - 小智 tab 選了本地引擎的時候靠這個 event
-                // 排隊讀多句回覆 (見 xiaozhiTtsQueue 相關 comment)。isEnd 固定
-                // true, Android TTS 沒有對應 onServerPlayEnd 的 isEnd 語意, 這裡
-                // 沒有對應的 false case。
-                EventBus.get().publish("tts_end", "{\"isEnd\":true}");
-            }
-
-            @Override
-            public void onError(String utteranceId) {
-                LedCenter.stopMouthLedForTts();
-                if (vosk != null) {
-                    try {
-                        vosk.onTtsFinished();
-                    } catch (Throwable ignore) {
-                    }
-                }
-                // 出錯也要 publish, 不然前端的 queue 會卡在那裡等一個永遠不會來
-                // 的 tts_end, 之後所有排隊的句子都讀不到。
-                EventBus.get().publish("tts_end", "{\"isEnd\":true}");
-            }
-
-            @Override
-            public void onStop(String utteranceId, boolean interrupted) {
-                // TextToSpeech.stop() 走這裡，不經 onDone——只是關嘴燈，
-                // 不 publish tts_end（不要令正在排隊的下一句自己走出來），
-                // vosk resume 留回原本 stop 流程搞。無這個 override 的時候
-                // speech/stop 之後個旗長期 true（嘴無限呼吸＋disco 嘴永遠讓路）。
-                LedCenter.stopMouthLedForTts();
-            }
-        });
-        androidTts = created;
+        LedCenter.stopMouthLedForTts();
     }
 
     /**
@@ -654,58 +555,9 @@ public final class TtsCenter {
      * @return true = 已送去播放, false = Android TTS 未 ready (呼叫方要自己關燈)
      */
     public boolean speakAndroidTts(String text, java.util.Locale locale) {
-        if (com.ubtechinc.alpha.hardware.MotionLock.isFull()) return false; // 低電量鎖
-        TextToSpeech tts = androidTts;
-        if (tts == null || !androidTtsReady || text == null || text.isEmpty()) {
-            Log.w(TAG, "speakAndroidTts: Android TTS not ready, drop: " + text);
-            return false;
-        }
-        // 自動跟隨 Vosk：有效語言跟當前模型走，舊手動聲不跟（聲綁死舊語言）。
-        java.util.Locale followLocale = ttsFollowVosk() ? resolveFollowLocale() : null;
-        // TTS 卡優先：有明確選擇就用它，否則用傳入的自動判斷值。
-        // 跟隨開＋解到聲就不行這裡（上面已經有有效語言）。
-        java.util.Locale effective = locale;
-        if (followLocale == null) {
-            try {
-                String cardLang = prefs().getString(PREF_ANDROID_TTS_LANG, "");
-                if (cardLang != null && !cardLang.isEmpty()) {
-                    effective = java.util.Locale.forLanguageTag(cardLang);
-                }
-            } catch (Throwable ignore) {
-            }
-        } else {
-            effective = followLocale;
-        }
-        locale = effective;
-        // 卡有選具體聲就用聲（setVoice 連 locale 一起換）；跟隨開就不用聲，
-        // 找不到先跌回下面 setLanguage。
-        boolean voiced = false;
-        if (followLocale == null) {
-            try {
-                voiced = applyVoiceByName(tts, ttsVoicePref());
-            } catch (Throwable ignore) {
-                voiced = false;
-            }
-        }
-        if (locale != null && !voiced) {
-            try {
-                int r = tts.setLanguage(locale);
-                if (r < TextToSpeech.LANG_AVAILABLE) {
-                    Log.w(TAG, "speakAndroidTts: locale " + locale.toLanguageTag()
-                            + " not supported, speak with current language instead");
-                }
-            } catch (Exception e) {
-                Log.w(TAG, "speakAndroidTts setLanguage failed", e);
-            }
-        }
-        applyProsody(tts, ttsPitchPref(), ttsRatePref());
-        try {
-            tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "semantic_tts");
-            return true;
-        } catch (Exception e) {
-            Log.w(TAG, "speakAndroidTts speak failed", e);
-            return false;
-        }
+        // Local Android TTS voice intentionally removed (silent).
+        LedCenter.stopMouthLedForTts();
+        return false;
     }
 
     /** 接住 checkTtsDataSyncLegacy() 發出的 ACTION_CHECK_TTS_DATA 結果 (由
@@ -734,50 +586,9 @@ public final class TtsCenter {
      *  明確帶了 lang／voice（Blockly／curl）一律優先，不受跟隨影響。
      *  pitch／rate（可 null）：null＝用 speech/tts_prosody 預設值。 */
     public String speakPanelTts(String text, String lang, String voice, Float pitch, Float rate) {
-        if (com.ubtechinc.alpha.hardware.MotionLock.isFull()) return "low battery power lock"; // 低電量鎖
-        if (androidTts == null || !androidTtsReady) {
-            return "Android TTS not ready";
-        }
-        boolean voiced = false;
-        if (voice != null && !voice.isEmpty()) {
-            voiced = applyVoiceByName(androidTts, voice);
-            if (!voiced) {
-                Log.w(TAG, "speakPanelTts: voice not found, fallback to lang: " + voice);
-            }
-        }
-        if (!voiced && !lang.isEmpty()) {
-            Locale locale = Locale.forLanguageTag(lang);
-            int result = androidTts.setLanguage(locale);
-            if (result < TextToSpeech.LANG_AVAILABLE) {
-                return "Android TTS engine does not support language: " + lang;
-            }
-        }
-        if (!voiced && lang.isEmpty() && ttsFollowVosk()) {
-            java.util.Locale auto = resolveFollowLocale();
-            if (auto != null) {
-                try {
-                    int r = androidTts.setLanguage(auto);
-                    if (r < TextToSpeech.LANG_AVAILABLE) {
-                        Log.w(TAG, "speakPanelTts: follow locale " + auto.toLanguageTag()
-                                + " not supported, speak with current language instead");
-                    }
-                } catch (Exception e) {
-                    Log.w(TAG, "speakPanelTts follow setLanguage failed", e);
-                }
-            }
-        }
-        applyProsody(androidTts,
-                pitch != null ? pitch : ttsPitchPref(),
-                rate != null ? rate : ttsRatePref());
-        LedCenter.startMouthLedForTts();
-        try {
-            androidTts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "panel_tts");
-        } catch (Throwable t) {
-            // speak 掟（engine 死／未 ready 競爭）不會行 onDone/onError，
-            // 不清旗個嘴無限呼吸。上面 speakAndroidTts 有同款 guard。
-            Log.w(TAG, "speakPanelTts speak failed", t);
-            LedCenter.stopMouthLedForTts();
-        }
+        // Local Android TTS voice intentionally removed (silent no-op).
+        LedCenter.stopMouthLedForTts();
+        EventBus.get().publish("tts_end", "{\"isEnd\":true}");
         return null;
     }
 

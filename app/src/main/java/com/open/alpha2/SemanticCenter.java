@@ -295,20 +295,7 @@ public final class SemanticCenter {
                     actionDirect.playActionDirect(actionId); // pure-direct：舊 AIDL 已無服務承載
                     return;
                 }
-                String speakText = (ttsOverride != null) ? ttsOverride : ttsAnswer;
-                if (speakText != null && !speakText.isEmpty()) {
-                    LedCenter.startMouthLedForTts();
-                    if (!ttsCenter.speakAndroidTts(speakText, ttsLocale)) {
-                        LedCenter.stopMouthLedForTts();
-                    }
-                }
                 if (actionId == null) {
-                    return; // resolve 不到動作（隨機池空）或部分 FUNCTION 類沒動作，TTS 完就結束
-                }
-                try {
-                    Thread.sleep(SEMANTIC_TTS_TO_ACTION_DELAY_MS);
-                } catch (InterruptedException ie) {
-                    Thread.currentThread().interrupt();
                     return;
                 }
                 actionDirect.playActionDirect(actionId); // pure-direct：舊 AIDL 已無服務承載

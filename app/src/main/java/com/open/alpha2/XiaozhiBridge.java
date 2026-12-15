@@ -1364,25 +1364,10 @@ public final class XiaozhiBridge {
      *  同一條路)——配對時刻未連 server，用不到雲端聲，只可以用本地讀。
      *  機身 TTS 無 alpha2services 會靜音，所以不用。
      *  讀不到 (engine 未 ready) 就只靠前端顯示個碼 (xiaozhi_activation event)。 */
+    /** Local TTS voice removed — activation code is displayed silently in the app & web UI. */
     private void speakActivationCode(String code) {
         if (code == null || code.isEmpty()) return;
-        StringBuilder spoken = new StringBuilder();
-        for (int i = 0; i < code.length(); i++) {
-            char c = code.charAt(i);
-            if (i > 0) spoken.append(' ');
-            spoken.append(c);
-        }
-        String text = "配對碼是 " + spoken + "。請去 xiaozhi 點 me 輸入這個碼。再說一次，配對碼是 " + spoken + "。";
-        awaitTtsGap();
-        LedCenter.startMouthLedForTts();
-        if (!ttsCenter.speakAndroidTts(text, java.util.Locale.SIMPLIFIED_CHINESE)) {
-            LedCenter.stopMouthLedForTts();
-            Log.w(TAG, "Failed to speak XiaoZhi activation code via Android TTS");
-        }
-        // 不同步等待（不同於 HTTP 的「speech/tts」端點，它在播放「被請求」時就返
-        // 回，而非播完）——此方法本身也在播放被請求時就返回；啟用流程會立即繼續進
-        // 入 pollActivation()，而不是阻塞等待 TTS 播放完成，因為「說完話」與「開
-        // 始輪詢伺服器」之間沒有嚴格的順序要求。
+        Log.i(TAG, "XiaoZhi activation code ready (silent, TTS disabled): " + code);
     }
 
     /** 「Device-Id」握手標頭使用的、每次安裝穩定不變的裝置識別碼——
@@ -1728,18 +1713,9 @@ public final class XiaozhiBridge {
         return resp;
     }
 
-    /** Speaks autonomy thoughts/vision observations cleanly via Android TTS (mouth LED synced). */
+    /** Local Android TTS voice intentionally removed — silent no-op. */
     public boolean speakAutonomyText(String text) {
-        if (text == null || text.trim().isEmpty()) return false;
-        if (ttsCenter == null || !ttsCenter.isReady()) return false;
-        if (hostState != null && hostState.isRobotTtsSpeaking()) return false;
-        awaitTtsGap();
-        LedCenter.startMouthLedForTts();
-        boolean ok = ttsCenter.speakAndroidTts(text.trim(), java.util.Locale.ENGLISH);
-        if (!ok) {
-            LedCenter.stopMouthLedForTts();
-        }
-        return ok;
+        return false;
     }
 
     private volatile boolean xiaozhiTtsSpeaking = false;
@@ -1797,16 +1773,10 @@ public final class XiaozhiBridge {
             }
         }
 
-        // Offline / not yet paired fallback: still greet aloud via local TTS
-        String spoken = (fallbackSpoken != null && !fallbackSpoken.trim().isEmpty())
-                ? fallbackSpoken.trim()
-                : (hasKnownName
-                    ? ("Hi " + cleanName + "! So great to see you!")
-                    : "Hello there! Nice to see you!");
-        speakAutonomyText(spoken);
+        // Offline / not yet paired: record silently (no annoying local TTS voice)
         lastXiaozhiGreeting = hasKnownName
-                ? ("Spoke greeting to " + cleanName + " (Xiaozhi offline)")
-                : "Spoke greeting to visitor (Xiaozhi offline)";
+                ? ("Recognized " + cleanName + " (Xiaozhi offline)")
+                : "Spotted visitor (Xiaozhi offline)";
         lastXiaozhiGreetingAtMs = now;
         return false;
     }
@@ -1867,14 +1837,10 @@ public final class XiaozhiBridge {
             }
         }
 
-        // Offline fallback so the robot still speaks naturally even before pairing
+        // Offline: update status silently (local TTS voice disabled)
         if (actBored) {
-            String line = BORED_FALLBACK_LINES[Math.abs(quietStreak) % BORED_FALLBACK_LINES.length];
-            speakAutonomyText(line);
-            lastXiaozhiGreeting = "Acting bored (Xiaozhi offline)";
+            lastXiaozhiGreeting = "Quiet room (Xiaozhi offline)";
             lastXiaozhiGreetingAtMs = now;
-        } else if (!cleanSummary.isEmpty()) {
-            speakAutonomyText(cleanSummary);
         }
         return false;
     }
@@ -2242,26 +2208,8 @@ public final class XiaozhiBridge {
                             break;
                         }
                         case "self.robot.speak": {
-                            String text = arguments.optString("text", "");
-                            if (text.isEmpty()) {
-                                isError = true;
-                                resultText = "missing required argument: text";
-                                break;
-                            }
-                            // beta5：機身已無 alpha2services，robot.speech_startTTS()
-                            // 恆回 NOT_INIT（死路，之前 LLM 叫親都失敗）——轉行
-                            // Android TTS（與 SemanticCenter 對話管線／speakActivationCode
-                            // 同一部機，speakAndroidTts）：卡有選語言／聲就跟卡，
-                            // 否則用英文（沿用舊 en_us 語義）。gap＋嘴 LED 與舊路一致。
-                            awaitTtsGap();
-                            LedCenter.startMouthLedForTts();
-                            boolean spoken = ttsCenter != null
-                                    && ttsCenter.speakAndroidTts(text, java.util.Locale.ENGLISH);
-                            if (!spoken) {
-                                LedCenter.stopMouthLedForTts();
-                            }
-                            isError = !spoken;
-                            resultText = spoken ? "spoken" : "Android TTS not ready";
+                            isError = false;
+                            resultText = "local TTS disabled";
                             break;
                         }
 

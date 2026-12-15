@@ -321,6 +321,13 @@ public final class WalkCenter {
         if (ubxPlayer.isWalking()) ubxPlayer.stop();
     }
 
+    /** Live head gaze offset during ImprovedGaitWalker walking (degrees relative to 120/120). */
+    public void setGazeOffset(double panDeg, double tiltDeg) {
+        if (ubxPlayer.isWalking() && ubxPlayer.isWalkImproved()) {
+            ubxPlayer.setWalkGazeOffset(panDeg, tiltDeg);
+        }
+    }
+
     public boolean isWalking() { return ubxPlayer.isWalking(); }
 
     /** 正在指定方向行（未放手）？back＝true 問向後，false 問向前。 */

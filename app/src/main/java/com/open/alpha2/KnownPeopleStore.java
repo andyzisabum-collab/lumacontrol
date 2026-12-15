@@ -22,7 +22,7 @@ public final class KnownPeopleStore {
     private static final String PREF_KEY = "autonomy_known_people_v1";
     private static final int MAX_PEOPLE = 24;
     /** Minimum cosine similarity for a confident local face/portrait match. */
-    public static final float LOCAL_MATCH_THRESHOLD = 0.80f;
+    public static final float LOCAL_MATCH_THRESHOLD = 0.68f;
 
     public static final class PersonProfile {
         public final String id;

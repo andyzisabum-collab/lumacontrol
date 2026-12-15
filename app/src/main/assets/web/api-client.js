@@ -339,6 +339,12 @@ const Alpha2Api = (function() {
     return api('autonomy/thinking/set', params);
   }
 
+  function autonomyWallSensorSet(params) {
+    if (params && params.mode != null) assertEnum(params.mode, ['sonar', 'pir', 'both', 'camera'], 'mode');
+    // 選擇搭配相機的牆壁偵測感應器（sonar / pir / both / camera）
+    return api('autonomy/wall_sensor/set', params);
+  }
+
   // ── camera ──────────────────────────────────────────────
   function cameraFps(params) {
     // 查詢相機 FPS 與是否串流中
@@ -1692,6 +1698,7 @@ const Alpha2Api = (function() {
     autonomyPhotoAiSet,
     autonomyStatus,
     autonomyThinkingSet,
+    autonomyWallSensorSet,
     cameraFps,
     cameraInfo,
     cameraPhoto,

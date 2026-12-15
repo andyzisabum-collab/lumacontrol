@@ -229,6 +229,22 @@
         <span class="cyber-switch-track"></span>
       </span>
     </label>
+
+    <div class="card autonomy-switch-card autonomy-sensor-card accent-amber is-on">
+      <div class="autonomy-sensor-head">
+        <div class="autonomy-sw-copy">
+          <div class="autonomy-sw-title" data-i18n="autonomy_wall_sensor_t">牆壁偵測感應器</div>
+          <div class="autonomy-sw-desc" data-i18n="autonomy_wall_sensor_d">選擇配合相機偵測牆壁的感應器（依機身配備選擇）</div>
+        </div>
+        <span id="autonomyWallSensorReadout" class="autonomy-subtle-meta">Sonar + Cam</span>
+      </div>
+      <div class="autonomy-sensor-pills" role="group" aria-label="Wall detection sensor">
+        <button type="button" class="autonomy-sensor-pill is-active" data-wall-sensor="sonar" onclick="autonomySetWallSensor('sonar')" data-i18n="autonomy_ws_sonar">聲納 + 相機</button>
+        <button type="button" class="autonomy-sensor-pill" data-wall-sensor="pir" onclick="autonomySetWallSensor('pir')" data-i18n="autonomy_ws_pir">PIR + 相機</button>
+        <button type="button" class="autonomy-sensor-pill" data-wall-sensor="both" onclick="autonomySetWallSensor('both')" data-i18n="autonomy_ws_both">兩者 + 相機</button>
+        <button type="button" class="autonomy-sensor-pill" data-wall-sensor="camera" onclick="autonomySetWallSensor('camera')" data-i18n="autonomy_ws_camera">僅相機</button>
+      </div>
+    </div>
   </section>
 
   <section class="autonomy-panels-grid">

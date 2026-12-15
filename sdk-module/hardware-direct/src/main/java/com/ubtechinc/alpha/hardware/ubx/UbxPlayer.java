@@ -710,6 +710,14 @@ public final class UbxPlayer {
         if (w != null) w.setLeaseMs(ms);
     }
 
+    /** Live head gaze offset while walking with ImprovedGaitWalker (keeps eye contact in Follow Me). */
+    public void setWalkGazeOffset(double panDeg, double tiltDeg) {
+        WalkSession w = walker;
+        if (w instanceof ImprovedGaitWalker) {
+            ((ImprovedGaitWalker) w).setGazeOffset(panDeg, tiltDeg);
+        }
+    }
+
     /** 行路狀態 JSON 片段（無行路時 walking=false）。 */
     public String walkStatusJson() {
         WalkSession w = walker;

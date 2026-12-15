@@ -3252,6 +3252,46 @@ body.has-log-dock main {
 .autonomy-sw-copy { flex: 1 1 auto; min-width: 0; }
 .autonomy-sw-title { font-size: 14.5px; font-weight: 600; letter-spacing: -0.01em; color: var(--text); }
 .autonomy-sw-desc { font-size: 12px; color: var(--muted); margin-top: 3px; line-height: 1.45; }
+.autonomy-sensor-card {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 12px;
+  cursor: default;
+}
+.autonomy-sensor-card:active { transform: none; }
+.autonomy-sensor-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.autonomy-sensor-pills {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+.autonomy-sensor-pill {
+  padding: 8px 6px;
+  min-height: 36px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.2s ease, border-color 0.2s ease, color 0.2s ease, transform 0.15s ease;
+}
+.autonomy-sensor-pill:hover {
+  background: rgba(255, 255, 255, 0.09);
+  color: var(--text);
+}
+.autonomy-sensor-pill.is-active {
+  background: rgba(251, 191, 36, 0.18);
+  border-color: rgba(251, 191, 36, 0.55);
+  color: #fde68a;
+  box-shadow: 0 0 14px rgba(251, 191, 36, 0.16);
+}
 
 /* Velvety spring toggle switch */
 .cyber-switch {

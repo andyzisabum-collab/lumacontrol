@@ -40,7 +40,14 @@ public final class AutonomyCenter {
     private static final String PREF_FACE_RECOG_ENABLED = "autonomy_face_recog_enabled";
     private static final String PREF_LOOK_UP_LEGS_ENABLED = "autonomy_look_up_legs_enabled";
     private static final String PREF_LIVING_IDLE_ENABLED = "autonomy_living_idle_enabled";
+    private static final String PREF_WALL_SENSOR_MODE = "autonomy_wall_sensor_mode";
+    public static final String WALL_SENSOR_SONAR = "sonar";
+    public static final String WALL_SENSOR_PIR = "pir";
+    public static final String WALL_SENSOR_BOTH = "both";
+    public static final String WALL_SENSOR_CAMERA = "camera";
     public static final long FACE_RECOG_INTERVAL_MS = 30_000L;
+    private static final long LOCAL_FACE_MATCH_INTERVAL_MS = 2_500L;
+    private static final long PIR_WALL_HOLD_MS = 2_200L;
     private static final int DEFAULT_AVOID_SONAR_CM = 45;
     private static final int CLOSE_BACKUP_SONAR_CM = 30;
     private static final int TILT_LOOK_UP_DEG = WalkFollower.TILT_MIN; // 105 = verified UP on Alpha2 servo 20
@@ -99,9 +106,10 @@ public final class AutonomyCenter {
     private volatile boolean faceRecogEnabled = true;
     private volatile boolean lookUpOnLegsEnabled = true;
     private volatile boolean livingIdleEnabled = true;
+    private volatile String wallSensorMode = WALL_SENSOR_SONAR;
     private volatile String thinkingPhase = "IDLE";
     private volatile String lastThought = "Autonomous cortex ready. Toggle Thinking Mode to explore.";
-    private volatile String lastFaceIdentity = "Watching for faces (captures every 30s on detection)";
+    private volatile String lastFaceIdentity = "Watching for faces (local recognition + 30s AI check)";
     private volatile String lastRecognizedPersonName = "";
     private volatile String lastFaceThumbB64 = "";
     private volatile int lastDetectedFaces = 0;
@@ -190,6 +198,10 @@ public final class AutonomyCenter {
         this.faceRecogEnabled = prefs.getBoolean(PREF_FACE_RECOG_ENABLED, true);
         this.lookUpOnLegsEnabled = prefs.getBoolean(PREF_LOOK_UP_LEGS_ENABLED, true);
         this.livingIdleEnabled = prefs.getBoolean(PREF_LIVING_IDLE_ENABLED, true);
+        this.wallSensorMode = normalizeWallSensorMode(prefs.getString(PREF_WALL_SENSOR_MODE, WALL_SENSOR_SONAR));
+        if (this.sonarCenter != null && usesPirForWalls()) {
+            this.sonarCenter.setPirEnabled(true);
+        }
         if (this.faceTrackCenter != null) {
             this.faceTrackCenter.setLookUpOnLegs(this.lookUpOnLegsEnabled);
         }
@@ -206,15 +218,73 @@ public final class AutonomyCenter {
                     }
                     @Override public boolean isVoiceOrAlertActive() {
                         boolean mic = xiaozhiBridge != null && xiaozhiBridge.isMicActive();
-                        int cm = sonarCenter != null ? sonarCenter.getSonarDistanceCm() : -1;
-                        int th = sonarCenter != null ? sonarCenter.getSonarThreshold() : DEFAULT_AVOID_SONAR_CM;
-                        return mic || (cm > 0 && cm <= th);
+                        boolean sonarAlert = false;
+                        if (usesSonarForWalls() && sonarCenter != null) {
+                            int cm = sonarCenter.getSonarDistanceCm();
+                            int th = sonarCenter.getSonarThreshold();
+                            sonarAlert = cm > 0 && th > 0 && cm <= th;
+                        }
+                        boolean pirAlert = isPirWallTriggered(System.currentTimeMillis());
+                        return mic || sonarAlert || pirAlert;
                     }
                 });
         this.livingIdle.setEnabled(this.livingIdleEnabled);
         if (this.faceRecogEnabled || this.livingIdleEnabled) {
             startFaceMonitorLocked();
         }
+    }
+
+    private static String normalizeWallSensorMode(String raw) {
+        if (raw == null) return WALL_SENSOR_SONAR;
+        String m = raw.trim().toLowerCase(Locale.US);
+        if (WALL_SENSOR_PIR.equals(m) || WALL_SENSOR_BOTH.equals(m)
+                || WALL_SENSOR_CAMERA.equals(m) || WALL_SENSOR_SONAR.equals(m)) {
+            return m;
+        }
+        return WALL_SENSOR_SONAR;
+    }
+
+    private boolean usesSonarForWalls() {
+        String m = wallSensorMode;
+        return WALL_SENSOR_SONAR.equals(m) || WALL_SENSOR_BOTH.equals(m);
+    }
+
+    private boolean usesPirForWalls() {
+        String m = wallSensorMode;
+        return WALL_SENSOR_PIR.equals(m) || WALL_SENSOR_BOTH.equals(m);
+    }
+
+    private boolean isPirWallTriggered(long nowMs) {
+        if (!usesPirForWalls() || sonarCenter == null) return false;
+        int pir = sonarCenter.getPirTriggeredState();
+        long lastTrig = sonarCenter.getLastPirTriggerAtMs();
+        return pir == 1 || (lastTrig > 0L && (nowMs - lastTrig) <= PIR_WALL_HOLD_MS);
+    }
+
+    public String getWallSensorMode() {
+        return wallSensorMode;
+    }
+
+    public void setWallSensorMode(String mode) {
+        String clean = normalizeWallSensorMode(mode);
+        synchronized (modeLock) {
+            if (shutdownRequested) return;
+            wallSensorMode = clean;
+            appContext.getSharedPreferences(MainActivity.PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit().putString(PREF_WALL_SENSOR_MODE, clean).apply();
+            if (sonarCenter != null) {
+                sonarCenter.setPirEnabled(usesPirForWalls());
+            }
+            if (thinkingEnabled) {
+                ensureObstacleSonarConfigured();
+            }
+            String label = WALL_SENSOR_PIR.equals(clean) ? "PIR + Camera"
+                    : (WALL_SENSOR_BOTH.equals(clean) ? "Sonar + PIR + Camera"
+                    : (WALL_SENSOR_CAMERA.equals(clean) ? "Camera Only" : "Sonar + Camera"));
+            recordThought(thinkingPhase, "action", "Wall detection sensor set to " + label + ".");
+        }
+        publishAutonomyUpdate();
+        notifyChanged();
     }
 
     public void setPolicyCenter(PolicyCenter policyCenter) {
@@ -312,19 +382,28 @@ public final class AutonomyCenter {
                 Map<String, String> q = new HashMap<>();
                 q.put("headFollow", "true");
                 q.put("walkFollow", "true");
-                q.put("fallRecover", "true");
+                // Do not block walking on FALL_NOT_READY when fall watchdog is off/unarmed.
+                q.put("fallRecover", "false");
                 q.put("headSearch", "true");
-                q.put("intervalMs", "450");
+                q.put("intervalMs", "260");
                 q.put("trackIntervalMs", "120");
+                q.put("stepDeg", "10");
+                q.put("deadband", "0.14");
+                q.put("closeCoverage", "0.14");
+                q.put("turnDb", "0.38");
+                q.put("sideDb", "0");
+                q.put("searchSteps", "2");
                 HttpServer.ApiResponse r = cameraApi.faceTrackStart(q);
                 if (r != null && r.body != null && r.body.contains("\"ok\":false")) {
                     return r.body;
                 }
+                if (faceTrackCenter != null) {
+                    try { faceTrackCenter.setInitialLookUpGaze(); } catch (Throwable ignored) {}
+                }
                 try { ledCenter.setHeadEyeLedLong(2, 7); } catch (Throwable ignored) {}
                 String gaitTag = isImprovedWalkActive() ? "3D IK gait" : "standard gait";
                 recordThought("FOLLOWING", "action",
-                        "Follow Human active (" + gaitTag + ") — locking onto people and following smoothly.");
-                xiaozhiBridge.speakAutonomyText("Follow human mode enabled. I am looking for you!");
+                        "Follow Human active (" + gaitTag + ") — looking up for faces and following smoothly.");
             } else {
                 stopHumanFollowInternal();
                 recordThought("IDLE", "action", "Follow Human paused.");
@@ -626,11 +705,6 @@ public final class AutonomyCenter {
             if (!sleepInterruptibly(2150)) return;
         }
 
-        String bootGait = isImprovedWalkActive()
-                ? "Thinking mode activated with improved walking. Let me take a look around first!"
-                : "Thinking mode activated. Let me take a look around and explore!";
-        xiaozhiBridge.speakAutonomyText(bootGait);
-
         // Awakening orientation glance before walking off
         thinkingPhase = "AWAKENING";
         moveHeadSmooth(138, 118, 420);
@@ -661,12 +735,15 @@ public final class AutonomyCenter {
             }
             long now = System.currentTimeMillis();
 
-            // 1. Smart Sonar + Camera Visual Wall & Corner Escape (with backward stepping when close/cornered)
+            // 1. User-selected Sensor (Sonar / PIR / Both / Camera-only) + Camera Visual Wall & Corner Escape
+            boolean useSonar = usesSonarForWalls();
+            boolean usePir = usesPirForWalls();
             int threshold = Math.max(30, sonarCenter.getSonarThreshold());
-            int sonarCm = sonarCenter.getSonarDistanceCm();
-            boolean sonarWall = sonarCm > 0 && sonarCm <= threshold;
+            int sonarCm = useSonar ? sonarCenter.getSonarDistanceCm() : -1;
+            boolean sonarWall = useSonar && sonarCm > 0 && sonarCm <= threshold;
+            boolean pirWall = usePir && isPirWallTriggered(now) && lastDetectedFaces == 0 && !legsDetected;
             boolean visualWall = wallDetected && consecutiveVisualWallFrames >= 2 && lastDetectedFaces == 0 && !legsDetected;
-            if (sonarWall || visualWall) {
+            if (sonarWall || pirWall || visualWall) {
                 avoidanceTurns++;
                 if (now - lastWallAt <= CORNER_WINDOW_MS) {
                     consecutiveWallHits++;
@@ -676,21 +753,31 @@ public final class AutonomyCenter {
                 lastWallAt = now;
                 consecutiveVisualWallFrames = 0;
 
-                boolean needBackup = (sonarCm > 0 && sonarCm <= CLOSE_BACKUP_SONAR_CM) || consecutiveWallHits >= 2;
+                boolean needBackup = (sonarWall && sonarCm <= CLOSE_BACKUP_SONAR_CM) || consecutiveWallHits >= 2;
                 boolean bigTurn = consecutiveWallHits >= 2;
 
                 try { walkCenter.release(); } catch (Throwable ignored) {}
                 try { ledCenter.setHeadEyeLedLong(5, 8); } catch (Throwable ignored) {}
 
+                String wallSource;
+                if (sonarWall && visualWall) {
+                    wallSource = "Sonar (" + sonarCm + " cm) + Camera wall";
+                } else if (sonarWall) {
+                    wallSource = "Sonar wall at " + sonarCm + " cm";
+                } else if (pirWall && visualWall) {
+                    wallSource = "PIR + Camera wall";
+                } else if (pirWall) {
+                    wallSource = "PIR sensor obstacle ahead";
+                } else {
+                    wallSource = "Camera wall ahead (" + Math.round(wallConfidence * 100f) + "%)";
+                }
+
                 if (needBackup) {
                     thinkingPhase = "BACKING_UP";
                     String backMsg = bigTurn
-                            ? ("Corner detected (" + (sonarCm > 0 ? sonarCm + " cm" : "visual wall") + ") — stepping back to make room.")
-                            : ("Obstacle very close (" + sonarCm + " cm) — stepping backward carefully.");
+                            ? ("Corner detected (" + wallSource + ") — stepping back to make room.")
+                            : ("Obstacle very close (" + wallSource + ") — stepping backward carefully.");
                     recordThought("BACKING_UP", "avoid", backMsg);
-                    xiaozhiBridge.speakAutonomyText(bigTurn
-                            ? "It is tight in here. Stepping back to turn around!"
-                            : "Whoa, that is close! Stepping back a bit.");
                     if (!sleepInterruptibly(520)) break;
                     if (!walkTimedStep(true, 1.0f, 1900L)) break;
                 }
@@ -699,15 +786,15 @@ public final class AutonomyCenter {
                 thinkingPhase = "AVOIDING_WALL";
                 moveHeadSmooth(150, 120, 380);
                 if (!sleepInterruptibly(430)) break;
-                int leftSonar = sonarCenter.getSonarDistanceCm();
+                int leftSonar = useSonar ? sonarCenter.getSonarDistanceCm() : -1;
                 moveHeadSmooth(90, 120, 420);
                 if (!sleepInterruptibly(460)) break;
-                int rightSonar = sonarCenter.getSonarDistanceCm();
+                int rightSonar = useSonar ? sonarCenter.getSonarDistanceCm() : -1;
                 moveHeadSmooth(WalkFollower.PAN_HOME, WalkFollower.TILT_HOME, 340);
                 if (!sleepInterruptibly(360)) break;
 
                 boolean goLeft;
-                if (leftSonar > 0 && rightSonar > 0 && Math.abs(leftSonar - rightSonar) >= 10) {
+                if (useSonar && leftSonar > 0 && rightSonar > 0 && Math.abs(leftSonar - rightSonar) >= 10) {
                     goLeft = leftSonar > rightSonar;
                 } else {
                     goLeft = turnLeftNext;
@@ -715,18 +802,12 @@ public final class AutonomyCenter {
                 }
 
                 String dirWord = goLeft ? "left" : "right";
-                String wallSource = sonarWall
-                        ? ("Wall at " + sonarCm + " cm")
-                        : ("Camera recognized wall ahead (" + Math.round(wallConfidence * 100f) + "%)");
+                String lrNote = useSonar
+                        ? (" (L:" + (leftSonar > 0 ? leftSonar + "cm" : "clear")
+                        + " / R:" + (rightSonar > 0 ? rightSonar + "cm" : "clear") + ")")
+                        : "";
                 recordThought("AVOIDING_WALL", "avoid",
-                        wallSource + " — turning " + (bigTurn ? "wide " : "") + dirWord
-                                + " (L:" + (leftSonar > 0 ? leftSonar + "cm" : "clear")
-                                + " / R:" + (rightSonar > 0 ? rightSonar + "cm" : "clear") + ").");
-                if (!needBackup) {
-                    xiaozhiBridge.speakAutonomyText(sonarWall
-                            ? ("Wall ahead. Turning " + dirWord + " to go around it.")
-                            : ("My camera spotted a wall ahead. Turning " + dirWord + "."));
-                }
+                        wallSource + " — turning " + (bigTurn ? "wide " : "") + dirWord + lrNote + ".");
 
                 String turnAct = bigTurn
                         ? (goLeft ? WalkFollower.DEFAULT_WALK_LEFT_BIG : WalkFollower.DEFAULT_WALK_RIGHT_BIG)
@@ -795,13 +876,12 @@ public final class AutonomyCenter {
             try { walkCenter.hold(Math.max(1.0f, walkSpd), false); } catch (Throwable ignored) {}
             try { ledCenter.setHeadEyeLedLong(6, 7); } catch (Throwable ignored) {}
 
-            // 5. Reflective consciousness monologue while walking
+            // 5. Reflective consciousness monologue while walking (logged silently; no TTS voice)
             if (now - lastTalkAt >= WALK_TALK_INTERVAL_MS) {
                 lastTalkAt = now;
                 thinkingPhase = "REFLECTING";
                 String remark = buildLiveReflection(sonarCm);
                 recordThought("REFLECTING", "reflect", remark);
-                xiaozhiBridge.speakAutonomyText(remark);
                 thinkingPhase = "WALKING";
             }
 
@@ -945,14 +1025,51 @@ public final class AutonomyCenter {
     private void identifyAndGreetPerson(byte[] jpeg, String sourceTag, boolean triggerGreet, boolean forceGreet) {
         if (jpeg == null || jpeg.length == 0) return;
 
-        // 1) Fast local signature match against KnownPeopleStore
+        // 0) Always detect faces on THIS frame first so face box coordinates are never stale!
+        int facesInFrame = detectPassiveFacesAndBox(jpeg);
+        boolean tiltedForManualScan = false;
+        if ("manual_face".equals(sourceTag) && facesInFrame == 0
+                && !headTiltedUp && !servosSlackened && !isRobotBusyWithMotion()) {
+            // Alpha2 is 43 cm tall — tilt head UP to check for a standing human's face!
+            tiltedForManualScan = true;
+            moveHeadSmooth(WalkFollower.PAN_HOME, TILT_LOOK_UP_DEG, 320);
+            if (sleepInterruptibly(560)) {
+                byte[] upJpeg = captureBestEffortJpeg();
+                if (upJpeg != null && upJpeg.length > 0) {
+                    int upFaces = detectPassiveFacesAndBox(upJpeg);
+                    if (upFaces > 0) {
+                        jpeg = upJpeg;
+                        facesInFrame = upFaces;
+                    }
+                }
+            }
+        }
+        if (facesInFrame > 0) {
+            lastDetectedFaces = facesInFrame;
+            lastFaceDetectedAtMs = System.currentTimeMillis();
+            detectedScene = "person";
+            markInteresting();
+        }
+
+        // Always update thumbnail locally so Recognize Human preview works even when cloud AI is offline
+        String localThumbB64 = "";
+        try {
+            byte[] thumbJpeg = XiaozhiBridge.resizeJpegMaxEdge(jpeg, 200, 68);
+            if (thumbJpeg != null && thumbJpeg.length > 0) {
+                localThumbB64 = android.util.Base64.encodeToString(thumbJpeg, android.util.Base64.NO_WRAP);
+                lastFaceThumbB64 = localThumbB64;
+            }
+        } catch (Throwable ignored) {}
+
+        // 1) Fast on-device local signature match against KnownPeopleStore
         float[] querySig = CameraPerception.extractFaceSignature(
                 jpeg, lastFaceBoxX, lastFaceBoxY, lastFaceBoxW, lastFaceBoxH);
         KnownPeopleStore.MatchResult localMatch = knownPeopleStore.matchSignature(querySig);
         String localCandidate = (localMatch != null && localMatch.score >= KnownPeopleStore.LOCAL_MATCH_THRESHOLD)
                 ? localMatch.profile.name : "";
+        int localMatchPct = localMatch != null ? Math.round(localMatch.score * 100f) : 0;
 
-        // 2) Build roster-aware AI Vision prompt
+        // 2) Build roster-aware AI Vision prompt (enrichment when Xiaozhi Cloud Vision is online)
         String roster = knownPeopleStore.formatRosterForPrompt();
         StringBuilder q = new StringBuilder();
         q.append("Look carefully at the camera image from Alpha2 robot. ");
@@ -1003,14 +1120,14 @@ public final class AutonomyCenter {
             }
         }
 
-        // Fall back to confident local signature match if AI Vision didn't name them or is offline
-        if (resolvedName.isEmpty() && !localCandidate.isEmpty()) {
+        // Fall back to confident on-device local signature match if AI Vision didn't name them or is offline
+        if (resolvedName.isEmpty() && !localCandidate.isEmpty() && (facesInFrame > 0 || aiSawPerson || "manual_face".equals(sourceTag))) {
             resolvedName = localCandidate;
             aiSawPerson = true;
         }
 
         // If AI Vision saw only legs (not face yet), tilt head UP and grab one follow-up frame!
-        if (aiSawLegs && !aiSawPerson && lookUpOnLegsEnabled && !headTiltedUp
+        if (aiSawLegs && !aiSawPerson && facesInFrame == 0 && lookUpOnLegsEnabled && !headTiltedUp
                 && !"leg_lookup_retry".equals(sourceTag)) {
             legsDetected = true;
             detectedScene = "legs";
@@ -1034,40 +1151,51 @@ public final class AutonomyCenter {
             detectedScene = "person";
             consciousnessEngine.onNovelObservation(System.currentTimeMillis(), cleanDesc, resolvedName);
             String identityLine = cleanDesc.isEmpty()
-                    ? ("Recognized " + resolvedName + " (local camera match)")
+                    ? ("Recognized " + resolvedName + " (local match · " + localMatchPct + "%)")
                     : (resolvedName + " — " + cleanDesc);
             lastFaceIdentity = identityLine;
             rememberObservation("Saw " + resolvedName);
             if (triggerGreet && canGreetNow(resolvedName, System.currentTimeMillis(), forceGreet)) {
                 boolean sentLive = xiaozhiBridge.notifyPersonSeenAndGreet(resolvedName, cleanDesc, cleanDesc);
                 recordThought(thinkingPhase, "face", sentLive
-                        ? ("Saw " + resolvedName + " -> told Xiaozhi to greet " + resolvedName + "!")
-                        : ("Saw " + resolvedName + " -> greeted aloud (Xiaozhi offline)."));
+                        ? ("Saw " + resolvedName + " -> notified Xiaozhi!")
+                        : ("Recognized " + resolvedName + " (on-device)."));
             } else {
                 recordThought(thinkingPhase, "face", "Recognized: " + identityLine);
             }
-        } else if (aiSawPerson || lastDetectedFaces > 0 || !cleanDesc.isEmpty()) {
+        } else if (aiSawPerson || facesInFrame > 0) {
             String identityLine = !cleanDesc.isEmpty()
                     ? cleanDesc
-                    : (!res.error.isEmpty() ? res.error : "Person detected in camera view");
+                    : ("Human detected (" + Math.max(1, facesInFrame)
+                    + (facesInFrame == 1 ? " face" : " faces")
+                    + ") — tap Remember to save name");
             lastFaceIdentity = identityLine;
             detectedScene = "person";
             rememberObservation("Person: " + identityLine);
-            if (triggerGreet && (aiSawPerson || lastDetectedFaces > 0)
-                    && canGreetNow("__visitor__", System.currentTimeMillis(), forceGreet)) {
+            if (triggerGreet && canGreetNow("__visitor__", System.currentTimeMillis(), forceGreet)) {
                 boolean sentLive = xiaozhiBridge.notifyPersonSeenAndGreet("", cleanDesc, cleanDesc);
                 recordThought(thinkingPhase, "face", sentLive
-                        ? "Saw a person -> told Xiaozhi to greet them!"
-                        : "Saw a person -> greeted aloud (Xiaozhi offline).");
+                        ? "Saw a person -> notified Xiaozhi!"
+                        : ("Human detected (" + Math.max(1, facesInFrame) + " face on-device)."));
             } else {
                 recordThought(thinkingPhase, "face", "Face ID: " + identityLine);
             }
-        } else if (!res.error.isEmpty()) {
-            lastFaceIdentity = res.error;
-            recordThought(thinkingPhase, "warn", res.error);
+        } else if (!cleanDesc.isEmpty()) {
+            lastFaceIdentity = cleanDesc;
+            recordThought(thinkingPhase, "face", "Scan: " + cleanDesc);
+        } else {
+            lastFaceIdentity = knownPeopleStore.count() > 0
+                    ? "No person in view (checked on-device)"
+                    : "No face in view — face camera and tap Remember to enroll";
+            recordThought(thinkingPhase, "face", lastFaceIdentity);
         }
 
-        publishFaceRecogEvent(res);
+        if (tiltedForManualScan && !thinkingEnabled && !isFollowHumanEnabled()) {
+            moveHeadSmooth(WalkFollower.PAN_HOME, WalkFollower.TILT_HOME, 360);
+            headLookUpUntilMs = 0L;
+        }
+
+        publishFaceRecogEvent(res, lastFaceIdentity, !localThumbB64.isEmpty() ? localThumbB64 : res.thumbBase64);
         publishAutonomyUpdate();
         notifyChanged();
     }
@@ -1146,8 +1274,6 @@ public final class AutonomyCenter {
                 }
                 if (canGreetNow(recognized, System.currentTimeMillis(), false)) {
                     xiaozhiBridge.notifyPersonSeenAndGreet(recognized, spoken, spoken);
-                } else if (speakNow) {
-                    xiaozhiBridge.speakAutonomyText(spoken);
                 }
             } else if (tags.legsSeen && lookUpOnLegsEnabled) {
                 // Camera saw a person's legs during inspection -> tilt head UP to see face!
@@ -1162,8 +1288,6 @@ public final class AutonomyCenter {
                         identifyAndGreetPerson(upJpeg, "inspect_leg_lookup", true, false);
                     }
                 }
-            } else if (speakNow) {
-                xiaozhiBridge.speakAutonomyText(spoken);
             }
 
             if (executeNav) {
@@ -1173,12 +1297,6 @@ public final class AutonomyCenter {
             boringInspectStreak++;
             String err = (res != null && !res.error.isEmpty()) ? res.error : "AI vision unavailable";
             recordThought(thinkingPhase, "warn", err);
-            if (speakNow) {
-                String fallback = sonarCm > 0
-                        ? ("I scanned ahead—nearest object is about " + sonarCm + " centimeters away. Continuing my walk.")
-                        : "I looked carefully around the area. Continuing my exploration.";
-                xiaozhiBridge.speakAutonomyText(fallback);
-            }
         }
     }
 
@@ -1196,8 +1314,6 @@ public final class AutonomyCenter {
             thinkingPhase = "BORED_RESTING";
             recordThought("BORED_RESTING", "action",
                     "Getting bored with nothing new around — crouching down smoothly and loosening all servos to rest.");
-            xiaozhiBridge.speakAutonomyText(
-                    "It is pretty quiet around here. I am getting bored, so I will crouch down and relax all my servos.");
             try { ledCenter.setHeadEyeLedLong(1, 2); } catch (Throwable ignored) {}
             if (!sleepInterruptibly(560) || servosSlackened) return;
 
@@ -1260,7 +1376,6 @@ public final class AutonomyCenter {
             inspectSceneWithPerception(jpeg, "thinking_mode", true, true);
         } else {
             recordThought("INSPECTING_ITEM", "warn", "Camera frame unavailable during inspection.");
-            xiaozhiBridge.speakAutonomyText("I looked around carefully and am continuing my walk.");
         }
         if (!headTiltedUp || System.currentTimeMillis() >= headLookUpUntilMs) {
             moveHeadSmooth(WalkFollower.PAN_HOME, WalkFollower.TILT_HOME, 360);
@@ -1313,6 +1428,7 @@ public final class AutonomyCenter {
 
     private void runFaceRecognitionLoop() {
         long lastCamRetryAt = 0L;
+        long lastLocalMatchAt = 0L;
         boolean pendingFaceAfterLegLookUp = false;
         if (lastFaceRecogAtMs <= 0L) {
             // Take first periodic snapshot ~8s after startup, then strictly every 30 seconds
@@ -1321,7 +1437,9 @@ public final class AutonomyCenter {
         while ((faceRecogEnabled || livingIdleEnabled) && !shutdownRequested && !Thread.currentThread().isInterrupted()) {
             long now = System.currentTimeMillis();
             int faces = 0;
-            int sonarCm = sonarCenter != null ? sonarCenter.getSonarDistanceCm() : -1;
+            byte[] latestJpeg = null;
+            int rawSonarCm = sonarCenter != null ? sonarCenter.getSonarDistanceCm() : -1;
+            int sonarCm = usesSonarForWalls() ? rawSonarCm : -1;
             int sonarTh = sonarCenter != null ? sonarCenter.getSonarThreshold() : DEFAULT_AVOID_SONAR_CM;
 
             // Feed real-time sonar & voice sensory streams into ConsciousnessEngine
@@ -1332,18 +1450,29 @@ public final class AutonomyCenter {
 
             if (faceTrackCenter != null && faceTrackCenter.isRunning()) {
                 faces = faceTrackCenter.getLastFaces();
+                if (faces > 0) {
+                    lastFaceBoxX = faceTrackCenter.getLastFx();
+                    lastFaceBoxY = faceTrackCenter.getLastFy();
+                    lastFaceBoxW = faceTrackCenter.getLastFw();
+                    lastFaceBoxH = faceTrackCenter.getLastFh();
+                }
                 legsDetected = faceTrackCenter.isLastLegsDetected();
                 wallDetected = faceTrackCenter.isLastWallDetected();
                 detectedScene = faceTrackCenter.getLastSceneLabel();
                 if (legsDetected) lastLegsDetectedAtMs = now;
+                CameraController.Frame f = cameraController.getLastFrame();
+                if (f != null && f.jpeg != null && f.jpeg.length > 0) {
+                    latestJpeg = f.jpeg;
+                }
             } else {
                 if (!cameraController.isStreaming() && hasCameraPermission()
-                        && (now - lastCamRetryAt >= 12_000L)) {
+                        && (now - lastCamRetryAt >= 3_000L)) {
                     lastCamRetryAt = now;
                     try { cameraController.start(2500); } catch (Throwable ignored) {}
                 }
                 CameraController.Frame f = cameraController.getLastFrame();
                 if (f != null && f.jpeg != null && f.jpeg.length > 0) {
+                    latestJpeg = f.jpeg;
                     faces = analyzePassiveFrame(f.jpeg, sonarCm, sonarTh, now);
                 }
             }
@@ -1361,6 +1490,11 @@ public final class AutonomyCenter {
                 lastFaceDetectedAtMs = now;
                 markInteresting();
                 detectedScene = "person";
+                // Instant on-device recognition against KnownPeopleStore (no 30s wait or cloud required!)
+                if (faceRecogEnabled && latestJpeg != null && (now - lastLocalMatchAt >= LOCAL_FACE_MATCH_INTERVAL_MS)) {
+                    lastLocalMatchAt = now;
+                    runFastLocalFaceMatch(latestJpeg);
+                }
                 if (lastFaceBoxX >= 0f && lastFaceBoxY >= 0f) {
                     consciousnessEngine.onFaceObserved(now, lastFaceBoxX, lastFaceBoxY,
                             lastFaceBoxW, lastRecognizedPersonName);
@@ -1368,7 +1502,7 @@ public final class AutonomyCenter {
                 if (faceRecogEnabled && (due30s || pendingFaceAfterLegLookUp)) {
                     pendingFaceAfterLegLookUp = false;
                     lastFaceRecogAtMs = now;
-                    byte[] jpeg = captureBestEffortJpeg();
+                    byte[] jpeg = latestJpeg != null ? latestJpeg : captureBestEffortJpeg();
                     if (jpeg != null) {
                         identifyAndGreetPerson(jpeg, "face_recognition", true, false);
                     }
@@ -1430,6 +1564,46 @@ public final class AutonomyCenter {
             }
             if (!sleepInterruptibly(loopSleepMs)) break;
         }
+    }
+
+    /** Fast local on-device face recognition against enrolled KnownPeopleStore (no cloud latency). */
+    private void runFastLocalFaceMatch(byte[] jpeg) {
+        try {
+            float[] sig = CameraPerception.extractFaceSignature(
+                    jpeg, lastFaceBoxX, lastFaceBoxY, lastFaceBoxW, lastFaceBoxH);
+            KnownPeopleStore.MatchResult match = knownPeopleStore.matchSignature(sig);
+            if (match != null && match.score >= KnownPeopleStore.LOCAL_MATCH_THRESHOLD) {
+                String name = match.profile.name;
+                int pct = Math.round(match.score * 100f);
+                boolean newlyRecognized = !name.equalsIgnoreCase(lastRecognizedPersonName);
+                lastRecognizedPersonName = name;
+                knownPeopleStore.markSeen(name);
+                lastFaceIdentity = "Recognized " + name + " (local match · " + pct + "%)";
+                try {
+                    byte[] thumbJpeg = XiaozhiBridge.resizeJpegMaxEdge(jpeg, 180, 66);
+                    if (thumbJpeg != null && thumbJpeg.length > 0) {
+                        lastFaceThumbB64 = android.util.Base64.encodeToString(thumbJpeg, android.util.Base64.NO_WRAP);
+                    }
+                } catch (Throwable ignored) {}
+                if (newlyRecognized) {
+                    recordThought(thinkingPhase, "face", lastFaceIdentity);
+                }
+                publishAutonomyUpdate();
+                notifyChanged();
+            } else if (lastFaceIdentity == null || lastFaceIdentity.startsWith("Watching for faces")
+                    || lastFaceIdentity.startsWith("No ")) {
+                lastFaceIdentity = "Human detected (" + Math.max(1, lastDetectedFaces)
+                        + (lastDetectedFaces == 1 ? " face" : " faces") + ") — tap Remember to save name";
+                try {
+                    byte[] thumbJpeg = XiaozhiBridge.resizeJpegMaxEdge(jpeg, 180, 66);
+                    if (thumbJpeg != null && thumbJpeg.length > 0) {
+                        lastFaceThumbB64 = android.util.Base64.encodeToString(thumbJpeg, android.util.Base64.NO_WRAP);
+                    }
+                } catch (Throwable ignored) {}
+                publishAutonomyUpdate();
+                notifyChanged();
+            }
+        } catch (Throwable ignored) {}
     }
 
     /**
@@ -1732,7 +1906,7 @@ public final class AutonomyCenter {
         float bestScore = -1f;
         for (int i = 0; i < count; i++) {
             FaceDetector.Face f = out[i];
-            if (f != null && f.confidence() >= 0.25f) {
+            if (f != null && f.confidence() >= 0.18f) {
                 valid++;
                 float sc = f.eyesDistance() * (0.5f + f.confidence());
                 if (sc > bestScore) {
@@ -1761,7 +1935,9 @@ public final class AutonomyCenter {
 
     private void ensureObstacleSonarConfigured() {
         try {
-            if (sonarCenter.getSonarThreshold() < DEFAULT_AVOID_SONAR_CM) {
+            if (sonarCenter == null) return;
+            sonarCenter.setPirEnabled(usesPirForWalls());
+            if (usesSonarForWalls() && sonarCenter.getSonarThreshold() < DEFAULT_AVOID_SONAR_CM) {
                 sonarCenter.applySonarThreshold(DEFAULT_AVOID_SONAR_CM);
                 HardwareDirectManager.get(appContext).chest().configureSonar(DEFAULT_AVOID_SONAR_CM);
             }
@@ -1818,14 +1994,19 @@ public final class AutonomyCenter {
     }
 
     private void publishFaceRecogEvent(XiaozhiBridge.VisionAnalysisResult res) {
+        publishFaceRecogEvent(res, res != null ? (res.ok ? res.text : res.error) : lastFaceIdentity,
+                res != null ? res.thumbBase64 : lastFaceThumbB64);
+    }
+
+    private void publishFaceRecogEvent(XiaozhiBridge.VisionAnalysisResult res, String identityText, String thumbB64) {
         try {
             JSONObject ev = new JSONObject();
-            ev.put("ok", res.ok);
+            ev.put("ok", (res != null && res.ok) || lastDetectedFaces > 0 || !lastRecognizedPersonName.isEmpty());
             ev.put("faces", lastDetectedFaces);
-            ev.put("identity", res.ok ? res.text : res.error);
-            ev.put("thumbBase64", res.thumbBase64 != null ? res.thumbBase64 : "");
+            ev.put("identity", identityText != null ? identityText : "");
+            ev.put("thumbBase64", thumbB64 != null ? thumbB64 : "");
             ev.put("count", faceScansSent.get());
-            ev.put("timestampMs", res.timestampMs);
+            ev.put("timestampMs", res != null ? res.timestampMs : System.currentTimeMillis());
             EventBus.get().publish("face_recognition", ev.toString());
         } catch (Throwable ignored) {}
     }
@@ -1922,6 +2103,9 @@ public final class AutonomyCenter {
             o.put("lastAiAtMs", xiaozhiBridge.getLastAiVisionAtMs());
             o.put("sonarCm", sonarCenter.getSonarDistanceCm());
             o.put("sonarThresholdCm", sonarCenter.getSonarThreshold());
+            o.put("wallSensorMode", wallSensorMode);
+            o.put("pirState", sonarCenter.getPirTriggeredState());
+            o.put("pirEnabled", sonarCenter.isPirEnabled());
             return o.toString();
         } catch (Exception e) {
             return "{\"ok\":false,\"error\":\"" + JsonUtil.esc(e.getMessage()) + "\"}";
@@ -1969,6 +2153,13 @@ public final class AutonomyCenter {
         return statusResponse();
     }
 
+    public HttpServer.ApiResponse wallSensorSetResponse(Map<String, String> query) {
+        String mode = ApiValidator.requireEnum(query, "mode",
+                new String[]{WALL_SENSOR_SONAR, WALL_SENSOR_PIR, WALL_SENSOR_BOTH, WALL_SENSOR_CAMERA});
+        setWallSensorMode(mode);
+        return statusResponse();
+    }
+
     public HttpServer.ApiResponse photoAiSetResponse(Map<String, String> query) {
         boolean enabled = ApiValidator.requireBoolean(query, "enabled");
         xiaozhiBridge.getConfig().setAutoAnalyzePhotosEnabled(enabled);
@@ -2004,17 +2195,27 @@ public final class AutonomyCenter {
         String cleanName = name.trim();
         String note = query != null && query.get("note") != null ? query.get("note").trim() : "";
 
-        // If camera is currently seeing legs, tilt head up briefly before snapping enrollment portrait
+        byte[] jpeg = captureBestEffortJpeg();
+        int enrollFaces = (jpeg != null && jpeg.length > 0) ? detectPassiveFacesAndBox(jpeg) : 0;
+
+        // If no face is visible at level angle, tilt head UP toward standing human face height and capture!
         boolean tiltedForEnroll = false;
-        if (lookUpOnLegsEnabled && legsDetected && lastDetectedFaces == 0
-                && !servosSlackened && !isRobotBusyWithMotion()) {
+        if (enrollFaces == 0 && !servosSlackened && !isRobotBusyWithMotion()) {
             tiltedForEnroll = true;
             moveHeadSmooth(WalkFollower.PAN_HOME, TILT_LOOK_UP_DEG, 320);
             headLookUpUntilMs = System.currentTimeMillis() + LEG_LOOKUP_HOLD_MS;
-            sleepInterruptibly(500);
+            if (sleepInterruptibly(560)) {
+                byte[] upJpeg = captureBestEffortJpeg();
+                if (upJpeg != null && upJpeg.length > 0) {
+                    int upFaces = detectPassiveFacesAndBox(upJpeg);
+                    if (upFaces > 0 || jpeg == null || jpeg.length == 0) {
+                        jpeg = upJpeg;
+                        enrollFaces = upFaces;
+                    }
+                }
+            }
         }
 
-        byte[] jpeg = captureBestEffortJpeg();
         String thumbB64 = "";
         float[] sig = null;
         if (jpeg != null && jpeg.length > 0) {
@@ -2023,6 +2224,7 @@ public final class AutonomyCenter {
                     jpeg, lastFaceBoxX, lastFaceBoxY, lastFaceBoxW, lastFaceBoxH);
             byte[] thumbJpeg = XiaozhiBridge.resizeJpegMaxEdge(jpeg, 140, 68);
             thumbB64 = android.util.Base64.encodeToString(thumbJpeg, android.util.Base64.NO_WRAP);
+            lastFaceThumbB64 = thumbB64;
         }
         if (tiltedForEnroll && !thinkingEnabled && !isFollowHumanEnabled()) {
             moveHeadSmooth(WalkFollower.PAN_HOME, WalkFollower.TILT_HOME, 360);
@@ -2034,6 +2236,8 @@ public final class AutonomyCenter {
         if (saved == null) {
             return HttpServer.ApiResponse.error("failed to save person");
         }
+        lastRecognizedPersonName = saved.name;
+        lastFaceIdentity = "Remembered " + saved.name + (enrollFaces > 0 ? " (face locked)" : " (portrait saved)");
         recordThought(thinkingPhase, "face", "Remembered person: " + saved.name
                 + (saved.note.isEmpty() ? "" : (" (" + saved.note + ")")));
 
@@ -2088,7 +2292,7 @@ public final class AutonomyCenter {
                 String label = (personName == null || personName.isEmpty()) ? "person" : personName;
                 recordThought(thinkingPhase, "face", sentLive
                         ? ("Told Xiaozhi: I see " + label + " — please greet them!")
-                        : ("Greeted " + label + " aloud (Xiaozhi offline)."));
+                        : ("Noted " + label + " (Xiaozhi offline; local TTS disabled)."));
                 publishAutonomyUpdate();
                 notifyChanged();
             }

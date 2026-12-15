@@ -533,9 +533,8 @@ public final class FaceTrackCenter {
                 if (lookUpOnLegs && pa.legsDetected
                         && (consecutiveLegsFrames >= 2 || pa.legsConfidence >= 0.72f)) {
                     follower.tiltHeadUpForLegs(pa.legsCenterX, headFollow, timeMs);
-                } else {
-                    follower.update(false, 0f, 0f, 0f, headFollow, deadband, stepDeg, timeMs);
                 }
+                follower.update(false, 0f, 0f, 0f, headFollow, deadband, stepDeg, timeMs);
                 return;
             }
             consecutiveLegsFrames = 0;
@@ -686,6 +685,11 @@ public final class FaceTrackCenter {
         return lastFaces;
     }
 
+    public float getLastFx() { return lastFx; }
+    public float getLastFy() { return lastFy; }
+    public float getLastFw() { return lastFw; }
+    public float getLastFh() { return lastFh; }
+
     public float getLastConfidence() {
         return lastConfidence;
     }
@@ -704,6 +708,11 @@ public final class FaceTrackCenter {
 
     public void setLookUpOnLegs(boolean enabled) {
         this.lookUpOnLegs = enabled;
+    }
+
+    /** Gently tilts head upward toward standing human face height when Follow Human activates. */
+    public void setInitialLookUpGaze() {
+        follower.setInitialGaze(PAN_HOME, TILT_MIN + 4, 340);
     }
 
     public boolean isWalkFollowEnabled() {

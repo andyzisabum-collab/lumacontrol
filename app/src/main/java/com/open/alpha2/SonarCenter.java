@@ -24,17 +24,21 @@ public final class SonarCenter {
         this.appContext = context.getApplicationContext();
         this.ledCenter = ledCenter;
         // PIR 預設關：硬件開關胸口讀不回，開機前可能留住上次開的態——主動送一次關
-        // （等 chest ready，最多試 10 秒；失敗只是記下，不阻開機）。
+        // （等 chest ready，最多試 10 秒；若已被用戶牆壁偵測設定覆寫則跳過）。
         try {
             new Thread(new Runnable() {
                 @Override
                 public void run() {
                     for (int i = 0; i < 10; i++) {
+                        if (pirExplicitlyConfigured) return;
                         try {
-                            if (directChestReady()
-                                    && HardwareDirectManager.get(appContext).chest()
-                                            .setPirEnabled(false)) {
-                                return;
+                            if (directChestReady()) {
+                                if (pirExplicitlyConfigured) return;
+                                if (HardwareDirectManager.get(appContext).chest()
+                                        .setPirEnabled(false)) {
+                                    pirEnabled = false;
+                                    return;
+                                }
                             }
                         } catch (Throwable t) {
                             android.util.Log.w("SonarCenter", "boot PIR off failed", t);
@@ -81,6 +85,9 @@ public final class SonarCenter {
     // 的是 EXIT (沒人), 1 = 上次收到的是 ENTER (有人) - 用 int 不用 boolean 來
     // 保留「未有數據」這個第三種狀態, 和 lastSonarDistanceCm 用 -1 的原因一樣。
     private volatile int lastPirTriggeredState = -1;
+    private volatile boolean pirEnabled = false;
+    private volatile boolean pirExplicitlyConfigured = false;
+    private volatile long lastPirTriggerAtMs = 0L;
 
     /** XiaozhiBridge.HostState／static 縫轉交用：讀 threshold。 */
     public int getSonarThreshold() { return sonarThresholdCm; }
@@ -99,6 +106,45 @@ public final class SonarCenter {
 
     /** XiaozhiBridge.HostState 轉交用：讀最新 PIR 狀態（-1＝未收過事件）。 */
     public int getPirTriggeredState() { return lastPirTriggeredState; }
+
+    public boolean isPirEnabled() { return pirEnabled; }
+
+    public long getLastPirTriggerAtMs() { return lastPirTriggerAtMs; }
+
+    /** Enables or disables the chest PIR sensor (used when user selects PIR wall detection). */
+    public boolean setPirEnabled(final boolean enabled) {
+        pirExplicitlyConfigured = true;
+        pirEnabled = enabled;
+        if (!enabled) {
+            lastPirTriggeredState = 0;
+        }
+        try {
+            if (directChestReady()) {
+                return HardwareDirectManager.get(appContext).chest().setPirEnabled(enabled);
+            }
+        } catch (Throwable ignored) {}
+        // Chest may still be initializing right after boot; retry briefly in background.
+        try {
+            new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    for (int i = 0; i < 8; i++) {
+                        if (pirEnabled != enabled) return;
+                        try {
+                            if (directChestReady()
+                                    && HardwareDirectManager.get(appContext).chest().setPirEnabled(enabled)) {
+                                return;
+                            }
+                        } catch (Throwable ignored) {
+                            return;
+                        }
+                        try { Thread.sleep(600); } catch (InterruptedException e) { return; }
+                    }
+                }
+            }, "PirApplyMode").start();
+        } catch (Throwable ignored) {}
+        return false;
+    }
 
     /** RobotEventReceiver 收到 SONAR_DISTANCE_ACTION 之後的入口, 負責將
      *  distanceCm/triggered 接到 applyObstacleIndicator() (5-mic + mouth LED
@@ -126,6 +172,9 @@ public final class SonarCenter {
      *  最輕的 field 寫入, 任何要送 WebSocket 訊息的耗時邏輯都必須包多一層獨立
      *  thread 才可以做 (見下面 new Thread(...).start())。 */
     public void onPirStateReceived(final boolean triggered) {
+        if (triggered) {
+            lastPirTriggerAtMs = System.currentTimeMillis();
+        }
         int newState = triggered ? 1 : 0;
         if (newState == lastPirTriggeredState) {
             return; // 狀態沒變, 不重複推播 (和 sonar 的 dedup pattern 一致)
@@ -257,6 +306,8 @@ public final class SonarCenter {
             return McpResult.err("enabled is required");
         }
         boolean enabled = arguments.optBoolean("enabled");
+        pirExplicitlyConfigured = true;
+        pirEnabled = enabled;
         // pure-direct: 經 /dev/ttyS1 直發 cmd 72。
         boolean sent = HardwareDirectManager.get(appContext).chest().setPirEnabled(enabled);
         UbxErrorCode.API_ERROR_CODE code = MainActivity.directCode(sent);

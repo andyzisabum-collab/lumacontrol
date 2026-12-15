@@ -314,7 +314,7 @@ public final class WalkFollower {
 
     // ───────────────────────── 生命週期 ─────────────────────────
 
-    /** Center.start：決策狀態清零；頭位置估計由現時命令值起步。 */
+    /** Center.start：決策狀態清零；頭位置估計由現時實際頭位起步。 */
     public void onStart() {
         active = true;
         prevFall = ColorTrackPlanner.FALL_OK;
@@ -322,10 +322,41 @@ public final class WalkFollower {
         lastDecision = "";
         walkStateNow = ColorTrackPlanner.WALK_NONE;
         walkingNow = false;
+        if (ubxApi != null) {
+            try {
+                int[] pose = ubxApi.currentPose20();
+                if (pose != null && pose.length >= 20) {
+                    curPan = clamp(pose[PAN_ID - 1], PAN_MIN, PAN_MAX);
+                    curTilt = clamp(pose[TILT_ID - 1], TILT_MIN, TILT_MAX);
+                }
+            } catch (Throwable ignored) {}
+        }
         panFrom = curPan;
         panSentMs = 0;
         lastWalk = "";
         syncFallHold();
+    }
+
+    /** Moves head to an initial search angle (e.g. tilted slightly UP toward standing humans) and syncs state. */
+    public void setInitialGaze(int pan, int tilt, int moveMs) {
+        synchronized (updateLock) {
+            int p = clamp(pan, PAN_MIN, PAN_MAX);
+            int t = clamp(tilt, TILT_MIN, TILT_MAX);
+            long nowMs = System.currentTimeMillis();
+            if (ubxApi != null) {
+                try {
+                    ubxApi.servoSendOneCode(PAN_ID, p, Math.max(180, moveMs));
+                    ubxApi.servoSendOneCode(TILT_ID, t, Math.max(180, moveMs));
+                } catch (Throwable ignored) {}
+            }
+            commandPan(p, Math.max(180, moveMs), nowMs);
+            curTilt = t;
+            lastServoSendMs = nowMs;
+            WalkCenter wc = walkCenter;
+            if (wc != null && wc.isImprovedWalking()) {
+                try { wc.setGazeOffset(curPan - PAN_HOME, curTilt - TILT_HOME); } catch (Throwable ignored) {}
+            }
+        }
     }
 
     /**
@@ -353,6 +384,7 @@ public final class WalkFollower {
             WalkCenter wc = walkCenter;
             ActionDirect ad = actionDirect;
             try {
+                if (wc != null) wc.setGazeOffset(0.0, 0.0);
                 if (wc != null && wc.isWalking()) {
                     wc.release();
                 } else if (ad != null && ad.isPlaying()) {
@@ -373,6 +405,10 @@ public final class WalkFollower {
         FallMonitor fm = fallMonitor;
         boolean down = fallRecover && fm != null && fm.fallLevel() == ColorTrackPlanner.FALL_DOWN;
         if (wasFollow && !down) releaseGaitIfWalking();
+        WalkCenter wc = walkCenter;
+        if (wc != null) {
+            try { wc.setGazeOffset(0.0, 0.0); } catch (Throwable ignored) {}
+        }
         syncFallHold();
     }
 
@@ -474,6 +510,10 @@ public final class WalkFollower {
                 if (wc == null) return false;
                 boolean back = ColorTrackPlanner.HOLD_BACK.equals(t);
                 boolean was = wc.isWalking(back);
+                boolean improved = wc.isImprovedWalking();
+                if (improved) {
+                    wc.setGazeOffset(curPan - PAN_HOME, curTilt - TILT_HOME);
+                }
                 if (!wc.hold(cmd.speed, back)) {
                     Log.w(TAG, "gait hold failed: " + wc.lastError());
                     return false;
@@ -481,7 +521,10 @@ public final class WalkFollower {
                 if (was) return false;
                 lastWalk = back ? "walk:back" : "walk:fwd";
                 walkMoves++;
-                pullHeadHome(nowMs);
+                // ImprovedGaitWalker preserves live head gaze via setGazeOffset; only legacy gait pulls head home.
+                if (!improved) {
+                    pullHeadHome(nowMs);
+                }
                 return true;
             }
             String file = fileFor(t);
@@ -555,8 +598,10 @@ public final class WalkFollower {
         // 起身動作（BackStand／FrontStand）每格都命令頭去 home：回正常那刻當頭已經在 home。
         if (prevFall == ColorTrackPlanner.FALL_DOWN && !down) pullHeadHome(nowMs);
         prevFall = fall;
-        // 行路跟正在播任何動作／步態／跌低的時候不發頭舵機：每格都命令頭去 home，cmd05 與它搶會打架。
-        final boolean headBusy = follow && (anyPlaying || walking || down);
+        final boolean improvedWalking = walking && wc != null && wc.isImprovedWalking();
+        // Legacy .ubx / non-improved gait pulls head to home so don't fight it;
+        // ImprovedGaitWalker accepts live gaze offset while walking so head can keep tracking!
+        final boolean headBusy = follow && (otherPlaying || (walking && !improvedWalking) || down);
         walkStateNow = walkState;
         walkingNow = walkState == ColorTrackPlanner.WALK_FWD || walkState == ColorTrackPlanner.WALK_BACK;
 
@@ -584,21 +629,30 @@ public final class WalkFollower {
                 if (dy < 0) delta = -delta;
                 newTilt = clamp(curTilt + delta, TILT_MIN, TILT_MAX);
             }
-            // 只有角度真變＋同上次發送隔夠 SERVO_MIN_GAP_MS 先發舵機（與 FaceTrackCenter 一致）。
-            if (!headBusy && servoDue && newPan != curPan) {
-                if (ubxApi != null
-                        && ubxApi.servoSendOneCode(PAN_ID, newPan, timeMs)
-                        == UbxErrorCode.API_ERROR_CODE.API_ERROR_SUCCEED) {
-                    commandPan(newPan, timeMs, nowMs);
+            if (improvedWalking && !headBusy) {
+                if (newPan != curPan || newTilt != curTilt) {
+                    if (newPan != curPan) commandPan(newPan, 180, nowMs);
+                    curTilt = newTilt;
+                    try { wc.setGazeOffset(curPan - PAN_HOME, curTilt - TILT_HOME); } catch (Throwable ignored) {}
                     moved = true;
                 }
-            }
-            if (!headBusy && servoDue && newTilt != curTilt) {
-                if (ubxApi != null
-                        && ubxApi.servoSendOneCode(TILT_ID, newTilt, timeMs)
-                        == UbxErrorCode.API_ERROR_CODE.API_ERROR_SUCCEED) {
-                    curTilt = newTilt;
-                    moved = true;
+            } else {
+                // 只有角度真變＋同上次發送隔夠 SERVO_MIN_GAP_MS 先發舵機（與 FaceTrackCenter 一致）。
+                if (!headBusy && servoDue && newPan != curPan) {
+                    if (ubxApi != null
+                            && ubxApi.servoSendOneCode(PAN_ID, newPan, timeMs)
+                            == UbxErrorCode.API_ERROR_CODE.API_ERROR_SUCCEED) {
+                        commandPan(newPan, timeMs, nowMs);
+                        moved = true;
+                    }
+                }
+                if (!headBusy && servoDue && newTilt != curTilt) {
+                    if (ubxApi != null
+                            && ubxApi.servoSendOneCode(TILT_ID, newTilt, timeMs)
+                            == UbxErrorCode.API_ERROR_CODE.API_ERROR_SUCCEED) {
+                        curTilt = newTilt;
+                        moved = true;
+                    }
                 }
             }
         }
@@ -629,16 +683,31 @@ public final class WalkFollower {
             }
         }
 
-        // ⑤ 頭搜索：每個步態／.ubx 動作都將頭拉回 home，大角度轉向後目標可能跌出視角；
-        // 掃不到就頭朝最後見到的方向掃（有限幀數，之後回 home）。只是行路跟＋頭追蹤開住先做。
-        if (!found && follow && headFollow && headSearch && !headBusy && !started
-                && servoDue && ubxApi != null) {
-            int np = planner.headSearchPan(curPan, Math.max(1, stepDeg / 2), PAN_MIN, PAN_MAX, PAN_HOME);
-            if (np != curPan
-                    && ubxApi.servoSendOneCode(PAN_ID, np, timeMs)
-                    == UbxErrorCode.API_ERROR_CODE.API_ERROR_SUCCEED) {
-                commandPan(np, timeMs, nowMs);
-                moved = true;
+        // ⑤ 頭搜索：掃不到就頭朝最後見到的方向掃，同時把抬頭角保持在看向站立人臉的高度（約 109°）。
+        if (!found && follow && headFollow && headSearch && !headBusy && !started && servoDue) {
+            int np = planner.headSearchPan(curPan, Math.max(2, stepDeg / 2), PAN_MIN, PAN_MAX, PAN_HOME);
+            int searchTilt = TILT_MIN + 4; // 109 deg = looking slightly up toward standing human face
+            int nt = curTilt > searchTilt + 1 ? Math.max(searchTilt, curTilt - 4) : curTilt;
+            if (improvedWalking) {
+                if (np != curPan || nt != curTilt) {
+                    if (np != curPan) commandPan(np, 200, nowMs);
+                    curTilt = nt;
+                    try { wc.setGazeOffset(curPan - PAN_HOME, curTilt - TILT_HOME); } catch (Throwable ignored) {}
+                    moved = true;
+                }
+            } else if (ubxApi != null) {
+                if (np != curPan
+                        && ubxApi.servoSendOneCode(PAN_ID, np, timeMs)
+                        == UbxErrorCode.API_ERROR_CODE.API_ERROR_SUCCEED) {
+                    commandPan(np, timeMs, nowMs);
+                    moved = true;
+                }
+                if (nt != curTilt
+                        && ubxApi.servoSendOneCode(TILT_ID, nt, timeMs)
+                        == UbxErrorCode.API_ERROR_CODE.API_ERROR_SUCCEED) {
+                    curTilt = nt;
+                    moved = true;
+                }
             }
         }
 
@@ -660,7 +729,30 @@ public final class WalkFollower {
             if (!active) return false;
             long nowMs = System.currentTimeMillis();
             if (nowMs - lastServoSendMs < SERVO_MIN_GAP_MS) return false;
-            // Release continuous walk briefly so gait frames don't pull servo 20 back to home
+            WalkCenter wc = walkCenter;
+            boolean improvedWalking = walkingNow && wc != null && wc.isImprovedWalking();
+            int targetTilt = TILT_MIN; // 105 = verified UP on Alpha2 servo 20
+            int nextTilt = curTilt > targetTilt + 1 ? Math.max(targetTilt, curTilt - 10) : curTilt;
+            float dx = (legsCenterX - 0.5f) * 2f;
+            int nextPan = curPan;
+            if (Math.abs(dx) > 0.16f) {
+                int delta = Math.max(2, Math.min(10, Math.round(Math.abs(dx) * 10f)));
+                if (dx < 0) delta = -delta;
+                nextPan = clamp(curPan + delta, PAN_MIN, PAN_MAX);
+            }
+            if (improvedWalking) {
+                if (nextPan != curPan || nextTilt != curTilt) {
+                    if (nextPan != curPan) commandPan(nextPan, 180, nowMs);
+                    curTilt = nextTilt;
+                    try { wc.setGazeOffset(curPan - PAN_HOME, curTilt - TILT_HOME); } catch (Throwable ignored) {}
+                    moves++;
+                    lastMoveMs = nowMs;
+                    lastServoSendMs = nowMs;
+                    return true;
+                }
+                return false;
+            }
+            // Legacy gait pulls head to home, so release briefly before moving servo 20 directly
             if (walkingNow) {
                 releaseGaitIfWalking();
             }
@@ -668,27 +760,19 @@ public final class WalkFollower {
             if (ad != null) {
                 try { if (ad.isPlaying()) return false; } catch (Throwable ignored) {}
             }
-            int targetTilt = TILT_MIN; // 105 = verified UP on Alpha2 servo 20
             boolean moved = false;
-            if (curTilt > targetTilt + 1) {
-                int nextTilt = Math.max(targetTilt, curTilt - 12);
+            if (nextTilt != curTilt) {
                 if (ubxApi.servoSendOneCode(TILT_ID, nextTilt, Math.max(220, timeMs))
                         == UbxErrorCode.API_ERROR_CODE.API_ERROR_SUCCEED) {
                     curTilt = nextTilt;
                     moved = true;
                 }
             }
-            float dx = (legsCenterX - 0.5f) * 2f;
-            if (Math.abs(dx) > 0.16f) {
-                int delta = Math.max(2, Math.min(10, Math.round(Math.abs(dx) * 10f)));
-                if (dx < 0) delta = -delta;
-                int nextPan = clamp(curPan + delta, PAN_MIN, PAN_MAX);
-                if (nextPan != curPan
-                        && ubxApi.servoSendOneCode(PAN_ID, nextPan, Math.max(220, timeMs))
-                        == UbxErrorCode.API_ERROR_CODE.API_ERROR_SUCCEED) {
-                    commandPan(nextPan, timeMs, nowMs);
-                    moved = true;
-                }
+            if (nextPan != curPan
+                    && ubxApi.servoSendOneCode(PAN_ID, nextPan, Math.max(220, timeMs))
+                    == UbxErrorCode.API_ERROR_CODE.API_ERROR_SUCCEED) {
+                commandPan(nextPan, timeMs, nowMs);
+                moved = true;
             }
             if (moved) {
                 moves++;

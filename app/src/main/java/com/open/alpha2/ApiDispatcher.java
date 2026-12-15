@@ -879,6 +879,8 @@ public final class ApiDispatcher {
                 return autonomyCenter != null ? autonomyCenter.lookUpLegsSetResponse(query) : HttpServer.ApiResponse.error("autonomy not initialised");
             case "autonomy/living_idle/set":
                 return autonomyCenter != null ? autonomyCenter.livingIdleSetResponse(query) : HttpServer.ApiResponse.error("autonomy not initialised");
+            case "autonomy/wall_sensor/set":
+                return autonomyCenter != null ? autonomyCenter.wallSensorSetResponse(query) : HttpServer.ApiResponse.error("autonomy not initialised");
             case "autonomy/photo_ai/set":
                 return autonomyCenter != null ? autonomyCenter.photoAiSetResponse(query) : HttpServer.ApiResponse.error("autonomy not initialised");
             case "autonomy/analyze_now":
