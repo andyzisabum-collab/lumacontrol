@@ -152,7 +152,7 @@
       }
     }
 
-    const wMode = (s.walkMode || "slow").toLowerCase();
+    const wMode = (s.walkMode || "fast").toLowerCase();
     const activeStyle = (s.activeWalkStyle || (wMode === "fast" ? "fast" : "slow")).toLowerCase();
     document.querySelectorAll("[data-walk-mode]").forEach(function (btn) {
       btn.classList.toggle("is-active", btn.getAttribute("data-walk-mode") === wMode);

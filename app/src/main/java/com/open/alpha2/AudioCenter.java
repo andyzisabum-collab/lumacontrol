@@ -25,6 +25,7 @@ public final class AudioCenter {
     private static final String TAG = "AudioCenter";
 
     private static final String PREF_MUSIC_FILLER_ACTION_ENABLED = "music_filler_action_enabled";
+    private static final String PREF_MUSIC_LOOP_MODE = "music_loop_mode";
 
     /** 本地音樂暫停旗標：pause 置 true，resume/play/stop/completion 置 false。
      *  兩個 filler 循環都認這個旗（見 startMusicFillerActionLoop/startSharedFillerLoop），
@@ -54,10 +55,29 @@ public final class AudioCenter {
             mainHandler.post(discoWatchLoop);
         } catch (Throwable ignore) {
         }
+        // 監聽動作/跳舞配樂 audio session：當 "Apply change everywhere" 開啟但系統唔支援 session 0 全局 EQ 時，
+        // 仍直接對 UbxPlayer 的 MediaPlayer / VoiceStream AudioTrack 套用 EQ。
+        if (this.ubxPlayer != null) {
+            this.ubxPlayer.setVoiceSessionListener(new UbxPlayer.VoiceSessionListener() {
+                @Override public void onVoiceSessionStart(int audioSessionId) {
+                    onDanceAudioSessionStart(audioSessionId);
+                }
+
+                @Override public void onVoiceSessionEnd(int audioSessionId) {
+                    onDanceAudioSessionEnd(audioSessionId);
+                }
+            });
+            int existingSid = this.ubxPlayer.activeVoiceSessionId();
+            if (existingSid > 0) {
+                activeDanceAudioSessionId = existingSid;
+            }
+        }
         // 全局 EQ 開咗的話，app 一起就要重建（effect 隨 process 死而消失）。
         try {
             synchronized (this) {
-                syncGlobalEqualizerLocked();
+                if (!syncGlobalEqualizerLocked()) {
+                    syncDanceEqualizerLocked();
+                }
             }
         } catch (Throwable ignore) {
         }
@@ -112,6 +132,8 @@ public final class AudioCenter {
     /** 最近一次 YouTube MediaPlayer 錯誤（status 無 track 時帶出，等面板分辨「播完」與「出錯」）。 */
     private volatile String lastMusicError;
     private volatile String lastMusicErrorVideoId;
+    /** true when currentMusicPlayer is streaming over HTTP proxy (RockFFPlayer loops via completion replay instead of setLooping). */
+    private boolean currentMusicIsHttpStream = false;
 
     /** 明確停止世代號：經 public stopLocalMusicPlayback() 停親（pad 94 總停鍵、
      *  audio/local_music/stop、語音/MCP stop、轉電台前清場……）即 +1；自然播完
@@ -841,8 +863,61 @@ public final class AudioCenter {
     // 所以 constructor 要重建。
     private static final String PREF_EQ_GLOBAL = "music_eq_global";
     private volatile android.media.audiofx.Equalizer globalEqualizer;
+    private volatile android.media.audiofx.Equalizer danceEqualizer;
+    private int danceEqSessionId = 0;
+    private int activeDanceAudioSessionId = 0;
     /** global EQ 頻響快照 {中心頻率 Hz[], 各 band dB[]}；null＝唔補償。單一 volatile 免讀到一半新一半舊。 */
     private volatile double[][] globalEqCurve;
+
+    private synchronized void onDanceAudioSessionStart(int audioSessionId) {
+        activeDanceAudioSessionId = audioSessionId;
+        syncDanceEqualizerLocked();
+    }
+
+    private synchronized void onDanceAudioSessionEnd(int audioSessionId) {
+        if (activeDanceAudioSessionId == audioSessionId) {
+            activeDanceAudioSessionId = 0;
+        }
+        if (danceEqSessionId == audioSessionId) {
+            releaseDanceEqualizerLocked();
+        }
+    }
+
+    private void releaseDanceEqualizerLocked() {
+        danceEqSessionId = 0;
+        if (danceEqualizer != null) {
+            try {
+                danceEqualizer.setEnabled(false);
+                danceEqualizer.release();
+            } catch (Exception ignored) {
+            }
+            danceEqualizer = null;
+        }
+    }
+
+    /** 當 global EQ 開啟但系統唔支援 session 0 mix（globalEqualizer == null）時，直接對當前跳舞音效 session 套用 EQ。 */
+    private void syncDanceEqualizerLocked() {
+        if (!isEqGlobal() || globalEqualizer != null || eqUnsupported || activeDanceAudioSessionId <= 0) {
+            releaseDanceEqualizerLocked();
+            return;
+        }
+        int sid = activeDanceAudioSessionId;
+        if (danceEqualizer != null && danceEqSessionId != sid) {
+            releaseDanceEqualizerLocked();
+        }
+        try {
+            if (danceEqualizer == null) {
+                android.media.audiofx.Equalizer eq = new android.media.audiofx.Equalizer(0, sid);
+                danceEqualizer = eq;
+                danceEqSessionId = sid;
+            }
+            applyEqSettingsLocked(danceEqualizer);
+            danceEqualizer.setEnabled(isEqEnabled());
+        } catch (Throwable t) {
+            Log.w(TAG, "Dance equalizer unavailable for session " + sid, t);
+            releaseDanceEqualizerLocked();
+        }
+    }
 
     private void snapshotGlobalEqCurve(android.media.audiofx.Equalizer eq, boolean enabled) {
         if (!enabled) { globalEqCurve = null; return; }
@@ -900,6 +975,7 @@ public final class AudioCenter {
             eq.setEnabled(on);
             globalEqualizer = eq;
             snapshotGlobalEqCurve(eq, on);
+            releaseDanceEqualizerLocked();
             return true;
         } catch (Throwable t) {
             Log.w(TAG, "Global equalizer unavailable on this device", t);
@@ -911,10 +987,12 @@ public final class AudioCenter {
         }
     }
 
-    /** 而家生效緊嘅 EQ（global 優先，否則 per-player）。 */
+    /** 而家生效緊嘅 EQ（global 優先，否則 music per-player，再否則 dance per-session）。 */
     private android.media.audiofx.Equalizer activeEq() {
         android.media.audiofx.Equalizer g = globalEqualizer;
-        return g != null ? g : musicEqualizer;
+        if (g != null) return g;
+        android.media.audiofx.Equalizer m = musicEqualizer;
+        return m != null ? m : danceEqualizer;
     }
 
     private boolean isEqEnabled() {
@@ -939,6 +1017,7 @@ public final class AudioCenter {
         releaseMusicEqualizerLocked();
         // 全局模式生效就唔再掛 per-player EQ（否則同一首歌過兩次 EQ）。
         if (syncGlobalEqualizerLocked()) return;
+        syncDanceEqualizerLocked();
         if (eqUnsupported || mp == null) return;
         try {
             android.media.audiofx.Equalizer eq =
@@ -1126,11 +1205,12 @@ public final class AudioCenter {
         boolean applied = false;
         synchronized (this) {
             if (globalMode && syncGlobalEqualizerLocked()) {
-                // global 接管：釋放 per-player EQ，避免雙重增益。
+                // global 接管：釋放 per-player EQ（音樂及跳舞），避免雙重增益。
                 releaseMusicEqualizerLocked();
+                releaseDanceEqualizerLocked();
                 applied = true;
             } else {
-                // 關咗 global（或部機唔支援）：回到 per-player，播緊歌即刻掛返。
+                // 關咗 global（或部機唔支援 session 0）：回到 per-player，音樂＋跳舞（若 globalMode 開）即刻套用／釋放。
                 releaseGlobalEqualizerLocked();
                 if (musicEqualizer == null) {
                     android.media.MediaPlayer mp = preparedMusicPlayer != null
@@ -1146,6 +1226,10 @@ public final class AudioCenter {
                     } catch (Throwable t) {
                         Log.w(TAG, "musicEqSet apply failed", t);
                     }
+                }
+                syncDanceEqualizerLocked();
+                if (danceEqualizer != null) {
+                    applied = true;
                 }
             }
         }
@@ -1339,8 +1423,12 @@ public final class AudioCenter {
         } catch (Throwable ignore) {
         }
         try {
+            if (ubxPlayer != null) {
+                ubxPlayer.setVoiceSessionListener(null);
+            }
             releaseMusicVisualizerLocked();
             releaseMusicEqualizerLocked();
+            releaseDanceEqualizerLocked();
             releaseGlobalEqualizerLocked();
         } catch (Throwable ignore) {
         }
@@ -1374,6 +1462,7 @@ public final class AudioCenter {
         currentMusicSource = "local";
         currentYouTubeVideoId = null;
         currentYouTubeDurationMs = 0;
+        currentMusicIsHttpStream = false;
         android.media.MediaPlayer player = null;
         try {
             player = new android.media.MediaPlayer();
@@ -1385,6 +1474,10 @@ public final class AudioCenter {
                 synchronized (AudioCenter.this) {
                     if (currentMusicPlayer != mp) return; // 已被停止／取代
                     preparedMusicPlayer = mp;
+                    try {
+                        mp.setLooping("one".equals(getMusicLoopMode()));
+                    } catch (Throwable ignored) {
+                    }
                     mp.start();
                     setupMusicVisualizerLocked(mp);
                     setupMusicEqualizerLocked(mp);
@@ -1445,11 +1538,12 @@ public final class AudioCenter {
         ubxPlayer.stopVoice();
         if (url == null || url.isEmpty()) return false;
 
+        final boolean isHttpStream = url.startsWith("http");
         android.media.MediaPlayer player = null;
         try {
             player = new android.media.MediaPlayer();
             player.setAudioStreamType(AudioManager.STREAM_MUSIC);
-            if (url.startsWith("http")) NetLog.out("youtube-play", url); // 本機檔案路徑不是網絡請求
+            if (isHttpStream) NetLog.out("youtube-play", url); // 本機檔案路徑不是網絡請求
             final long prepareStartMs = System.currentTimeMillis();
             player.setDataSource(url);
             player.setOnPreparedListener(mp -> {
@@ -1458,6 +1552,12 @@ public final class AudioCenter {
                     Log.i(TAG, "YouTube stream prepared in "
                             + (System.currentTimeMillis() - prepareStartMs) + "ms");
                     preparedMusicPlayer = mp;
+                    if (!isHttpStream) {
+                        try {
+                            mp.setLooping("one".equals(getMusicLoopMode()));
+                        } catch (Throwable ignored) {
+                        }
+                    }
                     mp.start();
                     setupMusicVisualizerLocked(mp);
                     setupMusicEqualizerLocked(mp);
@@ -1488,6 +1588,7 @@ public final class AudioCenter {
             currentMusicSource = "youtube";
             currentYouTubeVideoId = videoId;
             currentYouTubeDurationMs = durationSeconds > 0 ? durationSeconds * 1000 : 0;
+            currentMusicIsHttpStream = isHttpStream;
             player.prepareAsync();
             return true;
         } catch (Exception e) {
@@ -1504,6 +1605,7 @@ public final class AudioCenter {
                 currentMusicSource = null;
                 currentYouTubeVideoId = null;
                 currentYouTubeDurationMs = 0;
+                currentMusicIsHttpStream = false;
             }
             return false;
         }
@@ -1533,6 +1635,7 @@ public final class AudioCenter {
         currentMusicSource = null;
         currentYouTubeVideoId = null;
         currentYouTubeDurationMs = 0;
+        currentMusicIsHttpStream = false;
     }
 
     /** 本地音樂 OnCompletion/OnError 共用：停 filler loop、（電台沒有播先）放共用
@@ -1558,6 +1661,7 @@ public final class AudioCenter {
             currentMusicSource = null;
             currentYouTubeVideoId = null;
             currentYouTubeDurationMs = 0;
+            currentMusicIsHttpStream = false;
         }
     }
 
@@ -2083,6 +2187,7 @@ public final class AudioCenter {
     // 供瀏覽器音樂 tab 用的播放狀態/進度/音量 endpoint - 純讀/寫
     // currentMusicPlayer 已有狀態，不改播放邏輯。
     public HttpServer.ApiResponse localMusicStatus() {
+        String loopMode = getMusicLoopMode();
         synchronized (this) {
             android.media.MediaPlayer mp = currentMusicPlayer;
             int stopSeq = musicStopSeq;
@@ -2092,6 +2197,7 @@ public final class AudioCenter {
                 return HttpServer.ApiResponse.ok("{\"ok\":true,\"hasTrack\":false,"
                         + "\"playing\":false,\"positionMs\":0,\"durationMs\":0,\"name\":null,"
                         + "\"source\":null,\"videoId\":null,"
+                        + "\"loopMode\":\"" + loopMode + "\","
                         + "\"lastError\":" + (err != null ? "\"" + MainActivity.jsonSafe(err) + "\"" : "null") + ","
                         + "\"lastErrorVideoId\":" + (errVideoId != null ? "\"" + MainActivity.jsonSafe(errVideoId) + "\"" : "null") + ","
                         + "\"stopSeq\":" + stopSeq + "}");
@@ -2123,6 +2229,7 @@ public final class AudioCenter {
                     + "\"name\":" + (name != null ? "\"" + MainActivity.jsonSafe(name) + "\"" : "null") + ","
                     + "\"source\":" + (source != null ? "\"" + MainActivity.jsonSafe(source) + "\"" : "null") + ","
                     + "\"videoId\":" + (videoId != null ? "\"" + MainActivity.jsonSafe(videoId) + "\"" : "null") + ","
+                    + "\"loopMode\":\"" + loopMode + "\","
                     + "\"stopSeq\":" + stopSeq + "}");
         }
     }
@@ -2410,6 +2517,36 @@ public final class AudioCenter {
         boolean enabled = ApiValidator.requireBoolean(query, "enabled");
         prefs().edit().putBoolean(PREF_MUSIC_FILLER_ACTION_ENABLED, enabled).apply();
         return HttpServer.ApiResponse.ok("{\"ok\":true,\"enabled\":" + enabled + "}");
+    }
+
+    /** 播歌循環模式（off / one / all），prefs 持久化，預設 off。 */
+    public String getMusicLoopMode() {
+        try {
+            String m = prefs().getString(PREF_MUSIC_LOOP_MODE, "off");
+            if ("one".equals(m) || "all".equals(m)) return m;
+            return "off";
+        } catch (Throwable ignore) {
+            return "off";
+        }
+    }
+
+    public HttpServer.ApiResponse localMusicLoopGet() {
+        return HttpServer.ApiResponse.ok("{\"ok\":true,\"mode\":\"" + getMusicLoopMode() + "\"}");
+    }
+
+    public HttpServer.ApiResponse localMusicLoopSet(Map<String, String> query) {
+        String mode = ApiValidator.requireEnum(query, "mode", new String[]{"off", "one", "all"});
+        prefs().edit().putString(PREF_MUSIC_LOOP_MODE, mode).apply();
+        synchronized (this) {
+            if (currentMusicPlayer != null && isMusicPlayerReadyLocked(currentMusicPlayer)
+                    && !currentMusicIsHttpStream) {
+                try {
+                    currentMusicPlayer.setLooping("one".equals(mode));
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        return HttpServer.ApiResponse.ok("{\"ok\":true,\"mode\":\"" + mode + "\"}");
     }
 
     /** 映射共用：播歌隨機動作單鍵 toggle。恆 true（prefs 寫入即算做了）。 */

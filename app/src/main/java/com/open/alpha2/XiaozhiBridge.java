@@ -1739,27 +1739,16 @@ public final class XiaozhiBridge {
     public boolean notifyPersonSeenAndGreet(String personName, String sceneDetail, String fallbackSpoken) {
         String cleanName = personName != null ? personName.trim() : "";
         boolean hasKnownName = !cleanName.isEmpty() && !"Unknown".equalsIgnoreCase(cleanName);
-        String cleanDetail = sceneDetail != null ? sceneDetail.trim() : "";
 
-        String promptToXiaozhi;
-        if (hasKnownName) {
-            promptToXiaozhi = "Camera notice: I see " + cleanName + " right in front of me! "
-                    + "Please greet " + cleanName + " warmly by name right now.";
-        } else if (!cleanDetail.isEmpty()) {
-            promptToXiaozhi = "Camera notice: I see a person right in front of me (" + cleanDetail
-                    + "). Please greet them warmly and ask their name.";
-        } else {
-            promptToXiaozhi = "Camera notice: I see a person right in front of me. "
-                    + "Please greet them warmly and ask who they are.";
-        }
+        String promptToXiaozhi = hasKnownName
+                ? ("say hello to " + cleanName)
+                : "say hello";
 
         long now = System.currentTimeMillis();
         if (isConnected()) {
             String err = sendDetectText(promptToXiaozhi);
             if (err == null) {
-                lastXiaozhiGreeting = hasKnownName
-                        ? ("Told Xiaozhi: I see " + cleanName + " — greet them!")
-                        : "Told Xiaozhi: I see a person — greet them!";
+                lastXiaozhiGreeting = "Told Xiaozhi: " + promptToXiaozhi;
                 lastXiaozhiGreetingAtMs = now;
                 try {
                     org.json.JSONObject ev = new org.json.JSONObject();

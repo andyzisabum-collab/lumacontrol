@@ -2449,7 +2449,7 @@ public final class AutonomyCenter {
             o.put("lookUpOnLegs", lookUpOnLegsEnabled);
             o.put("improvedWalking", improved);
             o.put("gaitEngine", improved ? "improved_ik" : "ubx");
-            String wMode = walkCenter != null ? walkCenter.getWalkMode() : WalkCenter.WALK_MODE_SLOW;
+            String wMode = walkCenter != null ? walkCenter.getWalkMode() : WalkCenter.WALK_MODE_FAST;
             String wStyle = (walkCenter != null && walkCenter.isFastStaticEffective()) ? "fast_static" : "slow_accel";
             o.put("walkMode", wMode);
             o.put("activeWalkStyle", wStyle);
@@ -2742,10 +2742,10 @@ public final class AutonomyCenter {
         photoExecutor.execute(new Runnable() {
             @Override public void run() {
                 boolean sentLive = xiaozhiBridge.notifyPersonSeenAndGreet(personName, "", "");
-                String label = (personName == null || personName.isEmpty()) ? "person" : personName;
+                String label = (personName == null || personName.isEmpty()) ? "" : personName;
                 recordThought(thinkingPhase, "face", sentLive
-                        ? ("Told Xiaozhi: I see " + label + " — please greet them!")
-                        : ("Noted " + label + " (Xiaozhi offline; local TTS disabled)."));
+                        ? (label.isEmpty() ? "Told Xiaozhi: say hello" : ("Told Xiaozhi: say hello to " + label))
+                        : ("Noted " + (label.isEmpty() ? "person" : label) + " (Xiaozhi offline; local TTS disabled)."));
                 publishAutonomyUpdate();
                 notifyChanged();
             }

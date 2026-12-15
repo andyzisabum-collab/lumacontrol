@@ -38,6 +38,12 @@ final class VoiceStream {
     /** 另一線程可見的停止請求（UbxPlayer.stop/stopVoice 置位）。 */
     interface StopFlag { boolean isStopped(); }
 
+    /** AudioTrack session lifecycle callback (audioSessionId > 0) for optional EQ attachment. */
+    interface SessionListener {
+        void onSessionStart(int audioSessionId);
+        void onSessionEnd(int audioSessionId);
+    }
+
     private volatile boolean abort;
     private volatile AudioTrack liveTrack;
 
@@ -51,17 +57,22 @@ final class VoiceStream {
         }
     }
 
+    void play(File file, float speed, long deadlineMonoMs, StopFlag stop) {
+        play(file, speed, deadlineMonoMs, stop, null);
+    }
+
     /**
      * 播 file，變速 speed（=輸出幀對應的輸入步進，2x 取每 2 幀其一），
      * 至自然播完 / 到達 deadlineMonoMs / stop 三者之一即收尾（stop+release 全關）。
      * 阻塞調用，設計跑在 UbxPlayer 的 voice 線程。
      */
-    void play(File file, float speed, long deadlineMonoMs, StopFlag stop) {
+    void play(File file, float speed, long deadlineMonoMs, StopFlag stop, SessionListener sessionListener) {
         abort = false;
         final long callMono = nowMs();
         MediaExtractor ex = null;
         MediaCodec codec = null;
         AudioTrack track = null;
+        int sessionId = 0;
         try {
             ex = new MediaExtractor();
             ex.setDataSource(file.getAbsolutePath());
@@ -132,6 +143,10 @@ final class VoiceStream {
                 Log.w(TAG, "audiotrack init failed");
                 return;
             }
+            sessionId = track.getAudioSessionId();
+            if (sessionListener != null && sessionId > 0) {
+                try { sessionListener.onSessionStart(sessionId); } catch (Throwable ignore) {}
+            }
             track.play();
             // deadline 原本由 caller 用 voiceLoop 起點計；decode/AudioTrack 起機要時間，
             // 不補回這段，慢速/快速都會提早 cut 了歌尾。
@@ -168,6 +183,9 @@ final class VoiceStream {
                 try { track.release(); } catch (Exception ignore) {
                     // 忽略
                 }
+            }
+            if (sessionListener != null && sessionId > 0) {
+                try { sessionListener.onSessionEnd(sessionId); } catch (Throwable ignore) {}
             }
             if (codec != null) {
                 try { codec.stop(); } catch (Exception ignore) {

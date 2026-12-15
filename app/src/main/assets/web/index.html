@@ -1463,8 +1463,14 @@
     <div class="row" id="musicEqRow" style="display:none;gap:8px;align-items:center;flex-wrap:wrap">
       <span class="hint" data-i18n="music_eq_heading" style="margin:0">🎚️ 等化器</span>
       <span id="musicEqPreset" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center"></span>
-      <button type="button" id="musicEqGlobalBtn" class="secondary eq-preset-sq" data-i18n="music_eq_global" data-i18n-title="music_eq_global_title" onclick="musicToggleEqGlobal()">🌐 全局音質</button>
-      <span id="musicEqGlobalInactive" class="hint" data-i18n="music_eq_global_inactive" style="display:none;margin:0">呢部機唔支援全局 EQ，已改為只影響音樂</span>
+      <label class="switch-label" style="border-left:1px solid var(--border); padding-left:12px;" title="Apply equalizer changes everywhere, including dances and other robot audio" data-i18n-title="music_eq_global_title">
+        <span data-i18n="music_eq_global">Apply change everywhere</span>
+        <span class="toggle-switch">
+          <input type="checkbox" id="musicEqGlobalToggle" onchange="musicSetEqGlobal(this.checked)">
+          <span class="toggle-track"></span>
+        </span>
+      </label>
+      <span id="musicEqGlobalInactive" class="hint" data-i18n="music_eq_global_inactive" style="display:none;margin:0">呢部機唔支援系統級全局 EQ，已改為套用到音樂與跳舞</span>
       <span id="musicEqUnsupported" class="hint" data-i18n="music_eq_unsupported" style="display:none;margin:0">呢部機無 EQ</span>
     </div>
     <div class="row music-progress-row" id="sharedProgressRow">
@@ -1479,6 +1485,7 @@
       <button onclick="musicPlayNext()" title="下一首" data-i18n-title="tip_music_next">⏭</button>
       <button onclick="musicPlayRandom()" title="隨機連播（播完自動再隨機）" data-i18n-title="tip_music_random" data-i18n="music_random_btn">🔀</button>
       <button onclick="musicPlayAll()" data-i18n="music_playall_btn">▶ 全部</button>
+      <button type="button" id="musicLoopBtn" class="secondary" onclick="musicCycleLoopMode()" title="切換循環播放（關閉／單曲循環／全部循環）" data-i18n-title="tip_music_loop" data-i18n="music_loop_off_btn" aria-pressed="false">🔁 循環</button>
       <button class="danger-btn" onclick="musicStopAll()" data-i18n="music_stop_btn">⏹ 全部停止</button>
     </div>
     <!-- 共用音量（SYSTEM MUSIC）：板尾 -->

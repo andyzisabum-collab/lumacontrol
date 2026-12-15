@@ -108,6 +108,17 @@ const Alpha2Api = (function() {
     return api('audio/local_music/list', params);
   }
 
+  function audioLocalMusicLoopGet(params) {
+    // 查詢播歌循環模式（off / one / all）
+    return api('audio/local_music/loop/get', params);
+  }
+
+  function audioLocalMusicLoopSet(params) {
+    if (params && params.mode != null) assertEnum(params.mode, ['off', 'one', 'all'], 'mode');
+    // 設定播歌循環模式（off / one / all）
+    return api('audio/local_music/loop/set', params);
+  }
+
   function audioLocalMusicPause(params) {
     // 暫停本地音樂 (可 resume)
     return api('audio/local_music/pause', params);
@@ -1676,6 +1687,8 @@ const Alpha2Api = (function() {
     audioLocalMusicFillerActionGet,
     audioLocalMusicFillerActionSet,
     audioLocalMusicList,
+    audioLocalMusicLoopGet,
+    audioLocalMusicLoopSet,
     audioLocalMusicPause,
     audioLocalMusicPlay,
     audioLocalMusicRename,

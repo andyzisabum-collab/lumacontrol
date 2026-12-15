@@ -46,7 +46,7 @@ public final class WalkCenter {
      * 回 home）→ 遲到的續租再令它「截停重起」（由起步段重行）＝行了幾步忽然彈一下。1500ms 可容
      * 約 5 次續租遺失，頁面死機／斷網仍然約 1.5 秒（約 4 格）內收步。
      */
-    public static final long LEASE_MS = 1500;
+    public static final long LEASE_MS = 2200;
     public static final float DEFAULT_SPEED = 1.0f;
     /**
      * 放手後這段時間內，與方向的 hold（walk/start）當「放手前已經在途中的過期續租請求」，
@@ -77,8 +77,8 @@ public final class WalkCenter {
     private volatile String loadErrorBack = "";
     private volatile float baseSpeed = DEFAULT_SPEED;
     private volatile boolean improvedWalking;
-    private volatile String walkMode = WALK_MODE_SLOW;
-    private volatile boolean cycleFastActive = false;
+    private volatile String walkMode = WALK_MODE_FAST;
+    private volatile boolean cycleFastActive = true;
     private volatile String lastError = "";
     private volatile long releasedAtMs;
     private volatile String releasedName = "";
@@ -91,7 +91,8 @@ public final class WalkCenter {
         android.content.SharedPreferences sp = this.appContext
                 .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         this.improvedWalking = sp.getBoolean(KEY_IMPROVED, true);
-        this.walkMode = normalizeWalkMode(sp.getString(KEY_WALK_MODE, WALK_MODE_SLOW));
+        this.walkMode = normalizeWalkMode(sp.getString(KEY_WALK_MODE, WALK_MODE_FAST));
+        this.cycleFastActive = WALK_MODE_FAST.equals(this.walkMode);
     }
 
     public void setDeviceStatus(DeviceStatus ds) {
@@ -99,12 +100,12 @@ public final class WalkCenter {
     }
 
     public static String normalizeWalkMode(String raw) {
-        if (raw == null) return WALK_MODE_SLOW;
+        if (raw == null) return WALK_MODE_FAST;
         String m = raw.trim().toLowerCase(java.util.Locale.US);
         if (WALK_MODE_FAST.equals(m) || WALK_MODE_CYCLE.equals(m) || WALK_MODE_SLOW.equals(m)) {
             return m;
         }
-        return WALK_MODE_SLOW;
+        return WALK_MODE_FAST;
     }
 
     // -- 步態載入 ------------------------------------------------------------

@@ -65,6 +65,36 @@ public final class UbxPlayer {
     private volatile String voiceSong = "";
     private android.media.MediaPlayer voicePlayer;
     private volatile VoiceStream curStream;
+    private volatile VoiceSessionListener voiceSessionListener;
+    private int activeVoiceSessionId = 0;
+
+    /** Listener notified when a .ubx dance/voice audio session starts or ends. */
+    public interface VoiceSessionListener {
+        void onVoiceSessionStart(int audioSessionId);
+        void onVoiceSessionEnd(int audioSessionId);
+    }
+
+    public void setVoiceSessionListener(VoiceSessionListener listener) {
+        this.voiceSessionListener = listener;
+    }
+
+    public synchronized int activeVoiceSessionId() {
+        return activeVoiceSessionId;
+    }
+
+    private void notifySessionStart(int sid) {
+        VoiceSessionListener l = voiceSessionListener;
+        if (l != null && sid > 0) {
+            try { l.onVoiceSessionStart(sid); } catch (Throwable ignore) {}
+        }
+    }
+
+    private void notifySessionEnd(int sid) {
+        VoiceSessionListener l = voiceSessionListener;
+        if (l != null && sid > 0) {
+            try { l.onVoiceSessionEnd(sid); } catch (Throwable ignore) {}
+        }
+    }
     /** 命令位姿（最後一次成功 cmd3 的 20 轴；開機未動過則未知）。 */
     private final ServoPoseTracker poseTracker = new ServoPoseTracker();
 
@@ -352,6 +382,24 @@ public final class UbxPlayer {
                                 return gen != playbackGen || voiceStopReq
                                         || Thread.currentThread().isInterrupted();
                             }
+                        }, new VoiceStream.SessionListener() {
+                            @Override public void onSessionStart(int sid) {
+                                synchronized (UbxPlayer.this) {
+                                    if (gen == playbackGen && curStream == vs) {
+                                        activeVoiceSessionId = sid;
+                                    }
+                                }
+                                notifySessionStart(sid);
+                            }
+
+                            @Override public void onSessionEnd(int sid) {
+                                synchronized (UbxPlayer.this) {
+                                    if (activeVoiceSessionId == sid) {
+                                        activeVoiceSessionId = 0;
+                                    }
+                                }
+                                notifySessionEnd(sid);
+                            }
                         });
                     } finally {
                         // 只清自己那條 stream；舊線程收尾不可以停新一輪播放。
@@ -370,30 +418,44 @@ public final class UbxPlayer {
                         break;
                     }
                 }
-                stopVoiceLocked(gen);
+                stopVoiceAndNotify(gen);
             }
         } finally {
-            stopVoiceLocked(gen);
+            stopVoiceAndNotify(gen);
             Log.i(TAG, "voice end " + currentName);
         }
     }
 
+    private void stopVoiceAndNotify(int gen) {
+        int endedSid;
+        synchronized (this) {
+            endedSid = stopVoiceLocked(gen);
+        }
+        notifySessionEnd(endedSid);
+    }
+
     /** 起一首（打斷上一首；prepare 同步，無 looper 要求，與 o$a 一致）。 */
-    private synchronized void startVoiceLocked(VSong v, int gen) {
-        if (gen != playbackGen) return;
-        stopVoiceLocked(gen);
-        voiceSong = "";
+    private void startVoiceLocked(VSong v, int gen) {
+        int prevSid = 0;
+        synchronized (this) {
+            if (gen != playbackGen) return;
+            prevSid = stopVoiceLocked(gen);
+            voiceSong = "";
+        }
+        notifySessionEnd(prevSid);
         if (v.file == null || !v.file.isFile()) {
             Log.w(TAG, "voice missing: " + v.name);
             return;
         }
         android.media.MediaPlayer mp = null;
+        int startedSid = 0;
         try {
             mp = new android.media.MediaPlayer();
             mp.setDataSource(v.file.getAbsolutePath());
             final android.media.MediaPlayer self = mp;
             mp.setOnCompletionListener(new android.media.MediaPlayer.OnCompletionListener() {
                 @Override public void onCompletion(android.media.MediaPlayer mpc) {
+                    int endedSid = 0;
                     synchronized (UbxPlayer.this) {
                         // 只 release 當前仍在用那個；舊歌已被 stopVoiceLocked
                         // release 過就不再碰（防雙 release native crash），
@@ -404,15 +466,27 @@ public final class UbxPlayer {
                             }
                             voicePlayer = null;
                             voiceSong = "";
+                            endedSid = activeVoiceSessionId;
+                            activeVoiceSessionId = 0;
                         }
                     }
+                    notifySessionEnd(endedSid);
                 }
             });
             mp.prepare();
-            mp.start();
-            voicePlayer = mp;
-            mp = null; // 已交接，catch 不再 release
-            voiceSong = v.name;
+            synchronized (this) {
+                if (gen != playbackGen || voiceStopReq) {
+                    try { mp.release(); } catch (Exception ignore) {}
+                    return;
+                }
+                mp.start();
+                startedSid = mp.getAudioSessionId();
+                voicePlayer = mp;
+                activeVoiceSessionId = startedSid;
+                mp = null; // 已交接，catch 不再 release
+                voiceSong = v.name;
+            }
+            notifySessionStart(startedSid);
             Log.i(TAG, "voice start " + v.name);
         } catch (Exception e) {
             Log.w(TAG, "voice failed " + v.name + ": " + e.getMessage());
@@ -424,12 +498,14 @@ public final class UbxPlayer {
         }
     }
 
-    private synchronized void stopVoiceLocked(int gen) {
-        if (gen != playbackGen) return;
+    private synchronized int stopVoiceLocked(int gen) {
+        if (gen != playbackGen) return 0;
         VoiceStream vs = curStream;
         curStream = null;
         if (vs != null) vs.abort();
         voiceSong = "";
+        int endedSid = activeVoiceSessionId;
+        activeVoiceSessionId = 0;
         if (voicePlayer != null) {
             try {
                 voicePlayer.stop();
@@ -443,6 +519,7 @@ public final class UbxPlayer {
             }
             voicePlayer = null;
         }
+        return endedSid;
     }
 
     /** join 不可以在鎖內做：voiceLoop 尾 finally 與 OnCompletion 都要同一把鎖，
@@ -516,8 +593,16 @@ public final class UbxPlayer {
             boolean backward, float speed, long leaseMs, boolean fastStatic,
             ImprovedGaitWalker.AccelProvider accelProvider, Runnable onEnd) {
         WalkSession old = walker;
-        if (old != null && old.isFinishing() && playThread != null && playThread.isAlive()) {
-            stop();
+        Thread pt = playThread;
+        if (old != null && old.isFinishing() && pt != null && pt.isAlive()) {
+            try {
+                pt.join(2500L);
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+            }
+            if (pt.isAlive()) {
+                stop();
+            }
         }
         return startImprovedWalkLocked(chest, lo20, hi20, backward, speed, leaseMs,
                 fastStatic, accelProvider, onEnd);
@@ -807,6 +892,7 @@ public final class UbxPlayer {
         final Thread pt;
         final Thread vt;
         final int gen;
+        int ended1 = 0;
         synchronized (this) {
             gen = playbackGen;
             stopReq = true;
@@ -814,35 +900,42 @@ public final class UbxPlayer {
             // 先 abort 流（AudioTrack.write 阻塞時 interrupt 叫不醒，須 track.stop 鬆綁），再 join。
             if (playThread != null) playThread.interrupt();
             if (voiceThread != null) voiceThread.interrupt();
-            stopVoiceLocked(gen);
+            ended1 = stopVoiceLocked(gen);
             pt = playThread;
             vt = voiceThread;
         }
+        notifySessionEnd(ended1);
         joinQuietly(pt);
         joinQuietly(vt);
+        int ended2 = 0;
         synchronized (this) {
             if (playThread == pt) playThread = null;
             if (voiceThread == vt) voiceThread = null;
-            stopVoiceLocked(gen);
+            ended2 = stopVoiceLocked(gen);
         }
+        notifySessionEnd(ended2);
     }
 
     /** 只停配樂（本地音樂等搶聲場景），舵機繼續。join 同樣不可以在鎖內（見 stop）。 */
     public void stopVoice() {
         final Thread vt;
         final int gen;
+        int ended1 = 0;
         synchronized (this) {
             gen = playbackGen;
             voiceStopReq = true;
             if (voiceThread != null) voiceThread.interrupt();
-            stopVoiceLocked(gen);
+            ended1 = stopVoiceLocked(gen);
             vt = voiceThread;
         }
+        notifySessionEnd(ended1);
         joinQuietly(vt);
+        int ended2 = 0;
         synchronized (this) {
             if (voiceThread == vt) voiceThread = null;
-            stopVoiceLocked(gen);
+            ended2 = stopVoiceLocked(gen);
         }
+        notifySessionEnd(ended2);
     }
 
     public synchronized boolean isPlaying() {

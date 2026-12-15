@@ -20,6 +20,7 @@ let musicPlayAllMode = false;    // 「▶ 全部」模式 - 一首播完自動�
                                  // musicPollStatusLoop() 的 hasTrack=false 分支)
 let musicRandomMode = false;     // 「🔀 隨機」模式 - 一首播完自動再隨機一首，
                                  // 與「▶ 全部」二選一（按另一邊即轉 mode）
+let musicLoopMode = "off";       // 「🔁 循環」模式："off" | "one"（單曲）| "all"（全部），後端持久化
 let musicModeStopSeq = null;     // 入 mode 的時候 server 的 stopSeq snapshot（null＝等
                                  // 下次 poll 領養）；之後 poll 見到不同即是外面
                                  // 有人明確按停（pad 94／stop API／MCP），關 mode
@@ -191,6 +192,7 @@ function musicInit() {
   musicRefreshStatus();
   musicRefreshFillerToggle();
   musicRefreshDiscoToggle();
+  musicRefreshLoopMode();
   musicRefreshEq();
   refreshSharedVolume();
   ytInit();
@@ -876,6 +878,18 @@ function ytOnTrackGone(res) {
   if (res.lastError && res.lastErrorVideoId === seen.videoId) {
     const statusEl = document.getElementById("ytSearchStatus");
     if (statusEl) statusEl.textContent = t("yt_error") + ": " + res.lastError;
+    return false;
+  }
+  if (musicLoopMode === "one" && ytLastSong && ytLastSong.videoId === seen.videoId) {
+    ytPlaySong(ytLastSong);
+    return true;
+  }
+  if (musicLoopMode === "all") {
+    if (ytSongs.length > 0) return ytPlayNext();
+    if (ytLastSong && ytLastSong.videoId === seen.videoId) {
+      ytPlaySong(ytLastSong);
+      return true;
+    }
     return false;
   }
   if (!ytAutoNext) return false;
@@ -1873,6 +1887,11 @@ function musicPlay(name) {
   musicCurrentName = name;
   musicLastPlayedName = name;
   sharedActiveSource = "local";
+  musicModeStopSeq = null;
+  if (musicLoopMode === "all") {
+    musicPlayAllMode = true;
+    musicRandomMode = false;
+  }
   ytForget();
   if (typeof radioCurrentName !== "undefined") radioCurrentName = null;
   if (typeof radioCurrentId !== "undefined") radioCurrentId = null;
@@ -1921,6 +1940,7 @@ function musicPlayNext() {
   musicPlay(musicTracks[target].name);
 }
 function musicPlayRandom() {
+  if (musicLoopMode === "one") musicSetLoopMode("off");
   if (isYouTubeActive() && ytPlayRandom()) return;
   if (isRadioActive() && typeof radioPlayRandom === "function") { radioPlayRandom(); return; }
   if (musicTracks.length === 0) return;
@@ -1945,6 +1965,7 @@ function musicAdvanceRandom() {
 }
 function musicPlayAll() {
   if (isRadioActive()) return; // 電台為直播，無「全部」概念
+  if (musicLoopMode === "one") musicSetLoopMode("all");
   if (isYouTubeActive() && ytSongs.length > 0) { ytPlaySong(ytSongs[0]); return; }
   if (musicTracks.length === 0) return;
   musicPlayAllMode = true;
@@ -1960,7 +1981,7 @@ function musicPlayAll() {
 
 /** 「▶ 全部」模式底下找下一首 - 由現在那首開始向後找, 到了最尾繞回頭。 */
 function musicAdvancePlayAll() {
-  if (!musicPlayAllMode || musicTracks.length === 0) return;
+  if ((!musicPlayAllMode && musicLoopMode !== "all") || musicTracks.length === 0) return;
   const idx = musicCurrentIndex();
   const next = idx < 0 ? 0 : (idx + 1) % musicTracks.length;
   musicPlay(musicTracks[next].name);
@@ -2133,11 +2154,13 @@ function musicStopStatusPolling() {
 function musicPollStatusLoop() {
   Alpha2Api.audioLocalMusicStatus().then(function (res) {
     if (!res.ok) return;
-    if (!res.hasTrack && ytOnTrackGone(res)) return; // YouTube 播完：已接下一首（ytPlaySong 會重啟 polling）
-    if (res.stopSeq != null && musicModeStopSeq == null) {
-      musicModeStopSeq = res.stopSeq; // 初次見：領養做 baseline（不比對）
+    if (!res.hasTrack && ytOnTrackGone(res)) return; // YouTube 播完：已接下一首／重播（ytPlaySong 會重啟 polling）
+    if (res.stopSeq != null && (res.hasTrack || musicModeStopSeq == null)) {
+      musicModeStopSeq = res.stopSeq; // 有曲目／初次見：更新 baseline
     }
-    if (!res.hasTrack && (musicPlayAllMode || musicRandomMode)) {
+    const localLoopAllActive = musicLoopMode === "all" && !isYouTubeActive() && !isRadioActive()
+      && musicTracks.length > 0 && (sharedActiveSource === "local" || musicCurrentName != null);
+    if (!res.hasTrack && (musicPlayAllMode || musicRandomMode || localLoopAllActive)) {
       // 外面有人明確按停（pad 94 總停鍵／stop API／MCP stop／panel 總停）：
       // 世代號動了——關 mode，不接歌，跌落去 shared tail 收尾（停 spectrum、
       // 不再 poll）。自然播完世代號不動，才 advance。
@@ -2193,6 +2216,12 @@ function updateSharedNowPlaying(text, isRadio) {
 }
 
 function musicApplyStatus(res) {
+  if (res && res.loopMode && (res.loopMode === "off" || res.loopMode === "one" || res.loopMode === "all")) {
+    if (res.loopMode !== musicLoopMode) {
+      musicLoopMode = res.loopMode;
+      musicApplyLoopUi();
+    }
+  }
   const nowPlaying = document.getElementById("musicNowPlaying");
   const sharedNow = document.getElementById("sharedNowPlaying");
   const playPauseBtn = document.getElementById("musicPlayPauseBtn");
@@ -2218,6 +2247,14 @@ function musicApplyStatus(res) {
   if (res.source === "youtube") {
     sharedActiveSource = "youtube";
     ytCurrentVideoId = res.videoId || ytCurrentVideoId;
+    if (res.videoId && (!ytLastSong || ytLastSong.videoId !== res.videoId)) {
+      const match = ytSongs.find(function (s) { return s && s.videoId === res.videoId; });
+      ytLastSong = match || {
+        videoId: res.videoId,
+        title: res.name || res.videoId,
+        durationSeconds: res.durationMs > 0 ? Math.round(res.durationMs / 1000) : 0
+      };
+    }
     ytTrackSeen = { videoId: res.videoId || ytCurrentVideoId, stopSeq: res.stopSeq };
     ytRenderList();
     ytLyricsOnStatus(res);
@@ -2293,6 +2330,60 @@ function musicApplyDiscoToggleUi(enabled) {
   if (label) label.textContent = enabled ? t("music_disco_on") : t("music_disco_off");
 }
 
+// ---------------- loop mode (off / one / all) ----------------
+
+function musicRefreshLoopMode() {
+  Alpha2Api.audioLocalMusicLoopGet().then(function (res) {
+    if (!res || !res.ok) return;
+    musicLoopMode = (res.mode === "one" || res.mode === "all") ? res.mode : "off";
+    musicApplyLoopUi();
+  });
+}
+
+function musicCycleLoopMode() {
+  const next = musicLoopMode === "off" ? "one" : (musicLoopMode === "one" ? "all" : "off");
+  musicSetLoopMode(next);
+}
+
+function musicSetLoopMode(mode) {
+  const normalized = (mode === "one" || mode === "all") ? mode : "off";
+  musicLoopMode = normalized;
+  if (normalized === "one") {
+    musicPlayAllMode = false;
+    musicRandomMode = false;
+  } else if (normalized === "all") {
+    musicRandomMode = false;
+    musicModeStopSeq = null;
+    if (!isYouTubeActive() && !isRadioActive() && (sharedActiveSource === "local" || musicCurrentName)) {
+      musicPlayAllMode = true;
+      musicStartStatusPolling();
+    }
+  } else {
+    musicPlayAllMode = false;
+  }
+  musicApplyLoopUi();
+  Alpha2Api.audioLocalMusicLoopSet({ mode: normalized }).then(function (res) {
+    if (!res || !res.ok) return;
+    musicLoopMode = (res.mode === "one" || res.mode === "all") ? res.mode : "off";
+    musicApplyLoopUi();
+  });
+}
+
+function musicApplyLoopUi() {
+  const btn = document.getElementById("musicLoopBtn");
+  if (!btn) return;
+  const active = musicLoopMode === "one" || musicLoopMode === "all";
+  btn.classList.toggle("secondary", !active);
+  btn.classList.toggle("loop-active", active);
+  btn.setAttribute("aria-pressed", active ? "true" : "false");
+  btn.setAttribute("data-loop-mode", musicLoopMode);
+  const key = musicLoopMode === "one" ? "music_loop_one_btn"
+    : (musicLoopMode === "all" ? "music_loop_all_btn" : "music_loop_off_btn");
+  btn.setAttribute("data-i18n", key);
+  btn.textContent = t(key);
+  btn.title = t("tip_music_loop");
+}
+
 // ---------------- equalizer ----------------
 // 後端 prefs 持久化（不開瀏覽器都記得）；推桿行 dB（後端 mB÷100），
 // preset 表在後端 MusicEq，band 數／頻率／範圍全部跟 eq/get 動態起。
@@ -2332,13 +2423,21 @@ function musicSetEqPreset(preset) {
   });
 }
 
-function musicToggleEqGlobal() {
-  const on = !(musicEqState && musicEqState.global);
+function musicSetEqGlobal(enabled) {
+  const on = !!enabled;
   Alpha2Api.audioLocalMusicEqSet({ global: on ? "true" : "false" }).then(function (res) {
-    if (!res || !res.ok) return;
+    if (!res || !res.ok) {
+      musicRenderEq();
+      return;
+    }
     musicEqState = res;
     musicRenderEq();
   });
+}
+
+function musicToggleEqGlobal() {
+  const on = !(musicEqState && musicEqState.global);
+  musicSetEqGlobal(on);
 }
 
 function musicRenderEq() {
@@ -2353,6 +2452,8 @@ function musicRenderEq() {
     return;
   }
   row.style.display = "";
+  const gToggle = document.getElementById("musicEqGlobalToggle");
+  if (gToggle) gToggle.checked = !!musicEqState.global;
   const gBtn = document.getElementById("musicEqGlobalBtn");
   if (gBtn) gBtn.classList.toggle("selected", !!musicEqState.global);
   const gInactive = document.getElementById("musicEqGlobalInactive");
@@ -2653,6 +2754,7 @@ function musicEqApplyUiLanguage() {
     if (discoToggle && discoLabel) {
       discoLabel.textContent = discoToggle.checked ? t("music_disco_on") : t("music_disco_off");
     }
+    musicApplyLoopUi();
   } catch (e) {}
 }
 

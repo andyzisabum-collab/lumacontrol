@@ -781,6 +781,11 @@ public final class ApiDispatcher {
             case "audio/local_music/disco/set":
                 return audioCenter.discoSet(query);
 
+            case "audio/local_music/loop/get":
+                return audioCenter.localMusicLoopGet();
+            case "audio/local_music/loop/set":
+                return audioCenter.localMusicLoopSet(query);
+
             // -- 共用播放器 EQ（body 在 AudioCenter；Equalizer 綁 MediaPlayer
             // session，與 Visualizer 同一生死，本地＋電台共用；薄 delegate）--
             case "audio/local_music/eq/get":
