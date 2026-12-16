@@ -176,7 +176,7 @@
           const mTxt = mistakes > 0 ? (en ? (" · " + mistakes + " err") : (" · 偵錯 " + mistakes)) : "";
           wmReadout.textContent = (en ? "Slow · Accel ON" : "慢速 · 加速度計運作中") + (tilt ? (" (" + tilt + ")") : "") + mTxt;
         } else {
-          wmReadout.textContent = en ? "Slow · 370ms + Accel ready" : "慢速 · 370ms＋加速度計就緒";
+          wmReadout.textContent = en ? "Slow · 220ms + Accel ready" : "慢速 · 220ms＋加速度計就緒";
         }
       }
     }

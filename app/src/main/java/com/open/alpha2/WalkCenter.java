@@ -46,7 +46,7 @@ public final class WalkCenter {
      * 回 home）→ 遲到的續租再令它「截停重起」（由起步段重行）＝行了幾步忽然彈一下。1500ms 可容
      * 約 5 次續租遺失，頁面死機／斷網仍然約 1.5 秒（約 4 格）內收步。
      */
-    public static final long LEASE_MS = 2200;
+    public static final long LEASE_MS = 2800;
     public static final float DEFAULT_SPEED = 1.0f;
     /**
      * 放手後這段時間內，與方向的 hold（walk/start）當「放手前已經在途中的過期續租請求」，
@@ -60,9 +60,9 @@ public final class WalkCenter {
     private static final String KEY_IMPROVED = "improved_walking";
     private static final String KEY_WALK_MODE = "walk_mode";
 
-    /** Slow balanced 3D IK walk (~370 ms motor window) with accelerometer mistake detection enabled. */
+    /** Slow balanced 1:1 static walk (220 ms/frame, 1,760 ms/cycle) with accelerometer safety enabled. */
     public static final String WALK_MODE_SLOW = "slow";
-    /** Fast static open-loop loop (300 ms, pure static frames, zero self-correction). */
+    /** Exact 1:1 fast static open-loop walk (135 ms/frame, 1,080 ms/cycle = 540 ms/step, zero self-correction). */
     public static final String WALK_MODE_FAST = "fast";
     /** Automatically cycles between Fast Static and Slow Accel during roaming based on SONAR/PIR distance. */
     public static final String WALK_MODE_CYCLE = "cycle";
@@ -358,6 +358,24 @@ public final class WalkCenter {
         }
         float sp = GaitWalker.clampSpeed(speed);
         long dur = Math.max(1600L, Math.min(15000L, durationMs));
+        String want = back ? UbxPlayer.WALK_BACK : UbxPlayer.WALK_FWD;
+        // If already walking in the SAME direction with ImprovedGaitWalker, extend/resume smoothly
+        // instead of hard-stopping mid-air and restarting!
+        if (ubxPlayer.isWalking() && ubxPlayer.isWalkImproved() && want.equals(ubxPlayer.walkName())) {
+            if (!ubxPlayer.isWalkFinishing()) {
+                ubxPlayer.setWalkLeaseMs(dur);
+                ubxPlayer.setWalkSpeed(sp);
+                ubxPlayer.setWalkFastStatic(isFastStaticEffective());
+                ubxPlayer.beatWalk();
+                lastError = "";
+                return true;
+            }
+            if (ubxPlayer.tryResumeWalk(dur, sp)) {
+                ubxPlayer.setWalkFastStatic(isFastStaticEffective());
+                lastError = "";
+                return true;
+            }
+        }
         if (ubxPlayer.isPlaying()) {
             ubxPlayer.stop();
         }
@@ -393,6 +411,13 @@ public final class WalkCenter {
             }
             // 相反方向或切換步態引擎：硬停（舵機保持末位姿），下面由當前指令姿勢重新起步。
             ubxPlayer.stop();
+        } else if (ubxPlayer.isWalking() && ubxPlayer.isWalkFinishing()
+                && useImproved && ubxPlayer.isWalkImproved() && want.equals(ubxPlayer.walkName())) {
+            // Brief release / lease hiccup before standing began -> seamlessly resume active loop!
+            if (ubxPlayer.tryResumeWalk(leaseMs, sp)) {
+                ubxPlayer.setWalkFastStatic(isFastStaticEffective());
+                return true;
+            }
         }
         // 普通動作播放中：搶佔（與 playActionDirect 一致）。
         if (ubxPlayer.isPlaying() && !ubxPlayer.isWalking()) ubxPlayer.stop();

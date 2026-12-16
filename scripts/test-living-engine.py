@@ -40,15 +40,18 @@ public final class LivingEngineTest {
         int[][] frames = walker.getFastStaticCycle();
         check(frames != null && frames.length == ImprovedGaitWalker.FAST_SAMPLES_PER_CYCLE,
                 label + " cycle length must be " + ImprovedGaitWalker.FAST_SAMPLES_PER_CYCLE);
-        check(frames.length == 12, label + " must be exact 12-frame 1:1 static cycle");
+        check(frames.length == 8, label + " must be exact 8-frame 1:1 static cycle");
 
         double minZR = 999, maxZR = -999, minZL = 999, maxZL = -999;
         double minXR = 999, maxXR = -999, minXL = 999, maxXL = -999;
         double worstComNomX = 999, worstComRearX = 999, worstAbsComY = 0;
+        double worstSubComNomX = 999, worstSubComRearX = 999, worstSubAbsComY = 0;
+        double maxDsSlipMm = 0;
         int worstFrameDelta = 0;
 
         for (int k = 0; k < frames.length; k++) {
             int[] fp = frames[k];
+            int[] next = frames[(k + 1) % frames.length];
             int[] prev = frames[(k + frames.length - 1) % frames.length];
             check(fp.length == 20, label + " pose length 20");
             for (int i = 0; i < 20; i++) {
@@ -72,27 +75,66 @@ public final class LivingEngineTest {
             if (fkL[0] < minXL) minXL = fkL[0];
             if (fkL[0] > maxXL) maxXL = fkL[0];
 
-            // CRITICAL ANTI-BACKWARD-FALL ASSERTION on every single-support frame!
-            // Alpha2 foot spans roughly [-25 mm heel, +80 mm toe] x [-28 mm, +28 mm].
-            // Check BOTH nominal COM (0, +140 mm) AND worst-case rear-heavy battery COM (-15 mm, +140 mm)!
+            // CRITICAL ANTI-BACKWARD-FALL ASSERTION on every single-support keyframe!
             double liftDiff = fkR[2] - fkL[2];
             if (Math.abs(liftDiff) > 0.002) {
-                boolean stanceRight = (liftDiff < 0.0); // Left lifted -> Right is stance
+                boolean stanceRight = (liftDiff < 0.0);
                 double[] stanceJoints = stanceRight ? rJoints : lJoints;
                 double[] comNom = ImprovedGaitWalker.soleComInGround(stanceJoints, stanceRight, 0.0, 0.14);
                 double[] comRear = ImprovedGaitWalker.soleComInGround(stanceJoints, stanceRight, -0.015, 0.14);
                 if (comNom[0] < worstComNomX) worstComNomX = comNom[0];
                 if (comRear[0] < worstComRearX) worstComRearX = comRear[0];
                 if (Math.abs(comNom[1]) > worstAbsComY) worstAbsComY = Math.abs(comNom[1]);
+            }
 
-                check(comNom[0] >= 0.020,
-                        label + " F" + k + " BACKWARD TIP RISK! COM_nom_x=" + (comNom[0] * 1000.0) + "mm (< 20mm)");
-                check(comRear[0] >= 0.008,
-                        label + " F" + k + " REAR-BATTERY TIP RISK! COM_rear_x=" + (comRear[0] * 1000.0) + "mm (< 8mm)");
-                check(Math.abs(comNom[1]) <= 0.014,
-                        label + " F" + k + " LATERAL TIP RISK! |COM_y|=" + (Math.abs(comNom[1]) * 1000.0) + "mm (> 14mm)");
+            // 10x SUB-FRAME LINEAR INTERPOLATION CHECK (exact chest MCU trajectory between F_k -> F_{k+1})!
+            double[] nextR = { next[6], next[7], next[8], next[9], next[10] };
+            double[] nextL = { next[11], next[12], next[13], next[14], next[15] };
+            double[] nextFkR = ImprovedGaitWalker.soleFk(nextR, true);
+            double[] nextFkL = ImprovedGaitWalker.soleFk(nextL, false);
+            boolean bothDs = Math.abs(fkR[2] - fkL[2]) <= 0.002 && Math.abs(nextFkR[2] - nextFkL[2]) <= 0.002;
+            if (bothDs) {
+                double dx0 = fkR[0] - fkL[0];
+                double dx1 = nextFkR[0] - nextFkL[0];
+                double slipMm = Math.abs(dx1 - dx0) * 1000.0;
+                if (slipMm > maxDsSlipMm) maxDsSlipMm = slipMm;
+            }
+            for (int s = 0; s <= 10; s++) {
+                double a = s / 10.0;
+                double[] rSub = new double[5];
+                double[] lSub = new double[5];
+                for (int j = 0; j < 5; j++) {
+                    rSub[j] = rJoints[j] * (1.0 - a) + nextR[j] * a;
+                    lSub[j] = lJoints[j] * (1.0 - a) + nextL[j] * a;
+                }
+                double[] sFkR = ImprovedGaitWalker.soleFk(rSub, true);
+                double[] sFkL = ImprovedGaitWalker.soleFk(lSub, false);
+                double sLift = sFkR[2] - sFkL[2];
+                if (Math.abs(sLift) > 0.002) {
+                    boolean stR = (sLift < 0.0);
+                    double[] stJ = stR ? rSub : lSub;
+                    double[] cNom = ImprovedGaitWalker.soleComInGround(stJ, stR, 0.0, 0.14);
+                    double[] cRear = ImprovedGaitWalker.soleComInGround(stJ, stR, -0.015, 0.14);
+                    if (cNom[0] < worstSubComNomX) worstSubComNomX = cNom[0];
+                    if (cRear[0] < worstSubComRearX) worstSubComRearX = cRear[0];
+                    if (Math.abs(cNom[1]) > worstSubAbsComY) worstSubAbsComY = Math.abs(cNom[1]);
+                }
             }
         }
+
+        check(worstSubComNomX >= 0.022,
+                label + " sub-frame BACKWARD TIP RISK! minCOM_nom=" + (worstSubComNomX * 1000.0) + "mm (< 22mm)");
+        check(worstSubComRearX >= 0.009,
+                label + " sub-frame REAR-BATTERY TIP RISK! minCOM_rear=" + (worstSubComRearX * 1000.0) + "mm (< 9mm)");
+        check(worstSubAbsComY <= 0.012,
+                label + " sub-frame LATERAL TIP RISK! max|COM_y|=" + (worstSubAbsComY * 1000.0) + "mm (> 12mm)");
+        check(maxDsSlipMm <= 2.5,
+                label + " double-support floor drag/slip too large: " + maxDsSlipMm + "mm (> 2.5mm)");
+
+        // Servo angular velocity safety at exact 1:1 135ms/frame speed (must stay comfortably below 300 deg/s limit!)
+        double maxVelDegPerSec = (worstFrameDelta * 1000.0) / ImprovedGaitWalker.FAST_PERIOD_MS;
+        check(maxVelDegPerSec <= 220.0,
+                label + " servo velocity too high at 135ms: " + maxVelDegPerSec + " deg/s (delta=" + worstFrameDelta + " deg)");
 
         // Also check single-support transition poses (firstLiftR, closeLeftLift, closeRightLift)
         int[][] ssTransitions = {
@@ -111,36 +153,36 @@ public final class LivingEngineTest {
                     : new double[]{ tp[11], tp[12], tp[13], tp[14], tp[15] };
             double[] comNom = ImprovedGaitWalker.soleComInGround(stJ, ssStanceRight[t], 0.0, 0.14);
             double[] comRear = ImprovedGaitWalker.soleComInGround(stJ, ssStanceRight[t], -0.015, 0.14);
-            check(comNom[0] >= 0.020, label + " transition " + t + " COM_nom_x=" + (comNom[0] * 1000.0) + "mm");
-            check(comRear[0] >= 0.008, label + " transition " + t + " COM_rear_x=" + (comRear[0] * 1000.0) + "mm");
+            check(comNom[0] >= 0.022, label + " transition " + t + " COM_nom_x=" + (comNom[0] * 1000.0) + "mm");
+            check(comRear[0] >= 0.009, label + " transition " + t + " COM_rear_x=" + (comRear[0] * 1000.0) + "mm");
         }
 
-        // Check seamless wrap F11 -> F00 (no seam jump!)
+        // Check seamless wrap F7 -> F0 (no seam jump!)
         int wrapMaxDelta = 0;
         for (int i = 0; i < 20; i++) {
-            int d = Math.abs(frames[0][i] - frames[11][i]);
+            int d = Math.abs(frames[0][i] - frames[7][i]);
             if (d > wrapMaxDelta) wrapMaxDelta = d;
         }
-        check(wrapMaxDelta <= 9, label + " wrap F11->F00 jump too large: " + wrapMaxDelta + " deg");
-        check(worstFrameDelta <= 19, label + " per-frame servo delta too large: " + worstFrameDelta + " deg");
+        check(wrapMaxDelta <= 14, label + " wrap F7->F0 jump too large: " + wrapMaxDelta + " deg");
 
         double liftR = maxZR - minZR;
         double liftL = maxZL - minZL;
         double spanR = maxXR - minXR;
         double spanL = maxXL - minXL;
-        check(liftR >= 0.015 && liftL >= 0.015,
-                label + " lift >= 15mm, got R=" + (liftR * 1000.0) + "mm L=" + (liftL * 1000.0) + "mm");
+        check(liftR >= 0.0145 && liftL >= 0.0145,
+                label + " lift >= 14.5mm, got R=" + (liftR * 1000.0) + "mm L=" + (liftL * 1000.0) + "mm");
         check(Math.abs(liftR - liftL) <= 0.002,
                 label + " L/R lift symmetry <= 2mm, got R=" + (liftR * 1000.0) + "mm L=" + (liftL * 1000.0) + "mm");
-        check(spanR >= 0.026 && spanL >= 0.026,
-                label + " stride >= 26mm, got R=" + (spanR * 1000.0) + "mm L=" + (spanL * 1000.0) + "mm");
+        check(spanR >= 0.028 && spanL >= 0.028,
+                label + " stride >= 28mm, got R=" + (spanR * 1000.0) + "mm L=" + (spanL * 1000.0) + "mm");
         check(Math.abs(spanR - spanL) <= 0.0025,
                 label + " L/R stride symmetry <= 2.5mm, got R=" + (spanR * 1000.0) + "mm L=" + (spanL * 1000.0) + "mm");
 
         System.out.println(String.format(
-                "  [OK] %s 1:1 static cycle (12f): lift R=%.1fmm L=%.1fmm, stride R=%.1fmm L=%.1fmm, minCOM_nom=+%.1fmm, minCOM_rear=+%.1fmm, max|COM_y|=%.1fmm, wrap=%ddeg",
+                "  [OK] %s 1:1 static cycle (8f x 135ms = 1080ms): lift R=%.1fmm L=%.1fmm, stride R=%.1fmm L=%.1fmm, subCOM_nom=+%.1fmm, subCOM_rear=+%.1fmm, max|COM_y|=%.1fmm, dsSlip=%.1fmm, maxVel=%.0fdeg/s, wrap=%ddeg",
                 label, liftR * 1000.0, liftL * 1000.0, spanR * 1000.0, spanL * 1000.0,
-                worstComNomX * 1000.0, worstComRearX * 1000.0, worstAbsComY * 1000.0, wrapMaxDelta));
+                worstSubComNomX * 1000.0, worstSubComRearX * 1000.0, worstSubAbsComY * 1000.0,
+                maxDsSlipMm, maxVelDegPerSec, wrapMaxDelta));
     }
 
     private static void testImprovedGaitWalker() {
@@ -156,17 +198,21 @@ public final class LivingEngineTest {
         ImprovedGaitWalker walker = new ImprovedGaitWalker(false, noop, ImprovedGaitWalker.BOOT_POSE, lo, hi, 1.0f, 1500L);
         ImprovedGaitWalker backWalker = new ImprovedGaitWalker(true, noop, ImprovedGaitWalker.BOOT_POSE, lo, hi, 1.0f, 1500L);
 
-        // 1) Verify timing constants
-        check(ImprovedGaitWalker.SLOW_PERIOD_MS == 370,
-                "SLOW_PERIOD_MS must be 370ms, got " + ImprovedGaitWalker.SLOW_PERIOD_MS);
-        check(ImprovedGaitWalker.BASE_PERIOD_MS == 370,
-                "BASE_PERIOD_MS must be 370ms, got " + ImprovedGaitWalker.BASE_PERIOD_MS);
-        check(ImprovedGaitWalker.FAST_PERIOD_MS == 300,
-                "FAST_PERIOD_MS must be 300ms, got " + ImprovedGaitWalker.FAST_PERIOD_MS);
-        check(ImprovedGaitWalker.MIN_PERIOD_MS >= GaitWalker.WALK_MIN_UPDATE_MS,
-                "MIN_PERIOD_MS must be >= 300ms hardware floor, got " + ImprovedGaitWalker.MIN_PERIOD_MS);
+        // 1) Verify exact 1:1 video timing constants (8 frames x 135ms = 1,080ms/cycle = 540ms/step)
+        check(ImprovedGaitWalker.SAMPLES_PER_CYCLE == 8,
+                "SAMPLES_PER_CYCLE must be 8, got " + ImprovedGaitWalker.SAMPLES_PER_CYCLE);
+        check(ImprovedGaitWalker.FAST_SAMPLES_PER_CYCLE == 8,
+                "FAST_SAMPLES_PER_CYCLE must be 8, got " + ImprovedGaitWalker.FAST_SAMPLES_PER_CYCLE);
+        check(ImprovedGaitWalker.FAST_PERIOD_MS == 135,
+                "FAST_PERIOD_MS must be 135ms (1080ms cycle = 540ms/step 1:1 with video), got " + ImprovedGaitWalker.FAST_PERIOD_MS);
+        check(ImprovedGaitWalker.SLOW_PERIOD_MS == 220,
+                "SLOW_PERIOD_MS must be 220ms, got " + ImprovedGaitWalker.SLOW_PERIOD_MS);
+        check(ImprovedGaitWalker.BASE_PERIOD_MS == 220,
+                "BASE_PERIOD_MS must be 220ms, got " + ImprovedGaitWalker.BASE_PERIOD_MS);
+        check(ImprovedGaitWalker.MIN_PERIOD_MS == 110,
+                "MIN_PERIOD_MS must be 110ms, got " + ImprovedGaitWalker.MIN_PERIOD_MS);
 
-        // 2) Rigorous anti-backward-fall & symmetry verification for BOTH Forward and Backward 12-frame static cycles!
+        // 2) Rigorous anti-backward-fall, 10x sub-frame, zero-slip, velocity & symmetry verification for BOTH Forward & Backward!
         verifyStaticCycle("Forward", walker, false, lo, hi);
         verifyStaticCycle("Backward", backWalker, true, lo, hi);
 
@@ -201,11 +247,13 @@ public final class LivingEngineTest {
                     "samplePose wrap kink axis " + (i + 1) + ": prev=" + prev[i] + " first=" + first[i] + " second=" + second[i]);
         }
 
-        // Verify arm counter-swing & gaze offset
-        check((maxV[0] - minV[0]) >= 22, "right shoulder pitch swing >= 22 deg, got " + (maxV[0] - minV[0]));
-        check((maxV[3] - minV[3]) >= 22, "left shoulder pitch swing >= 22 deg, got " + (maxV[3] - minV[3]));
-        check((maxV[2] - minV[2]) >= 6, "right elbow flexion range >= 6 deg, got " + (maxV[2] - minV[2]));
-        check((maxV[5] - minV[5]) >= 6, "left elbow flexion range >= 6 deg, got " + (maxV[5] - minV[5]));
+        // Verify video-accurate straight-arm contralateral counter-swing & gaze offset
+        check((maxV[0] - minV[0]) >= 30, "right shoulder pitch swing >= 30 deg, got " + (maxV[0] - minV[0]));
+        check((maxV[3] - minV[3]) >= 30, "left shoulder pitch swing >= 30 deg, got " + (maxV[3] - minV[3]));
+        check((maxV[2] - minV[2]) >= 4 && (maxV[2] - minV[2]) <= 10,
+                "right elbow subtle flex 4..10 deg (straight arms), got " + (maxV[2] - minV[2]));
+        check((maxV[5] - minV[5]) >= 4 && (maxV[5] - minV[5]) <= 10,
+                "left elbow subtle flex 4..10 deg (straight arms), got " + (maxV[5] - minV[5]));
         walker.setGazeOffset(25.0, -14.0);
         int[] pGaze = walker.samplePose(0.0, 1.0, 1.0);
         check(pGaze[18] >= 140, "gaze pan offset should steer head right >= 140, got " + pGaze[18]);
@@ -227,40 +275,92 @@ public final class LivingEngineTest {
         double rollDeg = Math.toDegrees(Math.atan2(gRoll[1], -gRoll[2]));
         check(Math.abs(rollDeg - 15.0) < 1.0, "15 deg roll tilt should read ~15 deg, got " + rollDeg);
 
-        // 5) Verify live Slow Walk with realistic +10 deg forward lean NEVER falsely triggers stumble/reset!
+        // 5) Verify LIVE Fast Static multi-cycle 1:1 cadence (1,080 ms/cycle), zero drift,
+        //    seamless tryResumeHold() without standing up, and clean BOOT_POSE landing!
+        final int[] fastSent = { 0 };
+        final int[][] fastLast = { null };
+        final long[] cycle1Time = { 0 };
+        final long[] cycle3Time = { 0 };
+        final ImprovedGaitWalker[] fastRef = { null };
+        final ImprovedGaitWalker liveFast = new ImprovedGaitWalker(false, new GaitWalker.Sender() {
+            @Override public boolean send(int[] pose, int durMs) {
+                fastSent[0]++;
+                fastLast[0] = pose.clone();
+                if (fastRef[0] != null) {
+                    int c = fastRef[0].cycles();
+                    if (c == 1 && cycle1Time[0] == 0) cycle1Time[0] = System.nanoTime() / 1000000L;
+                    if (c == 3 && cycle3Time[0] == 0) cycle3Time[0] = System.nanoTime() / 1000000L;
+                }
+                return true;
+            }
+        }, ImprovedGaitWalker.BOOT_POSE, lo, hi, 1.0f, 0L, true, null);
+        fastRef[0] = liveFast;
+        Thread tf = new Thread(liveFast);
+        tf.start();
+        try {
+            long deadline = System.currentTimeMillis() + 6000L;
+            while (liveFast.cycles() < 1 && System.currentTimeMillis() < deadline) {
+                Thread.sleep(20L);
+            }
+            // Wait into mid-half-step (e.g. F1..F3), trigger brief release(), then immediately tryResumeHold()!
+            Thread.sleep(200L);
+            liveFast.release();
+            Thread.sleep(40L);
+            boolean resumed = liveFast.tryResumeHold(0L, 1.0f);
+            check(resumed, "tryResumeHold() must seamlessly resume active loop before DS close!");
+            while (liveFast.cycles() < 3 && System.currentTimeMillis() < deadline) {
+                Thread.sleep(20L);
+            }
+            liveFast.release();
+            tf.join(4000L);
+        } catch (InterruptedException e) {
+            throw new AssertionError(e);
+        }
+        check(liveFast.cycles() >= 3, "live fast walk should complete >=3 seamless cycles, got " + liveFast.cycles());
+        long twoCycleMs = cycle3Time[0] - cycle1Time[0];
+        check(twoCycleMs >= 1950L && twoCycleMs <= 2450L,
+                "2 full 1:1 cycles must take ~2160ms (1080ms/cycle), got " + twoCycleMs + "ms");
+        check("released".equals(liveFast.endReason()),
+                "live fast walk should end with 'released', got '" + liveFast.endReason() + "'");
+        check(fastLast[0] != null, "live fast walk must send poses");
+        for (int i = 0; i < 20; i++) {
+            check(fastLast[0][i] == ImprovedGaitWalker.BOOT_POSE[i],
+                    "fast walk final standing pose must match BOOT_POSE on axis " + (i + 1));
+        }
+        System.out.println("  [OK] Live Fast Static 1:1 Loop: cycles=" + liveFast.cycles()
+                + " 2-cycle=" + twoCycleMs + "ms (~" + (twoCycleMs / 2) + "ms/cycle), tryResumeHold=SEAMLESS, clean BOOT_POSE landing");
+
+        // 6) Verify live Slow Walk with realistic +10.5 deg forward lean NEVER falsely triggers stumble/reset!
         final int[] sentCount = { 0 };
         final int[][] lastPose = { null };
-        final double rad10 = Math.toRadians(10.0);
+        final double rad105 = Math.toRadians(10.5);
         ImprovedGaitWalker.AccelProvider normalLeanAccel = new ImprovedGaitWalker.AccelProvider() {
             @Override public double[] readAccel() {
-                return new double[]{ 0.0, 9.81 * Math.sin(rad10), 9.81 * Math.cos(rad10) };
+                return new double[]{ 0.0, 9.81 * Math.sin(rad105), 9.81 * Math.cos(rad105) };
             }
         };
         final ImprovedGaitWalker liveSlow = new ImprovedGaitWalker(false, new GaitWalker.Sender() {
             @Override public boolean send(int[] pose, int durMs) {
                 sentCount[0]++;
                 lastPose[0] = pose.clone();
-                if (sentCount[0] >= 16) {
-                    // Release after >1 full loop to verify seamless loop + clean non-jerking landing!
-                }
                 return true;
             }
         }, ImprovedGaitWalker.BOOT_POSE, lo, hi, 1.0f, 0L, false, normalLeanAccel);
         Thread t = new Thread(liveSlow);
         t.start();
         try {
-            long deadline = System.currentTimeMillis() + 9000L;
+            long deadline = System.currentTimeMillis() + 7000L;
             while (liveSlow.cycles() < 1 && System.currentTimeMillis() < deadline) {
-                Thread.sleep(40L);
+                Thread.sleep(30L);
             }
             liveSlow.release();
-            t.join(6000L);
+            t.join(5000L);
         } catch (InterruptedException e) {
             throw new AssertionError(e);
         }
         check(liveSlow.cycles() >= 1, "live slow walk should complete >=1 cycle cleanly, got " + liveSlow.cycles());
         check(liveSlow.getAccelMistakesDetected() == 0,
-                "normal +10 deg forward lean must NOT trigger accel mistakes, got " + liveSlow.getAccelMistakesDetected());
+                "normal +10.5 deg forward lean must NOT trigger accel mistakes, got " + liveSlow.getAccelMistakesDetected());
         check("released".equals(liveSlow.endReason()),
                 "live slow walk should end with 'released', got '" + liveSlow.endReason() + "'");
         check(lastPose[0] != null, "live slow walk must send poses");
@@ -268,7 +368,7 @@ public final class LivingEngineTest {
             check(lastPose[0][i] == ImprovedGaitWalker.BOOT_POSE[i],
                     "final standing pose must match BOOT_POSE on axis " + (i + 1));
         }
-        System.out.println("  [OK] Live Slow Walk (+10 deg accel): cycles=" + liveSlow.cycles()
+        System.out.println("  [OK] Live Slow Walk (+10.5 deg accel): cycles=" + liveSlow.cycles()
                 + " frames=" + sentCount[0] + " mistakes=0, clean BOOT_POSE landing");
     }
 

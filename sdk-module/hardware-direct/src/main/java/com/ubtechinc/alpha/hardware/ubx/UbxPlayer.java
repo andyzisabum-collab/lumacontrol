@@ -810,6 +810,15 @@ public final class UbxPlayer {
         if (w != null) w.setLeaseMs(ms);
     }
 
+    /** Resumes an active ImprovedGaitWalker if release/lease expiry happened before standing started. */
+    public boolean tryResumeWalk(long leaseMs, float speed) {
+        WalkSession w = walker;
+        if (isWalking() && w instanceof ImprovedGaitWalker) {
+            return ((ImprovedGaitWalker) w).tryResumeHold(leaseMs, speed);
+        }
+        return false;
+    }
+
     /** Live head gaze offset while walking with ImprovedGaitWalker (keeps eye contact in Follow Me). */
     public void setWalkGazeOffset(double panDeg, double tiltDeg) {
         WalkSession w = walker;

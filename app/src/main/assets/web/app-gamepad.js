@@ -2247,7 +2247,7 @@ function walkHoldBeatStart(k, alive, send) {
     } catch (e) {
       walkHoldBeatStop(k);
     }
-  }, 3000);
+  }, 1500);
 }
 
 // 收按鈕 up 規矩：正常一次搞定——按一下 WS 得回 down＋up 兩句，不有多餘第 3 句。
@@ -3609,6 +3609,7 @@ function gamepadBindFullscreen() {
 var walkHoldTimer = null;
 var walkHolding = false;
 var walkHoldDir = "fwd";
+var walkTickInFlight = false;
 var walkGlobalBound = false;
 
 function walkSpeedValue() {
@@ -3623,16 +3624,24 @@ function walkSetState(st) {
 }
 
 function walkTick() {
+  if (!walkHolding || walkTickInFlight) return;
+  walkTickInFlight = true;
   return Alpha2Api.walkStart({ speed: walkSpeedValue(), dir: walkHoldDir }).then(function (r) {
+    walkTickInFlight = false;
+    if (!walkHolding) return;
     if (r && r.ok === false) { walkSetState(null); if (r.error === "booting") walkHoldEnd(); return; }
     walkSetState(r && r.phase ? r.phase : "walking");
-  }).catch(function () { walkSetState(null); });
+  }).catch(function () {
+    walkTickInFlight = false;
+    if (walkHolding) walkSetState(null);
+  });
 }
 
 function walkHoldBegin(ev, dir) {
   if (walkHolding) return;
   walkHolding = true;
   walkHoldDir = dir === "back" ? "back" : "fwd";
+  walkTickInFlight = false;
   try { if (ev && ev.target && ev.target.setPointerCapture && ev.pointerId != null) ev.target.setPointerCapture(ev.pointerId); } catch (e) {}
   walkTick();
   walkHoldTimer = setInterval(walkTick, 250);
@@ -3641,6 +3650,7 @@ function walkHoldBegin(ev, dir) {
 function walkHoldEnd() {
   if (!walkHolding) return;
   walkHolding = false;
+  walkTickInFlight = false;
   if (walkHoldTimer) { clearInterval(walkHoldTimer); walkHoldTimer = null; }
   Alpha2Api.walkStop({}).then(function (r) {
     walkSetState(r && r.walking ? "standing" : null);
@@ -3652,8 +3662,14 @@ function walkBindBtn(id, dir) {
   if (!btn || btn.getAttribute("data-bound")) return;
   btn.setAttribute("data-bound", "1");
   btn.addEventListener("pointerdown", function (e) { e.preventDefault(); walkHoldBegin(e, dir); });
-  ["pointerup", "pointercancel", "lostpointercapture", "pointerleave"].forEach(function (n) {
+  ["pointerup", "pointercancel", "lostpointercapture"].forEach(function (n) {
     btn.addEventListener(n, function () { if (walkHoldDir === dir) walkHoldEnd(); });
+  });
+  btn.addEventListener("pointerleave", function (e) {
+    try {
+      if (btn.hasPointerCapture && e && e.pointerId != null && btn.hasPointerCapture(e.pointerId)) return;
+    } catch (err) {}
+    if (walkHoldDir === dir) walkHoldEnd();
   });
   btn.addEventListener("contextmenu", function (e) { e.preventDefault(); });
 }
