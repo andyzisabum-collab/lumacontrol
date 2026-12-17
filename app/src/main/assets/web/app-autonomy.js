@@ -90,6 +90,10 @@
       return isEn() ? "Wall nearby" : "附近有牆壁";
     }
     if (sc === "kickable" || s.kickableItemDetected) {
+      const leg = (s.kickableItemLeg || "").toLowerCase();
+      if (leg === "left") return isEn() ? "Item in front of left leg!" : "物品在左腳前方！";
+      if (leg === "right") return isEn() ? "Item in front of right leg!" : "物品在右腳前方！";
+      if (leg === "center") return isEn() ? "Item centered ahead!" : "物品在正前方！";
       return isEn() ? "Kickable item!" : "發現可踢物品！";
     }
     if (sc === "obstacle") {
@@ -176,7 +180,7 @@
           const mTxt = mistakes > 0 ? (en ? (" · " + mistakes + " err") : (" · 偵錯 " + mistakes)) : "";
           wmReadout.textContent = (en ? "Slow · Accel ON" : "慢速 · 加速度計運作中") + (tilt ? (" (" + tilt + ")") : "") + mTxt;
         } else {
-          wmReadout.textContent = en ? "Slow · 220ms + Accel ready" : "慢速 · 220ms＋加速度計就緒";
+          wmReadout.textContent = en ? "Slow · 165ms + Accel ready" : "慢速 · 165ms＋加速度計就緒";
         }
       }
     }
@@ -199,10 +203,7 @@
       orb.classList.toggle("following", !restingActive && !socialActive && !s.thinkingMode && !s.roamingMode && !!s.followHuman);
     }
 
-    const slackenBtn = el("homeSlackenBtn");
-    if (slackenBtn) {
-      slackenBtn.classList.toggle("is-slackened", !!s.servosSlackened);
-    }
+    updateSlackenButtons(!!s.servosSlackened, !!s.powerOnInProgress);
 
     const phaseBadge = el("autonomyPhaseBadge");
     if (phaseBadge) {
@@ -253,21 +254,6 @@
       }
     }
 
-    const aiBadge = el("autonomyAiBadge");
-    if (aiBadge) {
-      if (s.aiConnected) {
-        aiBadge.textContent = s.aiMicActive
-          ? (isEn() ? "Listening" : "聆聽中")
-          : (isEn() ? "Voice ready" : "語音已就緒");
-        aiBadge.className = "telemetry-pill pill-emerald";
-      } else if (s.aiPairingCode) {
-        aiBadge.textContent = (isEn() ? "Pair: " : "配對碼: ") + s.aiPairingCode;
-        aiBadge.className = "telemetry-pill pill-warn";
-      } else {
-        aiBadge.textContent = isEn() ? "Connecting…" : "連線中…";
-        aiBadge.className = "telemetry-pill pill-muted";
-      }
-    }
 
     const pairBanner = el("autonomyPairingBanner");
     const pairCodeOut = el("autonomyPairingCodeOut");
@@ -462,10 +448,55 @@
         visionText.classList.remove("is-warn");
       } else {
         visionText.textContent = isEn()
-          ? "Photos Luma takes will appear here with what it notices."
-          : "Luma 拍下的畫面與所見所感會靜靜顯示在這裡。";
+          ? "Photos your robot takes will appear here with what it notices."
+          : "機械人拍下的畫面與所見所感會靜靜顯示在這裡。";
         visionText.classList.remove("is-warn");
       }
+    }
+
+    // Live item-to-leg alignment banner & left/right kick button highlights
+    const legBanner = el("autonomyKickLegReadout");
+    const leftBtn = el("autonomyKickLeftBtn");
+    const rightBtn = el("autonomyKickRightBtn");
+    const itemDetected = !!s.kickableItemDetected;
+    const itemLeg = (s.kickableItemLeg || "none").toLowerCase();
+    const recLeg = (s.kickableRecommendedLeg || "").toLowerCase();
+    const bearingDeg = (typeof s.kickableBearingDeg === "number") ? s.kickableBearingDeg : 0;
+    const bearingTxt = (bearingDeg >= 0 ? "+" : "") + bearingDeg.toFixed(0) + "°";
+
+    if (legBanner) {
+      const en = isEn();
+      legBanner.classList.remove("is-left", "is-right", "is-center");
+      if (itemDetected && itemLeg === "left") {
+        legBanner.classList.add("is-left");
+        legBanner.textContent = en
+          ? ("Item in front of LEFT leg (" + bearingTxt + ") — ready to kick forward with left leg")
+          : ("物品在左腳前方（" + bearingTxt + "）— 建議用左腳向前踢");
+      } else if (itemDetected && itemLeg === "right") {
+        legBanner.classList.add("is-right");
+        legBanner.textContent = en
+          ? ("Item in front of RIGHT leg (" + bearingTxt + ") — ready to kick forward with right leg")
+          : ("物品在右腳前方（" + bearingTxt + "）— 建議用右腳向前踢");
+      } else if (itemDetected && itemLeg === "center") {
+        legBanner.classList.add("is-center");
+        const nearEn = recLeg === "left" ? "left" : "right";
+        const nearZh = recLeg === "left" ? "左腳" : "右腳";
+        legBanner.textContent = en
+          ? ("Item centered between legs (" + bearingTxt + " · nearest: " + nearEn + " leg)")
+          : ("物品在雙腳正前方（" + bearingTxt + " · 較近" + nearZh + "）");
+      } else {
+        legBanner.textContent = en
+          ? "No floor item detected in front of either leg"
+          : "雙腳前方暫無物品";
+      }
+    }
+    if (leftBtn) {
+      leftBtn.classList.toggle("is-leg-target", itemDetected && (itemLeg === "left" || (itemLeg === "center" && recLeg === "left")));
+      leftBtn.disabled = !!s.kickInProgress;
+    }
+    if (rightBtn) {
+      rightBtn.classList.toggle("is-leg-target", itemDetected && (itemLeg === "right" || (itemLeg === "center" && recLeg === "right")));
+      rightBtn.disabled = !!s.kickInProgress;
     }
 
     // Detected scene entities & objects chips
@@ -476,7 +507,14 @@
       if (s.lastRecognizedPersonName) tags.push({ text: s.lastRecognizedPersonName, kind: "person" });
       else if (s.detectedFaces > 0) tags.push({ text: isEn() ? "Person" : "人類", kind: "person" });
       if (s.legsDetected) tags.push({ text: isEn() ? "Someone standing nearby" : "有人站在身旁", kind: "legs" });
-      if (s.kickableItemDetected) tags.push({ text: isEn() ? "Kickable floor item" : "可踢地面物品", kind: "obj" });
+      if (itemDetected) {
+        let kLabel;
+        if (itemLeg === "left") kLabel = isEn() ? "Floor item · Left leg" : "地面物品 · 左腳前";
+        else if (itemLeg === "right") kLabel = isEn() ? "Floor item · Right leg" : "地面物品 · 右腳前";
+        else if (itemLeg === "center") kLabel = isEn() ? "Floor item · Center" : "地面物品 · 正前方";
+        else kLabel = isEn() ? "Kickable floor item" : "可踢地面物品";
+        tags.push({ text: kLabel, kind: "obj" });
+      }
       if (s.wallDetected) tags.push({ text: isEn() ? "Wall ahead" : "前方有牆", kind: "wall" });
       const objs = Array.isArray(s.detectedObjects) ? s.detectedObjects : [];
       objs.forEach(function (o) {
@@ -634,6 +672,49 @@
     });
   };
 
+  function updateSlackenButtons(isSlackened, isPoweringOn) {
+    const btns = document.querySelectorAll(".slacken-btn");
+    const key = isPoweringOn
+      ? "powering_on_btn"
+      : (isSlackened ? "power_back_on_btn" : "slacken_servos_btn");
+    const fallback = isPoweringOn
+      ? (isEn() ? "Checking & Powering On…" : "偵測姿態並起身中…")
+      : (isSlackened
+        ? (isEn() ? "Power Back On" : "重新上電起身")
+        : (isEn() ? "Slacken Servos" : "放鬆所有舵機"));
+    const labelText = (typeof t === "function") ? t(key) : fallback;
+    btns.forEach(function (btn) {
+      btn.classList.toggle("is-power-on", !!(isSlackened || isPoweringOn));
+      btn.classList.toggle("is-powering", !!isPoweringOn);
+      btn.classList.toggle("is-slackened", false);
+      btn.disabled = !!isPoweringOn;
+      const span = btn.querySelector(".slacken-label") || btn.querySelector("span");
+      if (span) {
+        span.setAttribute("data-i18n", key);
+        span.textContent = labelText;
+      }
+    });
+  }
+
+  window.onSlackenOrPowerBtnClick = function () {
+    if (autonomyState && autonomyState.powerOnInProgress) return;
+    if (autonomyState && autonomyState.servosSlackened) {
+      window.powerBackOnServos();
+    } else {
+      window.openSlackenConfirm();
+    }
+  };
+
+  window.powerBackOnServos = function () {
+    updateSlackenButtons(true, true);
+    Alpha2Api.servoPowerOn().then(function () {
+      setTimeout(refreshAutonomyStatus, 250);
+      setTimeout(refreshAutonomyStatus, 1000);
+    }).catch(function () {
+      refreshAutonomyStatus();
+    });
+  };
+
   window.openSlackenConfirm = function () {
     const modal = el("slackenConfirmModal");
     if (!modal) return;
@@ -657,6 +738,8 @@
     if (denyBtn) denyBtn.disabled = true;
     Alpha2Api.servoSlacken().then(function () {
       window.closeSlackenConfirm();
+      if (autonomyState) autonomyState.servosSlackened = true;
+      updateSlackenButtons(true, false);
       setTimeout(refreshAutonomyStatus, 250);
     }).catch(function () {
       window.closeSlackenConfirm();

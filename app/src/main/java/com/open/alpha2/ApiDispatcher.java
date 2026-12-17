@@ -494,6 +494,10 @@ public final class ApiDispatcher {
                 return autonomyCenter != null
                         ? autonomyCenter.slackenServosNowResponse()
                         : ubxApi.servoSlackenResponse();
+            case "servo/power-on":
+                return autonomyCenter != null
+                        ? autonomyCenter.powerBackOnNowResponse()
+                        : HttpServer.ApiResponse.badRequest("autonomy center unavailable");
             case "servo/calibrate":
                 if (autonomyCenter != null) autonomyCenter.onManualServoActivity();
                 return ubxApi.servoCalibrateResponse(query);

@@ -465,6 +465,7 @@ public class MainActivity extends Activity implements XiaozhiBridge.HostState, G
                 faceTrackCenter, colorTrackCenter, objectTrackCenter, sonarCenter,
                 actionDirect, ubxApi, ledCenter, xiaozhiBridge);
         autonomyCenter.setPolicyCenter(policyCenter);
+        autonomyCenter.setFallRecoveryCenter(fallRecoveryCenter);
         cameraApi.setAutonomyCenter(autonomyCenter);
         // 低電量兩級鎖的「全部停」動作（DeviceStatus 偵測電量，這裡負責停各個 Center）。
         // 全部 null-guard＋各自 try/catch；在 DeviceStatus 的 worker 線程跑，不是 main thread。

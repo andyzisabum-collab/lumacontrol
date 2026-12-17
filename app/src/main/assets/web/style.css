@@ -3513,6 +3513,40 @@ body.has-log-dock main {
   background: rgba(196, 181, 253, 0.10);
   border-color: rgba(196, 181, 253, 0.24);
 }
+.autonomy-kick-leg-banner {
+  padding: 8px 12px;
+  border-radius: 10px;
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: #9ca3af;
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  transition: background 0.2s ease, border-color 0.2s ease, color 0.2s ease;
+}
+.autonomy-kick-leg-banner.is-left,
+.autonomy-kick-leg-banner.is-right {
+  color: #fef3c7;
+  background: rgba(251, 191, 36, 0.12);
+  border-color: rgba(251, 191, 36, 0.38);
+}
+.autonomy-kick-leg-banner.is-center {
+  color: #cffafe;
+  background: rgba(34, 211, 238, 0.10);
+  border-color: rgba(34, 211, 238, 0.34);
+}
+.autonomy-kick-actions {
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.autonomy-kick-actions button {
+  flex: 1 1 150px;
+}
+.autonomy-kick-actions button.is-leg-target {
+  color: #fef3c7;
+  background: rgba(251, 191, 36, 0.20);
+  border-color: rgba(251, 191, 36, 0.60);
+  box-shadow: 0 0 0 1px rgba(251, 191, 36, 0.28);
+}
 
 /* Soft collapsible disclosure for thoughts & memory */
 .soft-disclosure {
@@ -3741,6 +3775,21 @@ body.has-log-dock main {
   color: #cbd5e1;
   background: rgba(148, 163, 184, 0.12);
   border-color: rgba(148, 163, 184, 0.28);
+}
+.slacken-btn.is-power-on {
+  color: #d1fae5;
+  background: rgba(16, 185, 129, 0.16);
+  border-color: rgba(52, 211, 153, 0.44);
+  box-shadow: 0 4px 16px rgba(16, 185, 129, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.09);
+}
+.slacken-btn.is-power-on:hover {
+  background: rgba(16, 185, 129, 0.26);
+  border-color: rgba(110, 231, 183, 0.65);
+  box-shadow: 0 6px 22px rgba(16, 185, 129, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+.slacken-btn.is-powering {
+  opacity: 0.78;
+  cursor: wait;
 }
 .slacken-icon {
   width: 14px;

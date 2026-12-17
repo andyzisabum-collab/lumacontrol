@@ -105,6 +105,7 @@ public final class AutonomyCenter {
     private final ConsciousnessEngine consciousnessEngine = new ConsciousnessEngine();
     private final LivingIdleController livingIdle;
     private volatile PolicyCenter policyCenter;
+    private volatile FallRecoveryCenter fallRecoveryCenter;
     private final ExecutorService photoExecutor = Executors.newSingleThreadExecutor();
     private final Random random = new Random();
 
@@ -157,6 +158,11 @@ public final class AutonomyCenter {
     private volatile boolean kickableItemDetected = false;
     private volatile float kickableConfidence = 0f;
     private volatile float kickableCenterX = 0.5f;
+    private volatile float kickableCenterY = 0.75f;
+    private volatile String kickableItemLeg = "none";       // "left", "right", "center", "none"
+    private volatile String kickableRecommendedLeg = "";    // "left", "right", ""
+    private volatile double kickableBearingDeg = 0.0;
+    private volatile double kickableLateralCm = 0.0;
     private volatile int consecutiveKickableFrames = 0;
     private volatile long lastKickAtMs = 0L;
     private final java.util.concurrent.atomic.AtomicBoolean kickInProgress =
@@ -165,7 +171,10 @@ public final class AutonomyCenter {
     // Boredom & servo power-cut resting state (at 5s camera cadence: 18 checks = 90s bored, 30 checks = 150s rest)
     private volatile boolean servosSlackened = false;
     private volatile boolean needStandUpOnWake = false;
+    private volatile long slackenGeneration = 0L;
     private final java.util.concurrent.atomic.AtomicBoolean crouchInProgress =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
+    private final java.util.concurrent.atomic.AtomicBoolean powerOnInProgress =
             new java.util.concurrent.atomic.AtomicBoolean(false);
     private volatile int boredomLevel = 0;
     private volatile long lastInterestingAtMs = System.currentTimeMillis();
@@ -312,8 +321,13 @@ public final class AutonomyCenter {
         this.policyCenter = policyCenter;
     }
 
+    public void setFallRecoveryCenter(FallRecoveryCenter fallRecoveryCenter) {
+        this.fallRecoveryCenter = fallRecoveryCenter;
+    }
+
     private boolean isServosBusyForLivingIdle() {
         if (shutdownRequested || servosSlackened || crouchInProgress.get() || kickInProgress.get()
+                || powerOnInProgress.get()
                 || thinkingEnabled || roamingEnabled || isFollowHumanEnabled() || isRobotBusyWithMotion()
                 || PowerControl.isInSavePower()
                 || com.ubtechinc.alpha.hardware.DirectChestController.isExternalMotionActive()
@@ -458,8 +472,10 @@ public final class AutonomyCenter {
                     useLeft = true;
                 } else if ("right".equalsIgnoreCase(side)) {
                     useLeft = false;
+                } else if (kickableItemDetected && !kickableRecommendedLeg.isEmpty()) {
+                    useLeft = "left".equals(kickableRecommendedLeg);
                 } else {
-                    useLeft = kickableItemDetected ? (kickableCenterX < 0.50f) : (kickCount % 2 == 1);
+                    useLeft = (kickCount % 2 == 1);
                 }
                 performBalancedKick(useLeft, "manual");
             }
@@ -829,9 +845,9 @@ public final class AutonomyCenter {
         if (needStandUpOnWake) {
             needStandUpOnWake = false;
             thinkingPhase = "AWAKENING";
-            recordThought("AWAKENING", "action", "Standing back up smoothly from resting crouch...");
-            try { actionDirect.standUp(); } catch (Throwable ignored) {}
-            if (!sleepInterruptibly(2150)) return;
+            publishAutonomyUpdate();
+            performOrientationCheckedStandUp("Waking up");
+            if (shutdownRequested || !thinkingEnabled || Thread.currentThread().isInterrupted()) return;
         }
 
         // Initial curious panoramic inspection in place
@@ -945,9 +961,9 @@ public final class AutonomyCenter {
             if (needStandUpOnWake) {
                 needStandUpOnWake = false;
                 thinkingPhase = "AWAKENING";
-                recordThought("AWAKENING", "action", "Standing back up smoothly before roaming...");
-                try { actionDirect.standUp(); } catch (Throwable ignored) {}
-                if (!sleepInterruptibly(2150)) return;
+                publishAutonomyUpdate();
+                performOrientationCheckedStandUp("Waking up before roaming");
+                if (shutdownRequested || !roamingEnabled || Thread.currentThread().isInterrupted()) return;
             }
 
             long lastWallAt = 0L;
@@ -1023,7 +1039,8 @@ public final class AutonomyCenter {
                         && (consecutiveKickableFrames >= 3 || kickableConfidence >= 0.78f)
                         && consecutiveFaceFrames == 0 && consecutiveLegsFrames == 0 && !visualWall
                         && (now - lastKickAtMs) >= KICK_COOLDOWN_MS) {
-                    boolean useLeft = kickableCenterX < 0.50f;
+                    boolean useLeft = "left".equals(kickableRecommendedLeg)
+                            || (kickableRecommendedLeg.isEmpty() && kickableCenterX < 0.50f);
                     consecutiveKickableFrames = 0;
                     consecutiveSonarWallReadings = 0;
                     ledRoamingSet = false;
@@ -1038,7 +1055,8 @@ public final class AutonomyCenter {
                 if (kickObjectsEnabled && kickableItemDetected && consecutiveKickableFrames >= 2 && !visualWall
                         && sonarWall && sonarCm >= 14 && consecutiveFaceFrames == 0 && consecutiveLegsFrames == 0
                         && (now - lastKickAtMs) >= KICK_COOLDOWN_MS) {
-                    boolean useLeft = kickableCenterX < 0.50f;
+                    boolean useLeft = "left".equals(kickableRecommendedLeg)
+                            || (kickableRecommendedLeg.isEmpty() && kickableCenterX < 0.50f);
                     consecutiveKickableFrames = 0;
                     consecutiveSonarWallReadings = 0;
                     ledRoamingSet = false;
@@ -1204,10 +1222,39 @@ public final class AutonomyCenter {
         return sleepInterruptibly(180);
     }
 
+    /** Reads live head pan servo (#19) from UbxApi (fallback PAN_HOME = 120). */
+    private int currentHeadPanServo() {
+        try {
+            if (ubxApi != null) {
+                int[] cur = ubxApi.currentPose20();
+                if (cur != null && cur.length >= 19 && cur[18] >= 60 && cur[18] <= 180) {
+                    return cur[18];
+                }
+            }
+        } catch (Throwable ignored) {}
+        return WalkFollower.PAN_HOME;
+    }
+
+    /** Updates floor-item perception fields and head-pan-compensated leg alignment state. */
+    private void updateKickableItemLegState(boolean detected, float conf, float cx, float cy, int sonarCm) {
+        kickableItemDetected = detected;
+        kickableConfidence = conf;
+        kickableCenterX = cx;
+        kickableCenterY = cy;
+        ForwardKickPlanner.ItemLegEstimate est = ForwardKickPlanner.detectItemLeg(
+                detected, cx, cy, currentHeadPanServo(), sonarCm);
+        kickableItemLeg = est.legZone;
+        kickableRecommendedLeg = est.recommendedLeg;
+        kickableBearingDeg = est.bearingDeg;
+        kickableLateralCm = est.lateralCm;
+    }
+
     /**
-     * Executes a hardware-balanced single-leg kick using UBTECH Alpha2's verified IkPose
-     * KICK_L_POSE / KICK_R_POSE keyframes: settles to BOOT_POSE -> shifts weight cleanly onto
-     * stance foot -> winds up -> crisp kick -> retracts -> returns smoothly to balanced BOOT_POSE.
+     * Executes a hardware-balanced STRAIGHT-FORWARD single-leg kick using {@link ForwardKickPlanner}
+     * (verified 3D URDF FK across all 10 stages + 10× interpolated sub-frames):
+     * settles to flat crouch -> shifts COM squarely over stance sole in double support ->
+     * winds kicking leg back -> drives knee &amp; foot straight FORWARD (+102 mm reach, zero sideways
+     * roll) -> retracts above floor -> plants flat -> re-centers -> returns cleanly to BOOT_POSE.
      */
     private void performBalancedKick(boolean useLeft, String source) {
         if (shutdownRequested || MotionLock.isLocked() || !kickInProgress.compareAndSet(false, true)) {
@@ -1227,38 +1274,31 @@ public final class AutonomyCenter {
             thinkingPhase = "KICKING";
             String sideWord = useLeft ? "left" : "right";
             int confPct = Math.round(kickableConfidence * 100f);
+            String legNote = (!"none".equals(kickableItemLeg) && !kickableItemLeg.isEmpty())
+                    ? (" (item in front of " + kickableItemLeg + " leg)") : "";
             recordThought("KICKING", "action",
                     "manual".equals(source)
-                            ? ("Executing balanced " + sideWord + "-leg kick!")
-                            : ("Detected good-sized floor item (" + confPct + "%) — kicking with " + sideWord + " leg!"));
+                            ? ("Executing forward " + sideWord + "-leg kick" + legNote + "!")
+                            : ("Detected floor item (" + confPct + "%" + legNote + ") — kicking forward with " + sideWord + " leg!"));
             try { ledCenter.setHeadEyeLedLong(3, 8); } catch (Throwable ignored) {}
+            publishAutonomyUpdate();
 
-            int sign = useLeft ? -1 : 1;
-            int[] boot = IkPose.bootPose();
+            int curPan = currentHeadPanServo();
+            int curTilt = currentHeadTiltDeg;
+            ForwardKickPlanner.KickStage[] stages = ForwardKickPlanner.buildKickSequence(useLeft, curPan, curTilt);
 
-            // 2) Settle squarely onto both flat feet in BOOT_POSE first
-            if (ubxApi != null) {
-                ubxApi.sendPose20(boot, 480);
-            }
-            if (!sleepInterruptibly(540)) return;
-
-            // 3) Balanced 5-stage kick sequence using verified KICK_L/R_POSE interpolation
-            int[] pcts = { sign * 32, sign * 64, sign * 100, sign * 40, 0 };
-            int[] times = { 520, 380, 280, 420, 560 };
-            int[] pauses = { 560, 410, 330, 460, 620 };
-            for (int i = 0; i < pcts.length && !shutdownRequested; i++) {
+            // 2) Execute each verified straight-forward kick stage smoothly
+            for (int i = 0; i < stages.length && !shutdownRequested; i++) {
                 if (MotionLock.isLocked()) return;
-                int[] pose = (pcts[i] == 0)
-                        ? boot
-                        : IkPose.compute("kick", pcts[i], boot, boot);
+                ForwardKickPlanner.KickStage st = stages[i];
                 if (ubxApi != null) {
-                    ubxApi.sendPose20(pose, times[i]);
+                    ubxApi.sendPose20(st.pose, st.moveMs);
                 }
-                if (!sleepInterruptibly(pauses[i])) return;
+                if (!sleepInterruptibly(st.pauseMs)) return;
             }
             kickCount++;
             recordThought("KICKING", "action",
-                    "Balanced " + sideWord + " kick complete (#" + kickCount + ") — steady on both feet.");
+                    "Forward " + sideWord + "-leg kick complete (#" + kickCount + ") — steady on both feet.");
         } finally {
             kickInProgress.set(false);
             if (!roamingEnabled && !thinkingEnabled) {
@@ -1857,6 +1897,12 @@ public final class AutonomyCenter {
                 legsDetected = faceTrackCenter.isLastLegsDetected();
                 wallDetected = faceTrackCenter.isLastWallDetected();
                 detectedScene = faceTrackCenter.getLastSceneLabel();
+                updateKickableItemLegState(
+                        faceTrackCenter.isLastKickableItemDetected(),
+                        faceTrackCenter.getLastKickableConfidence(),
+                        faceTrackCenter.getLastKickableCenterX(),
+                        faceTrackCenter.getLastKickableCenterY(),
+                        sonarCm);
                 if (legsDetected) lastLegsDetectedAtMs = now;
                 CameraController.Frame f = cameraController.getLastFrame();
                 if (f != null && f.jpeg != null && f.jpeg.length > 0) {
@@ -2249,9 +2295,8 @@ public final class AutonomyCenter {
             legsCenterX = pa.legsCenterX;
             wallDetected = pa.wallDetected;
             wallConfidence = pa.wallConfidence;
-            kickableItemDetected = pa.kickableItemDetected;
-            kickableConfidence = pa.kickableConfidence;
-            kickableCenterX = pa.kickableCenterX;
+            updateKickableItemLegState(pa.kickableItemDetected, pa.kickableConfidence,
+                    pa.kickableCenterX, pa.kickableCenterY, sonarCm);
             detectedScene = pa.primaryScene;
 
             if (pa.legsDetected) {
@@ -2440,9 +2485,15 @@ public final class AutonomyCenter {
             o.put("roamingMode", roamingEnabled);
             o.put("kickObjects", kickObjectsEnabled);
             o.put("kickCount", kickCount);
+            o.put("kickInProgress", kickInProgress.get());
             o.put("kickableItemDetected", kickableItemDetected);
             o.put("kickableConfidence", Math.round(kickableConfidence * 100f) / 100.0);
             o.put("kickableCenterX", Math.round(kickableCenterX * 100f) / 100.0);
+            o.put("kickableCenterY", Math.round(kickableCenterY * 100f) / 100.0);
+            o.put("kickableItemLeg", kickableItemLeg);
+            o.put("kickableRecommendedLeg", kickableRecommendedLeg);
+            o.put("kickableBearingDeg", Math.round(kickableBearingDeg * 10.0) / 10.0);
+            o.put("kickableLateralCm", Math.round(kickableLateralCm * 10.0) / 10.0);
             o.put("thinkingPhase", thinkingPhase);
             o.put("followHuman", isFollowHumanEnabled());
             o.put("faceRecognition", faceRecogEnabled);
@@ -2484,6 +2535,7 @@ public final class AutonomyCenter {
             o.put("itemsInspected", itemsInspected);
             o.put("explorationCycles", explorationCycles);
             o.put("servosSlackened", servosSlackened);
+            o.put("powerOnInProgress", powerOnInProgress.get());
             o.put("boredomLevel", boredomLevel);
             o.put("livingIdle", livingIdleEnabled);
             o.put("livingIdleActive", livingIdle.isActivelyAnimating());
@@ -2791,6 +2843,7 @@ public final class AutonomyCenter {
         StringBuilder failed = new StringBuilder();
         livingIdle.notifyExternalMotionYield();
         int slackened = ubxApi != null ? ubxApi.slackenAllServos(failed) : 0;
+        slackenGeneration++;
         servosSlackened = true;
         needStandUpOnWake = true;
         thinkingPhase = "SLACKENED";
@@ -2805,5 +2858,96 @@ public final class AutonomyCenter {
         sb.append(",\"slackened\":").append(slackened);
         sb.append(",\"failed\":[").append(failed).append("]}");
         return HttpServer.ApiResponse.ok(sb.toString());
+    }
+
+    /**
+     * Checks accelerometer posture (briefly turning accelerometer on if needed) and stands up
+     * using either {@code ActionDirect.standUp()} (if upright) or the existing self stand-up
+     * animations ({@code BackStand} / {@code FrontStand}) via {@link FallRecoveryCenter}.
+     */
+    private void performOrientationCheckedStandUp(String prefix) {
+        FallRecoveryCenter frc = this.fallRecoveryCenter;
+        if (frc != null) {
+            recordThought("AWAKENING", "action",
+                    prefix + " — checking orientation with accelerometer...");
+            publishAutonomyUpdate();
+            FallRecoveryCenter.PowerOnResult res = frc.powerBackOnWithOrientationCheck();
+            String tiltText = Double.isNaN(res.initialTiltDeg)
+                    ? ""
+                    : String.format(Locale.US, " (%.0f°)", res.initialTiltDeg);
+            if ("back".equals(res.posture) || "front".equals(res.posture)) {
+                recordThought("AWAKENING", "action",
+                        prefix + ": detected lying on " + res.posture + tiltText
+                                + " — ran " + res.action + " to get back up.");
+            } else if ("upright".equals(res.posture)) {
+                recordThought("AWAKENING", "action",
+                        prefix + ": robot is upright" + tiltText + " — servos powered back on.");
+            } else {
+                recordThought("AWAKENING", "action",
+                        prefix + ": powered servos back on into standing pose.");
+            }
+        } else {
+            recordThought("AWAKENING", "action", prefix + " — powering servos back on...");
+            publishAutonomyUpdate();
+            try { actionDirect.standUp(); } catch (Throwable ignored) {}
+            sleepInterruptibly(2150);
+        }
+    }
+
+    /**
+     * Powers servos back on after slackening: quickly turns on the accelerometer to check if
+     * the robot is upright, and if not upright automatically uses the existing self stand-up
+     * animations ({@code BackStand} / {@code FrontStand}) to get up cleanly.
+     */
+    public HttpServer.ApiResponse powerBackOnNowResponse() {
+        if (shutdownRequested) {
+            return HttpServer.ApiResponse.badRequest("autonomy center shutting down");
+        }
+        if (MotionLock.isLocked()) {
+            return HttpServer.ApiResponse.ok(
+                    "{\"ok\":false,\"error\":\"Low battery motion lock active\"}");
+        }
+        if (!powerOnInProgress.compareAndSet(false, true)) {
+            return HttpServer.ApiResponse.ok(
+                    "{\"ok\":true,\"alreadyInProgress\":true,\"powerOnInProgress\":true}");
+        }
+
+        final long genAtStart = slackenGeneration;
+        thinkingPhase = "AWAKENING";
+        livingIdle.notifyExternalMotionYield();
+        recordThought("AWAKENING", "action",
+                "Powering back on — checking orientation with accelerometer...");
+        publishAutonomyUpdate();
+        notifyChanged();
+
+        Thread t = new Thread(new Runnable() {
+            @Override public void run() {
+                try {
+                    performOrientationCheckedStandUp("Power Back On");
+                } catch (Throwable e) {
+                    Log.w(TAG, "powerBackOn failed", e);
+                    try { actionDirect.standUp(); } catch (Throwable ignored) {}
+                } finally {
+                    powerOnInProgress.set(false);
+                    // Only clear slackened state if user did not re-slacken while standing up
+                    if (!shutdownRequested && slackenGeneration == genAtStart) {
+                        servosSlackened = false;
+                        needStandUpOnWake = false;
+                        consciousnessEngine.setResting(false);
+                        try { ledCenter.setHeadEyeLedLong(6, 7); } catch (Throwable ignored) {}
+                        if ("AWAKENING".equals(thinkingPhase)) {
+                            thinkingPhase = "IDLE";
+                        }
+                    }
+                    publishAutonomyUpdate();
+                    notifyChanged();
+                }
+            }
+        }, "PowerBackOn");
+        t.setDaemon(true);
+        t.start();
+
+        return HttpServer.ApiResponse.ok(
+                "{\"ok\":true,\"queued\":true,\"powerOnInProgress\":true}");
     }
 }

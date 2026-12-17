@@ -134,16 +134,15 @@
       </span>
     </div>
     <div class="cockpit-telemetry-pills">
-      <span id="autonomyAiBadge" class="telemetry-pill pill-muted">連線中…</span>
       <span id="autonomyMoodBadge" class="telemetry-pill pill-cyan">好奇中</span>
       <span id="autonomySceneBadge" class="telemetry-pill pill-muted">觀察環境中</span>
       <span id="autonomyGaitBadge" class="telemetry-pill pill-cyan">自然步行</span>
-      <button type="button" id="homeSlackenBtn" class="slacken-btn" onclick="openSlackenConfirm()">
+      <button type="button" id="homeSlackenBtn" class="slacken-btn" onclick="onSlackenOrPowerBtnClick()">
         <svg class="slacken-icon" viewBox="0 0 18 18" fill="none" aria-hidden="true">
           <path d="M9 2.5V8.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
           <path d="M5.2 4.8A5.8 5.8 0 1 0 12.8 4.8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
         </svg>
-        <span data-i18n="slacken_servos_btn">Slacken Servos</span>
+        <span class="slacken-label" data-i18n="slacken_servos_btn">Slacken Servos</span>
       </button>
     </div>
     <div id="autonomyPairingBanner" class="autonomy-pairing-banner" style="display:none">
@@ -256,7 +255,7 @@
       <div class="autonomy-sensor-head">
         <div class="autonomy-sw-copy">
           <div class="autonomy-sw-title" data-i18n="autonomy_walk_mode_t">步行模式</div>
-          <div class="autonomy-sw-desc" data-i18n="autonomy_walk_mode_d">慢速啟用加速度計保護（220ms）、快速 1:1 純靜態循環（135ms），或自動切換依牆距變換</div>
+          <div class="autonomy-sw-desc" data-i18n="autonomy_walk_mode_d">慢速直立高姿＋加速度計防前傾（165ms）、快速直立甩踝（105ms），或自動切換依牆距變換</div>
         </div>
         <span id="autonomyWalkModeReadout" class="autonomy-subtle-meta">Slow · Accel</span>
       </div>
@@ -287,18 +286,22 @@
   <section class="autonomy-panels-grid">
     <div class="card autonomy-vision-card">
       <div class="autonomy-card-head">
-        <h2 data-i18n="autonomy_vision_h">Alpha2 眼中的世界</h2>
+        <h2 data-i18n="autonomy_vision_h">機械人的視野</h2>
         <span id="autonomyVisionCount" class="autonomy-subtle-meta"></span>
       </div>
       <div class="autonomy-thumb-frame autonomy-thumb-large">
-        <img id="autonomyVisionThumb" alt="What Alpha2 sees" style="display:none">
+        <img id="autonomyVisionThumb" alt="Your robot's vision" style="display:none">
         <div id="autonomyVisionThumbEmpty" class="autonomy-thumb-empty" data-i18n="autonomy_no_photo_yet">等待畫面…</div>
       </div>
       <div id="autonomyVisionText" class="autonomy-stream-box" style="margin-top:14px">目前安靜地待命觀察中。</div>
-      <div id="autonomyDetectedObjects" class="autonomy-memory-chips" style="margin-top:12px"></div>
-      <div class="row" style="margin-top:14px">
+      <div id="autonomyKickLegReadout" class="autonomy-kick-leg-banner" style="margin-top:10px" data-i18n="autonomy_kick_leg_none">雙腳前方暫無物品</div>
+      <div id="autonomyDetectedObjects" class="autonomy-memory-chips" style="margin-top:10px"></div>
+      <div class="row autonomy-kick-actions" style="margin-top:14px">
+        <button type="button" id="autonomyKickLeftBtn" class="secondary" onclick="autonomyKickNow('left')" data-i18n="autonomy_kick_left_btn">用左腳向前踢</button>
+        <button type="button" id="autonomyKickRightBtn" class="secondary" onclick="autonomyKickNow('right')" data-i18n="autonomy_kick_right_btn">用右腳向前踢</button>
+      </div>
+      <div class="row" style="margin-top:10px">
         <button type="button" onclick="autonomyAnalyzeNow('general')" data-i18n="autonomy_inspect_btn">看看周圍</button>
-        <button type="button" class="secondary" onclick="autonomyKickNow('auto')" data-i18n="autonomy_kick_btn">踢一下物品</button>
         <label class="inline-soft-toggle" for="autonomyPhotoAiToggle">
           <span data-i18n="autonomy_sw_photo_t">自動解析相片</span>
           <span class="cyber-switch">
@@ -596,12 +599,12 @@
       <div class="row" style="margin-top:0; justify-content:space-between; align-items:center;">
         <div class="row" style="margin-top:0; gap:8px;">
           <button class="secondary" onclick="ikResetAll()" data-i18n="ik_reset">↩ 開機企姿</button>
-          <button type="button" class="slacken-btn" onclick="openSlackenConfirm()">
+          <button type="button" class="slacken-btn" onclick="onSlackenOrPowerBtnClick()">
             <svg class="slacken-icon" viewBox="0 0 18 18" fill="none" aria-hidden="true">
               <path d="M9 2.5V8.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
               <path d="M5.2 4.8A5.8 5.8 0 1 0 12.8 4.8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
             </svg>
-            <span data-i18n="slacken_servos_btn">Slacken Servos</span>
+            <span class="slacken-label" data-i18n="slacken_servos_btn">Slacken Servos</span>
           </button>
         </div>
         <label class="switch-label">

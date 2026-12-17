@@ -108,6 +108,10 @@ public final class FaceTrackCenter {
     private volatile float lastLegsConfidence = 0f;
     private volatile boolean lastWallDetected = false;
     private volatile String lastSceneLabel = "clear";
+    private volatile boolean lastKickableItemDetected = false;
+    private volatile float lastKickableConfidence = 0f;
+    private volatile float lastKickableCenterX = 0.5f;
+    private volatile float lastKickableCenterY = 0.75f;
     private int consecutiveLegsFrames = 0;
 
     private HandlerThread detectThread;
@@ -525,6 +529,10 @@ public final class FaceTrackCenter {
                 lastLegsConfidence = pa.legsConfidence;
                 lastWallDetected = pa.wallDetected;
                 lastSceneLabel = pa.primaryScene;
+                lastKickableItemDetected = pa.kickableItemDetected;
+                lastKickableConfidence = pa.kickableConfidence;
+                lastKickableCenterX = pa.kickableCenterX;
+                lastKickableCenterY = pa.kickableCenterY;
                 if (pa.legsDetected) {
                     consecutiveLegsFrames++;
                 } else {
@@ -542,6 +550,11 @@ public final class FaceTrackCenter {
             lastLegsConfidence = 0f;
             lastWallDetected = false;
             lastSceneLabel = "person";
+            CameraPerception.FrameAnalysis floorPa = CameraPerception.analyzeBitmap(bmp, -1, 45, found);
+            lastKickableItemDetected = floorPa.kickableItemDetected;
+            lastKickableConfidence = floorPa.kickableConfidence;
+            lastKickableCenterX = floorPa.kickableCenterX;
+            lastKickableCenterY = floorPa.kickableCenterY;
             // 選臉：眼距×(0.5+confidence) 最高者；有連續性（兩個人分數相若時不逐幀左右跳，
             // 見 FaceTrackLogic#pickIndex）。座標先映射回全圖（ROI 裁框要加回偏移）。
             float[] cxs = new float[found];
@@ -704,6 +717,22 @@ public final class FaceTrackCenter {
 
     public String getLastSceneLabel() {
         return lastSceneLabel;
+    }
+
+    public boolean isLastKickableItemDetected() {
+        return lastKickableItemDetected;
+    }
+
+    public float getLastKickableConfidence() {
+        return lastKickableConfidence;
+    }
+
+    public float getLastKickableCenterX() {
+        return lastKickableCenterX;
+    }
+
+    public float getLastKickableCenterY() {
+        return lastKickableCenterY;
     }
 
     public void setLookUpOnLegs(boolean enabled) {

@@ -60,11 +60,11 @@ public final class WalkCenter {
     private static final String KEY_IMPROVED = "improved_walking";
     private static final String KEY_WALK_MODE = "walk_mode";
 
-    /** Slow balanced 1:1 static walk (220 ms/frame, 1,760 ms/cycle) with accelerometer safety enabled. */
+    /** Slow tall ankle-flick walk (165 ms/frame, 1,980 ms/cycle) with backward-leaning accelerometer stabilization. */
     public static final String WALK_MODE_SLOW = "slow";
-    /** Exact 1:1 fast static open-loop walk (135 ms/frame, 1,080 ms/cycle = 540 ms/step, zero self-correction). */
+    /** Fast tall ankle-flick open-loop walk (105 ms/frame, 1,260 ms/cycle = 630 ms/step, stronger flick, minimal hip sway). */
     public static final String WALK_MODE_FAST = "fast";
-    /** Automatically cycles between Fast Static and Slow Accel during roaming based on SONAR/PIR distance. */
+    /** Automatically cycles between Fast and Slow Accel during roaming based on SONAR/PIR distance. */
     public static final String WALK_MODE_CYCLE = "cycle";
 
     private final Context appContext;

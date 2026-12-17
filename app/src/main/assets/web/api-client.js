@@ -1252,6 +1252,11 @@ const Alpha2Api = (function() {
     return api('servo/slacken', params);
   }
 
+  function servoPowerOn(params) {
+    // 重新上電：快速啟用加速度計檢查機身是否站直，若已倒下自動以 BackStand／FrontStand 起身
+    return api('servo/power-on', params);
+  }
+
   function servoSonar(params) {
     if (params && params.distance != null) assertRange(Number(params.distance), 0, 100, 'distance');
     // 設定聲納觸發距離閾值 (chest cmd 4 / 0x04 sub 10 / 0x0A，真機已確認；0＝關)
@@ -1867,6 +1872,7 @@ const Alpha2Api = (function() {
     servoOne,
     servoRead,
     servoReadAll,
+    servoPowerOn,
     servoSlacken,
     servoSonar,
     servoSonarGet,

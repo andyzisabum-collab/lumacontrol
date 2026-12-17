@@ -244,13 +244,204 @@ public final class FallRecoveryCenter implements FallMonitor {
     }
 
     private void ensureAccel() {
-        if (!deviceStatus.hasAccelerometer() || deviceStatus.isAccelerometerEnabled()) return;
+        setAccelOn(true);
+    }
+
+    private void setAccelOn(boolean on) {
+        if (!deviceStatus.hasAccelerometer()) return;
+        if (deviceStatus.isAccelerometerEnabled() == on) return;
         if (Looper.myLooper() == Looper.getMainLooper()) {
-            deviceStatus.setAccelerometerEnabled(true);
+            deviceStatus.setAccelerometerEnabled(on);
         } else {
             Map<String, String> q = new HashMap<String, String>();
-            q.put("on", "true");
+            q.put("on", on ? "true" : "false");
             deviceStatus.accelerometerSet(q);
+        }
+    }
+
+    /** Result of {@link #powerBackOnWithOrientationCheck()}. */
+    public static final class PowerOnResult {
+        public final boolean ok;
+        /** "upright", "back", "front", "tilted", or "unknown" (no accelerometer). */
+        public final String posture;
+        /** "StandUp", "BackStand", or "FrontStand". */
+        public final String action;
+        public final double initialTiltDeg;
+        public final double finalTiltDeg;
+        public final int attempts;
+        public final String error;
+
+        PowerOnResult(boolean ok, String posture, String action,
+                      double initialTiltDeg, double finalTiltDeg, int attempts, String error) {
+            this.ok = ok;
+            this.posture = posture;
+            this.action = action;
+            this.initialTiltDeg = initialTiltDeg;
+            this.finalTiltDeg = finalTiltDeg;
+            this.attempts = attempts;
+            this.error = error;
+        }
+    }
+
+    /** Tilt threshold (degrees) above which the robot is considered not upright on power-on. */
+    private static final double POWER_ON_UPRIGHT_MAX_TILT_DEG = 35.0;
+    private static final long POWER_ON_ACCEL_WAIT_MS = 900;
+    private static final long POWER_ON_ACCEL_SETTLE_MS = 220;
+    private static final long POWER_ON_ACTION_MAX_WAIT_MS = 12000;
+
+    /**
+     * Powers servos back on intelligently after slackening:
+     * briefly enables the accelerometer (if not already on), checks if the robot is upright,
+     * and either stands smoothly ({@code ActionDirect.standUp()}) or runs the existing
+     * {@code BackStand} / {@code FrontStand} self stand-up animation (up to 2 attempts if the
+     * robot started on its side and rolled onto back/front). Turns the accelerometer back off
+     * afterward if it was not already enabled.
+     *
+     * <p>Must be called from a background thread (blocks while sampling accel &amp; standing up).</p>
+     */
+    public PowerOnResult powerBackOnWithOrientationCheck() {
+        boolean accelWasOn = deviceStatus.isAccelerometerEnabled();
+        boolean turnedAccelOn = false;
+        try {
+            if (deviceStatus.hasAccelerometer() && !accelWasOn) {
+                setAccelOn(true);
+                turnedAccelOn = true;
+                long deadline = SystemClock.elapsedRealtime() + POWER_ON_ACCEL_WAIT_MS;
+                while (SystemClock.elapsedRealtime() < deadline) {
+                    if (deviceStatus.accelSmoothed(ACCEL_MAX_AGE_MS) != null) break;
+                    if (!sleepQuiet(50)) break;
+                }
+                if (deviceStatus.accelSmoothed(ACCEL_MAX_AGE_MS) != null) {
+                    sleepQuiet(POWER_ON_ACCEL_SETTLE_MS);
+                }
+            }
+
+            // Clear stale fall-relax state so watchdog will not immediately re-relax servos
+            relaxed = false;
+            earlyRelaxed = false;
+            fallEpisode = false;
+            episodeFell = false;
+            rerelaxAtMs = -1;
+
+            double[] gravity = sampleGravityBase();
+            double initialTilt = (gravity != null)
+                    ? Math.toDegrees(Alpha2PolicyIo.tiltRad(gravity)) : Double.NaN;
+
+            if (gravity == null || Double.isNaN(initialTilt)
+                    || initialTilt < POWER_ON_UPRIGHT_MAX_TILT_DEG) {
+                boolean sent = actionDirect.standUp();
+                sleepQuiet(2050);
+                double[] afterG = sampleGravityBase();
+                double finalTilt = (afterG != null)
+                        ? Math.toDegrees(Alpha2PolicyIo.tiltRad(afterG)) : initialTilt;
+                String posture = (gravity == null) ? "unknown" : "upright";
+                lastAction = "StandUp";
+                lastEvent = "power-on upright (" + num(initialTilt) + "deg)";
+                Log.i(TAG, lastEvent + " sent=" + sent);
+                publish();
+                return new PowerOnResult(sent, posture, "StandUp", initialTilt, finalTilt, 1,
+                        sent ? null : "chest controller unavailable");
+            }
+
+            // Not upright — reuse the exact self stand-up animations (BackStand / FrontStand)
+            String firstPosture = "";
+            String lastRunAction = "";
+            String lastErr = null;
+            int attempts = 0;
+            double[] curG = gravity;
+
+            for (int attempt = 1; attempt <= 2; attempt++) {
+                attempts = attempt;
+                String side = inferLyingSide(curG);
+                if (firstPosture.isEmpty()) firstPosture = side;
+                String action = FallRecoveryDetector.getUpAction(side);
+                lastRunAction = action;
+                Log.i(TAG, "power-on attempt " + attempt + ": tilt=" + num(
+                        Math.toDegrees(Alpha2PolicyIo.tiltRad(curG))) + "deg side=" + side
+                        + " -> " + action);
+
+                String err = startGetUpNow(side, false);
+                if (err != null) {
+                    lastErr = err;
+                    // Fallback: still energize servos to stand pose if action file is unavailable
+                    boolean sent = actionDirect.standUp();
+                    sleepQuiet(2050);
+                    double[] afterG = sampleGravityBase();
+                    double finalTilt = (afterG != null)
+                            ? Math.toDegrees(Alpha2PolicyIo.tiltRad(afterG)) : initialTilt;
+                    return new PowerOnResult(sent, firstPosture, "StandUp",
+                            initialTilt, finalTilt, attempts, err);
+                }
+
+                // Wait for BackStand / FrontStand animation to finish
+                if (!sleepQuiet(450)) break;
+                long waitDeadline = SystemClock.elapsedRealtime() + POWER_ON_ACTION_MAX_WAIT_MS;
+                while (actionDirect.isPlaying() && SystemClock.elapsedRealtime() < waitDeadline) {
+                    if (!sleepQuiet(150)) break;
+                }
+                if (!sleepQuiet(350)) break;
+
+                curG = sampleGravityBase();
+                if (curG == null) {
+                    return new PowerOnResult(true, firstPosture, lastRunAction,
+                            initialTilt, Double.NaN, attempts, null);
+                }
+                double postTilt = Math.toDegrees(Alpha2PolicyIo.tiltRad(curG));
+                if (postTilt < POWER_ON_UPRIGHT_MAX_TILT_DEG + 5.0) {
+                    return new PowerOnResult(true, firstPosture, lastRunAction,
+                            initialTilt, postTilt, attempts, null);
+                }
+            }
+
+            double finalTilt = (curG != null)
+                    ? Math.toDegrees(Alpha2PolicyIo.tiltRad(curG)) : Double.NaN;
+            return new PowerOnResult(true, firstPosture, lastRunAction,
+                    initialTilt, finalTilt, attempts, lastErr);
+        } finally {
+            if (turnedAccelOn && !enabled && sessionHolds == 0) {
+                setAccelOn(false);
+            }
+        }
+    }
+
+    private double[] sampleGravityBase() {
+        double[] a = deviceStatus.accelSmoothed(ACCEL_MAX_AGE_MS);
+        if (a == null) return null;
+        double qYaw = 0, qPitch = 0;
+        int[] pose = ubxPlayer.pose();
+        if (pose != null && pose.length >= 20) {
+            try {
+                double[] q = Alpha2PolicyIo.servoToQ(pose);
+                qYaw = q[18];
+                qPitch = q[19];
+            } catch (RuntimeException ignore) {
+                // Incomplete pose — treat head as 0/0 so we still get gravity direction
+            }
+        }
+        try {
+            return Alpha2PolicyIo.gravityBase(a, Alpha2PolicyIo.parseAxes(effectiveAxes()), qYaw, qPitch);
+        } catch (IllegalArgumentException e) {
+            lastError = "bad accel axes: " + e.getMessage();
+            return null;
+        }
+    }
+
+    private static String inferLyingSide(double[] gravity) {
+        String side = Alpha2PolicyIo.lyingKind(gravity);
+        if (side != null && !side.isEmpty()) return side;
+        // Tilted or lying partially/fully on side: pick best BackStand / FrontStand direction
+        if (gravity[0] <= -0.25) return Alpha2PolicyIo.LYING_BACK;
+        if (gravity[0] >= 0.25) return Alpha2PolicyIo.LYING_FRONT;
+        return (gravity[0] < 0) ? Alpha2PolicyIo.LYING_BACK : Alpha2PolicyIo.LYING_FRONT;
+    }
+
+    private static boolean sleepQuiet(long ms) {
+        try {
+            Thread.sleep(ms);
+            return true;
+        } catch (InterruptedException ie) {
+            Thread.currentThread().interrupt();
+            return false;
         }
     }
 
