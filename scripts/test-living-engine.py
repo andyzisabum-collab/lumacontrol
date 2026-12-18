@@ -1232,21 +1232,57 @@ public final class LivingEngineTest {
         check(SoccerBallLogic.decideAction(aheadFar, 95, true, true)
                 == SoccerBallLogic.SoccerAction.CHASE_FORWARD, "Ball centered ahead -> CHASE_FORWARD");
 
-        SoccerBallLogic.BallDetection closeLeft = new SoccerBallLogic.BallDetection(true, 0.34f, 0.74f, 0.18f, 0.20f, 0.86f, 0.045f, 860);
-        check(SoccerBallLogic.decideAction(closeLeft, 24, true, false)
-                == SoccerBallLogic.SoccerAction.KICK_LEFT, "Ball close on left -> KICK_LEFT");
+        check(SoccerBallLogic.SOCCER_LOOK_DOWN_TILT == 155,
+                "Soccer must lock head tilt ALL THE WAY DOWN (155 deg), got " + SoccerBallLogic.SOCCER_LOOK_DOWN_TILT);
 
-        SoccerBallLogic.BallDetection closeRight = new SoccerBallLogic.BallDetection(true, 0.66f, 0.74f, 0.18f, 0.20f, 0.86f, 0.045f, 860);
-        check(SoccerBallLogic.decideAction(closeRight, 24, false, true)
-                == SoccerBallLogic.SoccerAction.KICK_RIGHT, "Ball close on right -> KICK_RIGHT");
+        // Ball ~1 foot away (mid-lower frame, large blob, sonar=28cm) MUST chase closer — NEVER false-kick empty air!
+        SoccerBallLogic.BallDetection oneFootAway = new SoccerBallLogic.BallDetection(true, 0.50f, 0.70f, 0.22f, 0.22f, 0.85f, 0.12f, 2300);
+        check(SoccerBallLogic.decideAction(oneFootAway, 28, true, true)
+                == SoccerBallLogic.SoccerAction.CHASE_FORWARD,
+                "Ball 1 foot away MUST chase closer (NOT kick empty air!)");
 
-        SoccerBallLogic.BallDetection closeCenter = new SoccerBallLogic.BallDetection(true, 0.50f, 0.76f, 0.18f, 0.20f, 0.88f, 0.050f, 960);
-        check(SoccerBallLogic.decideAction(closeCenter, 22, true, true)
-                == SoccerBallLogic.SoccerAction.KICK_LEFT, "Dead-center close ball honors preferLeftOnCenter=true");
-        check(SoccerBallLogic.decideAction(closeCenter, 22, true, false)
-                == SoccerBallLogic.SoccerAction.KICK_RIGHT, "Dead-center close ball honors preferLeftOnCenter=false");
+        // Ball right at robot's toes (bottom edge of 155-deg downward camera) -> KICK with matching leg!
+        SoccerBallLogic.BallDetection closeLeft = new SoccerBallLogic.BallDetection(true, 0.34f, 0.84f, 0.20f, 0.22f, 0.96f, 0.09f, 1720);
+        check(SoccerBallLogic.decideAction(closeLeft, 12, true, false)
+                == SoccerBallLogic.SoccerAction.KICK_LEFT, "Ball at left toes -> KICK_LEFT");
 
-        // 4) Isolated Soccer walk mode defaults to Fast Static & honors Slow / Fast / Cycle
+        SoccerBallLogic.BallDetection closeRight = new SoccerBallLogic.BallDetection(true, 0.66f, 0.84f, 0.20f, 0.22f, 0.96f, 0.09f, 1720);
+        check(SoccerBallLogic.decideAction(closeRight, 12, false, true)
+                == SoccerBallLogic.SoccerAction.KICK_RIGHT, "Ball at right toes -> KICK_RIGHT");
+
+        SoccerBallLogic.BallDetection closeCenter = new SoccerBallLogic.BallDetection(true, 0.50f, 0.85f, 0.20f, 0.22f, 0.97f, 0.095f, 1820);
+        check(SoccerBallLogic.decideAction(closeCenter, 11, true, true)
+                == SoccerBallLogic.SoccerAction.KICK_LEFT, "Dead-center ball at toes honors preferLeftOnCenter=true");
+        check(SoccerBallLogic.decideAction(closeCenter, 11, true, false)
+                == SoccerBallLogic.SoccerAction.KICK_RIGHT, "Dead-center ball at toes honors preferLeftOnCenter=false");
+
+        // 4) Bent-down foot-check decision logic (when chased ball dropped out of upright FOV)
+        check(SoccerBallLogic.decideBentDownAction(SoccerBallLogic.BallDetection.none(), 120, true) == null,
+                "Bent-down miss must return null");
+        SoccerBallLogic.BallDetection bentFeetLeft = new SoccerBallLogic.BallDetection(true, 0.35f, 0.60f, 0.22f, 0.22f, 0.72f, 0.08f, 1500);
+        check(SoccerBallLogic.decideBentDownAction(bentFeetLeft, 120, false) == SoccerBallLogic.SoccerAction.KICK_LEFT,
+                "Bent-down ball at left foot -> KICK_LEFT");
+        SoccerBallLogic.BallDetection bentFeetRight = new SoccerBallLogic.BallDetection(true, 0.65f, 0.60f, 0.22f, 0.22f, 0.72f, 0.08f, 1500);
+        check(SoccerBallLogic.decideBentDownAction(bentFeetRight, 120, true) == SoccerBallLogic.SoccerAction.KICK_RIGHT,
+                "Bent-down ball at right foot -> KICK_RIGHT");
+        SoccerBallLogic.BallDetection bentAhead = new SoccerBallLogic.BallDetection(true, 0.50f, 0.28f, 0.14f, 0.14f, 0.38f, 0.03f, 560);
+        check(SoccerBallLogic.decideBentDownAction(bentAhead, 120, true) == SoccerBallLogic.SoccerAction.CHASE_FORWARD,
+                "Bent-down ball still ahead in upper floor view -> CHASE_FORWARD");
+        SoccerBallLogic.BallDetection bentFarSide = new SoccerBallLogic.BallDetection(true, 0.15f, 0.62f, 0.18f, 0.18f, 0.74f, 0.05f, 950);
+        check(SoccerBallLogic.decideBentDownAction(bentFarSide, 100, true) == SoccerBallLogic.SoccerAction.STEER_LEFT,
+                "Bent-down ball far left of feet -> STEER_LEFT");
+
+        // Verify Soccer bend-down poses stay within calibration limits & keep tilt at 155 deg
+        for (int s = 0; s <= 2; s++) {
+            int[] bp = AutonomousLifeChoreographer.buildSoccerFootBendPose(s, s == 1 ? 100 : 120);
+            check(bp.length == 20 && bp[19] == 155, "Soccer bend pose " + s + " must hold tilt=155");
+            for (int a = 0; a < 20; a++) {
+                check(bp[a] >= ApiValidator.servoCalMin(a + 1) && bp[a] <= ApiValidator.servoCalMax(a + 1),
+                        "Soccer bend pose " + s + " axis #" + (a + 1) + " OOB: " + bp[a]);
+            }
+        }
+
+        // 5) Isolated Soccer walk mode defaults to Fast Static & honors Slow / Fast / Cycle
         check("fast".equals(SoccerBallLogic.normalizeSoccerWalkMode(null)), "Null soccer walk mode defaults to fast");
         check("fast".equals(SoccerBallLogic.normalizeSoccerWalkMode("unknown")), "Invalid soccer walk mode defaults to fast");
         check(SoccerBallLogic.resolveFastStatic("fast", true, 0.80f, 0.10f), "Fast soccer walk mode always uses fast static");
@@ -1254,7 +1290,7 @@ public final class LivingEngineTest {
         check(SoccerBallLogic.resolveFastStatic("cycle", true, 0.35f, 0.015f), "Cycle uses fast static when ball is far");
         check(!SoccerBallLogic.resolveFastStatic("cycle", true, 0.70f, 0.060f), "Cycle switches to slow accel when closing in on ball");
 
-        System.out.println("  [OK] SoccerBallLogic: all 7 ball colors, background rejection, search/steer/chase/L+R kick & isolated Fast/Slow/Cycle gait");
+        System.out.println("  [OK] SoccerBallLogic: 155-deg look-down, no 1ft false-kicks, toe-range L+R kicks, bent-down foot re-acquisition & isolated gait");
     }
 
     private static void testHeadLedPatterns() {

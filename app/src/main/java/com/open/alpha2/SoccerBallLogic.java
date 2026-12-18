@@ -17,9 +17,9 @@ public final class SoccerBallLogic {
 
     private SoccerBallLogic() {}
 
-    /** Head tilt servo (#20) locked downward during Soccer (+20 deg below 120 level = 140 deg). */
-    public static final int SOCCER_LOOK_DOWN_TILT = 140;
-    /** Gaze tilt offset passed to ImprovedGaitWalker (120 + 20 = 140 deg). */
+    /** Head tilt servo (#20) locked ALL THE WAY DOWN during Soccer (hardware max = 155 deg). */
+    public static final int SOCCER_LOOK_DOWN_TILT = 155;
+    /** Gaze tilt offset passed to ImprovedGaitWalker (+20 deg max; UbxPlayer forcedHeadTiltDeg holds 155 deg). */
     public static final double SOCCER_GAZE_TILT_OFFSET_DEG = 20.0;
     /** Minimum connected pixels on 160x120 frame (~0.2% area) to spot a ball across the room. */
     public static final int DEFAULT_MIN_PIXELS = 40;
@@ -190,17 +190,14 @@ public final class SoccerBallLogic {
         float dx = det.fx - 0.50f;
         float absDx = Math.abs(dx);
 
-        // Ball is close enough to kick when looking down at 140 deg:
-        //   - bottom edge near the bottom of frame (right in front of feet), OR
-        //   - centroid low in frame, OR
-        //   - large close-up blob coverage, OR
-        //   - chest sonar confirms an object right in front while ball is visible below mid-frame
-        boolean inKickDistance = det.fy >= 0.66f
-                || det.bottomY >= 0.84f
-                || det.coverage >= 0.085f
-                || (sonarCm > 0 && sonarCm <= 25 && det.fy >= 0.50f);
+        // Looking all the way down at 155 deg, the ball is ONLY within actual foot-strike reach
+        // (~0..12 cm in front of toes) when it hits the very bottom edge of the camera frame —
+        // NOT when it is still a foot (~30 cm) away!
+        boolean inKickDistance = (det.bottomY >= 0.94f && det.fy >= 0.78f)
+                || (det.fy >= 0.86f && det.bottomY >= 0.90f)
+                || (sonarCm > 0 && sonarCm <= 13 && det.fy >= 0.76f && det.bottomY >= 0.88f);
 
-        if (inKickDistance && absDx <= 0.32f) {
+        if (inKickDistance && absDx <= 0.28f) {
             ForwardKickPlanner.ItemLegEstimate est = ForwardKickPlanner.detectItemLeg(
                     true, det.fx, det.fy, ForwardKickPlanner.HEAD_PAN_HOME, sonarCm);
             boolean useLeft;
@@ -215,7 +212,7 @@ public final class SoccerBallLogic {
         }
 
         // If ball is close but slightly outside kick corridor, steer sharply to align a foot!
-        float steerThresh = inKickDistance ? 0.16f : 0.22f;
+        float steerThresh = inKickDistance ? 0.14f : 0.20f;
         if (dx < -steerThresh) {
             return SoccerAction.STEER_LEFT;
         }
@@ -223,6 +220,46 @@ public final class SoccerBallLogic {
             return SoccerAction.STEER_RIGHT;
         }
 
+        return SoccerAction.CHASE_FORWARD;
+    }
+
+    /**
+     * Decides the next action after bending forward to look straight down at the robot's feet
+     * (triggered when the ball was being chased and dropped below the upright camera's FOV).
+     *
+     * @return {@code KICK_LEFT}/{@code KICK_RIGHT} if the ball is right at the toes,
+     *         {@code STEER_LEFT}/{@code STEER_RIGHT} if off to the side,
+     *         {@code CHASE_FORWARD} if still slightly out ahead, or {@code null} if not seen.
+     */
+    public static SoccerAction decideBentDownAction(BallDetection det, int headPanDeg,
+            boolean preferLeftOnCenter) {
+        if (det == null || !det.found) {
+            return null;
+        }
+        ForwardKickPlanner.ItemLegEstimate est = ForwardKickPlanner.detectItemLeg(
+                true, det.fx, det.fy, headPanDeg, -1);
+
+        // While bent forward (+19 deg torso + 155 deg head = ~54 deg straight down at the toes),
+        // the 0..14 cm strike zone right in front of the feet occupies the lower half of the image.
+        boolean atFeetKickZone = det.fy >= 0.44f || det.bottomY >= 0.62f;
+        if (atFeetKickZone) {
+            if (Math.abs(est.bearingDeg) <= 28.0) {
+                boolean useLeft;
+                if ("center".equals(est.legZone)) {
+                    useLeft = preferLeftOnCenter;
+                } else if ("left".equals(est.recommendedLeg)) {
+                    useLeft = true;
+                } else {
+                    useLeft = false;
+                }
+                return useLeft ? SoccerAction.KICK_LEFT : SoccerAction.KICK_RIGHT;
+            }
+            return est.bearingDeg < 0.0 ? SoccerAction.STEER_LEFT : SoccerAction.STEER_RIGHT;
+        }
+
+        // Ball is visible on the floor while bent down, but still slightly ahead of toe reach
+        if (est.bearingDeg < -16.0) return SoccerAction.STEER_LEFT;
+        if (est.bearingDeg > 16.0) return SoccerAction.STEER_RIGHT;
         return SoccerAction.CHASE_FORWARD;
     }
 }

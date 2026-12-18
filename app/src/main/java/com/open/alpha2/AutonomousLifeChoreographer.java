@@ -276,6 +276,32 @@ public final class AutonomousLifeChoreographer {
         };
     }
 
+    /**
+     * URDF-verified balanced bend-down poses for Soccer close-range ball re-acquisition when the
+     * ball drops below the upright camera's field of view right in front of the robot's feet:
+     * <ul>
+     *   <li>{@code stageIdx == 0}: smooth crouch transition ({@code LEG_BEND_PREP}, tilt 155)</li>
+     *   <li>{@code stageIdx == 1}: deep safe ground bend ({@code LEG_FLOOR_DEEP}, counterweight arms,
+     *       {@code COMx=+24.1mm}, flat soles, tilt 155, custom {@code headPanDeg})</li>
+     *   <li>{@code stageIdx == 2}: smooth mid-rise back toward standing ({@code LEG_BEND_PREP}, tilt 155)</li>
+     * </ul>
+     */
+    public static int[] buildSoccerFootBendPose(int stageIdx, int headPanDeg) {
+        int pan = Math.max(92, Math.min(148, headPanDeg));
+        if (stageIdx == 0) {
+            return composePose(ARM_BEND_BAL_R, ARM_BEND_BAL_L, LEG_BEND_PREP_R, LEG_BEND_PREP_L,
+                    116, 116, 120, SoccerBallLogic.SOCCER_LOOK_DOWN_TILT);
+        }
+        if (stageIdx == 1) {
+            int[] armCounterR = {148, 192, 114};
+            int[] armCounterL = {92,  48,  126};
+            return composePose(armCounterR, armCounterL, LEG_FLOOR_DEEP_R, LEG_FLOOR_DEEP_L,
+                    116, 116, pan, SoccerBallLogic.SOCCER_LOOK_DOWN_TILT);
+        }
+        return composePose(ARM_SIT_PREP_R, ARM_SIT_PREP_L, LEG_BEND_PREP_R, LEG_BEND_PREP_L,
+                118, 118, 120, SoccerBallLogic.SOCCER_LOOK_DOWN_TILT);
+    }
+
     /** 4-stage natural human morning stretch (arms smoothly overhead + slight proud chest lift). */
     public static Stage[] buildStretchStages() {
         int[] s1 = composePose(new int[]{94, 170, 126}, new int[]{146, 70, 114},

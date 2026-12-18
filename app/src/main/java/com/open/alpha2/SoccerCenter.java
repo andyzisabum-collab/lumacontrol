@@ -18,9 +18,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
  *
  * <p>Core behavior:</p>
  * <ul>
- *   <li>Keeps the robot's head tilted downward ({@code 140 deg}) at ALL times — during turns
- *       (via {@link UbxPlayer#setForcedHeadTiltDeg}), forward chases (via
- *       {@link WalkCenter#setGazeOffset}), and kicks ({@link ForwardKickPlanner}).</li>
+ *   <li>Keeps the robot's head tilted ALL THE WAY DOWN ({@code 155 deg}) at ALL times — during turns
+ *       and forward chases (via {@link UbxPlayer#setForcedHeadTiltDeg}), ready stand, bend-down
+ *       checks, and kicks ({@link ForwardKickPlanner}).</li>
  *   <li>When the chosen colored ball is not visible, continuously turns in place and polls live
  *       camera frames every ~70 ms — stopping turning the INSTANT the ball color appears!</li>
  *   <li>Chases the ball using Alpha2's verified {@code ImprovedGaitWalker} walking animations
@@ -69,6 +69,9 @@ public final class SoccerCenter {
     private volatile SoccerBallLogic.BallDetection latestDet = SoccerBallLogic.BallDetection.none();
     private volatile long lastBallSeenAtMs = 0L;
     private volatile int consecutiveBallFrames = 0;
+    private volatile int consecutiveMissFrames = 0;
+    private volatile boolean sawBallWhileChasing = false;
+    private volatile long lastChaseSawBallAtMs = 0L;
     private volatile boolean lastSeenLeft = false;
     private volatile boolean preferLeftOnCenter = false;
     private volatile long lastSampleAtMs = 0L;
@@ -136,6 +139,8 @@ public final class SoccerCenter {
                 this.ballColor = nextColor;
                 this.latestDet = SoccerBallLogic.BallDetection.none();
                 this.consecutiveBallFrames = 0;
+                this.consecutiveMissFrames = 0;
+                this.sawBallWhileChasing = false;
                 appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                         .edit().putString(KEY_BALL_COLOR, nextColor.id).apply();
             }
@@ -184,6 +189,9 @@ public final class SoccerCenter {
             lastEvent = "Looking down for the " + ballColor.label.toLowerCase(Locale.US) + " ball...";
             latestDet = SoccerBallLogic.BallDetection.none();
             consecutiveBallFrames = 0;
+            consecutiveMissFrames = 0;
+            sawBallWhileChasing = false;
+            lastChaseSawBallAtMs = 0L;
             lastBallSeenAtMs = 0L;
             if (!subscribed) {
                 cameraController.subscribe(frameListener);
@@ -364,9 +372,11 @@ public final class SoccerCenter {
             if (det.found) {
                 lastBallSeenAtMs = System.currentTimeMillis();
                 consecutiveBallFrames++;
+                consecutiveMissFrames = 0;
                 lastSeenLeft = det.fx < 0.50f;
             } else {
                 consecutiveBallFrames = 0;
+                consecutiveMissFrames++;
             }
         } finally {
             if (scaled != decoded) {
@@ -456,9 +466,19 @@ public final class SoccerCenter {
 
                 // Read live ball state & chest sonar
                 SoccerBallLogic.BallDetection det = latestDet;
-                boolean fresh = isBallFreshAndConfident();
+                boolean lostWhileWalking = "CHASING".equals(phase) && consecutiveMissFrames >= 4;
+                boolean fresh = !lostWhileWalking && isBallFreshAndConfident();
                 SoccerBallLogic.BallDetection effectiveDet = fresh ? det : SoccerBallLogic.BallDetection.none();
                 int sonarCm = (sonarCenter != null) ? sonarCenter.getSonarDistanceCm() : -1;
+
+                // If we were just walking toward the ball and it dropped out of camera view (right near feet),
+                // STOP and BEND DOWN so the robot sees exactly where the ball is in front of its feet!
+                if (!fresh && sawBallWhileChasing
+                        && (System.currentTimeMillis() - lastChaseSawBallAtMs) <= 2_500L) {
+                    sawBallWhileChasing = false;
+                    executeBendDownBallCheck();
+                    continue;
+                }
 
                 SoccerBallLogic.SoccerAction act = SoccerBallLogic.decideAction(
                         effectiveDet, sonarCm, lastSeenLeft, preferLeftOnCenter);
@@ -474,6 +494,8 @@ public final class SoccerCenter {
 
                     case CHASE_FORWARD: {
                         phase = "CHASING";
+                        sawBallWhileChasing = true;
+                        lastChaseSawBallAtMs = System.currentTimeMillis();
                         boolean fastNow = SoccerBallLogic.resolveFastStatic(
                                 soccerWalkMode, true, effectiveDet.fy, effectiveDet.coverage);
                         fastStaticEffective = fastNow;
@@ -506,6 +528,7 @@ public final class SoccerCenter {
                     default: {
                         boolean turnLeft = (act == SoccerBallLogic.SoccerAction.SEARCH_TURN_LEFT);
                         phase = "SEARCHING";
+                        sawBallWhileChasing = false;
                         lastEvent = "Turning " + (turnLeft ? "left" : "right")
                                 + " looking down for the " + ballColor.label.toLowerCase(Locale.US) + " ball...";
                         stopWalkingIfActive();
@@ -609,8 +632,117 @@ public final class SoccerCenter {
     }
 
     /**
+     * Triggered when the robot was chasing the ball and the ball dropped out of the upright camera's
+     * field of view right near its feet. Smoothly bends forward using the URDF-verified flat-sole
+     * {@code FLOOR_DEEP} stance (never falls!) with head tilted all the way down (155 deg) to inspect
+     * directly in front of its toes, stands cleanly back up, and immediately kicks, steers, or steps closer.
+     */
+    private void executeBendDownBallCheck() {
+        stopWalkingIfActive();
+        if (!running || shutdownRequested || isFallBusy() || MotionLock.isLocked()) return;
+
+        phase = "BENDING_TO_FIND";
+        lastEvent = "Ball went out of view — bending down to check right in front of feet...";
+
+        // 1) Smooth URDF-balanced bend down (prep -> deep ground gaze at 155 deg)
+        if (ubxApi != null) {
+            try { ubxApi.sendPose20(AutonomousLifeChoreographer.buildSoccerFootBendPose(0, 120), 460); } catch (Throwable ignored) {}
+        }
+        if (!sleepInterruptibly(480L) || isFallBusy()) return;
+
+        int[] scanPans = { 120, 100, 140 };
+        int[] scanMoveMs = { 540, 360, 440 };
+        long[] scanPollMs = { 520L, 420L, 420L };
+        SoccerBallLogic.BallDetection foundDet = null;
+        int foundPan = 120;
+
+        for (int idx = 0; idx < scanPans.length && running && !shutdownRequested && !isFallBusy(); idx++) {
+            int pan = scanPans[idx];
+            if (ubxApi != null) {
+                try {
+                    ubxApi.sendPose20(AutonomousLifeChoreographer.buildSoccerFootBendPose(1, pan), scanMoveMs[idx]);
+                } catch (Throwable ignored) {}
+            }
+            if (!sleepInterruptibly(scanMoveMs[idx] + 60L) || isFallBusy()) break;
+
+            // Require fresh frames captured AFTER head settles at this bent-down pose
+            latestDet = SoccerBallLogic.BallDetection.none();
+            consecutiveBallFrames = 0;
+            consecutiveMissFrames = 0;
+
+            long deadline = System.currentTimeMillis() + scanPollMs[idx];
+            while (running && !shutdownRequested && !isFallBusy() && System.currentTimeMillis() < deadline) {
+                if (!sleepInterruptibly(65L)) break;
+                if (isBallFreshAndConfident()) {
+                    foundDet = latestDet;
+                    foundPan = pan;
+                    break;
+                }
+            }
+            if (foundDet != null) break;
+        }
+
+        // 2) Smoothly stand back up to Soccer ready pose (keeping head tilted ALL THE WAY DOWN at 155 deg)
+        if (running && !shutdownRequested && !isFallBusy() && !MotionLock.isLocked()) {
+            if (ubxApi != null) {
+                try { ubxApi.sendPose20(AutonomousLifeChoreographer.buildSoccerFootBendPose(2, 120), 460); } catch (Throwable ignored) {}
+            }
+            if (!sleepInterruptibly(480L) || isFallBusy()) return;
+            sendSoccerReadyPose(440);
+            if (!sleepInterruptibly(460L) || isFallBusy()) return;
+        } else {
+            return;
+        }
+
+        // 3) Act on what we saw while bent down!
+        SoccerBallLogic.SoccerAction nextAct = SoccerBallLogic.decideBentDownAction(
+                foundDet, foundPan, preferLeftOnCenter);
+        if (nextAct == null) {
+            lastEvent = "Ball wasn't at feet — turning to search...";
+            return;
+        }
+
+        switch (nextAct) {
+            case KICK_LEFT:
+            case KICK_RIGHT: {
+                boolean useLeft = (nextAct == SoccerBallLogic.SoccerAction.KICK_LEFT);
+                preferLeftOnCenter = !useLeft;
+                lastEvent = "Found " + ballColor.label.toLowerCase(Locale.US)
+                        + " ball right at feet — kicking with " + (useLeft ? "left" : "right") + " leg!";
+                executeSoccerKick(useLeft);
+                break;
+            }
+            case STEER_LEFT:
+            case STEER_RIGHT: {
+                boolean turnLeft = (nextAct == SoccerBallLogic.SoccerAction.STEER_LEFT);
+                lastEvent = "Found ball to the " + (turnLeft ? "left" : "right") + " of feet — aligning!";
+                executeResponsiveTurn(turnLeft, true);
+                break;
+            }
+            case CHASE_FORWARD: {
+                phase = "CHASING";
+                lastEvent = "Found ball just ahead of feet — stepping closer!";
+                boolean fastNow = SoccerBallLogic.resolveFastStatic(
+                        soccerWalkMode, true, foundDet.fy, foundDet.coverage);
+                fastStaticEffective = fastNow;
+                long stepDeadline = System.currentTimeMillis() + 950L;
+                while (running && !shutdownRequested && !isFallBusy() && System.currentTimeMillis() < stepDeadline) {
+                    walkCenter.holdLocalWithFastOverride(1.0f, false, fastNow);
+                    walkCenter.setGazeOffset(0.0, SoccerBallLogic.SOCCER_GAZE_TILT_OFFSET_DEG);
+                    if (!sleepInterruptibly(100L)) return;
+                }
+                sawBallWhileChasing = true;
+                lastChaseSawBallAtMs = System.currentTimeMillis();
+                break;
+            }
+            default:
+                break;
+        }
+    }
+
+    /**
      * Executes Alpha2's verified 10-stage straight-forward left or right leg kick
-     * ({@link ForwardKickPlanner}), keeping head tilted downward and resuming soccer immediately after!
+     * ({@link ForwardKickPlanner}), keeping head tilted ALL THE WAY DOWN (155 deg) and resuming soccer immediately after!
      */
     private void executeSoccerKick(boolean useLeft) {
         String sideWord = useLeft ? "left" : "right";
@@ -628,7 +760,7 @@ public final class SoccerCenter {
             if (MotionLock.isLocked() || isFallBusy()) return;
             ForwardKickPlanner.KickStage st = stages[i];
             int[] pose = st.pose.clone();
-            // Keep head aimed down toward the ball on the final boot landing too!
+            // Keep head aimed ALL THE WAY DOWN toward the ball on the final boot landing too!
             if (i == stages.length - 1) {
                 pose[19] = SoccerBallLogic.SOCCER_LOOK_DOWN_TILT;
             }
@@ -643,9 +775,14 @@ public final class SoccerCenter {
         kickCount++;
         lastKickLeg = sideWord;
         lastKickAtMs = System.currentTimeMillis();
+        // Clear pre-kick detection so the robot only reacts to brand-new post-kick frames!
+        sawBallWhileChasing = false;
+        latestDet = SoccerBallLogic.BallDetection.none();
+        consecutiveBallFrames = 0;
+        consecutiveMissFrames = 0;
         lastEvent = "Kicked with " + sideWord + " leg (#" + kickCount + ")! Chasing the ball again!";
         lookDownNow(200);
-        // Short pause so the kicked ball rolls forward into view before resuming chase
-        sleepInterruptibly(420L);
+        // Short pause so the kicked ball rolls forward and fresh frames decode before resuming chase
+        sleepInterruptibly(460L);
     }
 }

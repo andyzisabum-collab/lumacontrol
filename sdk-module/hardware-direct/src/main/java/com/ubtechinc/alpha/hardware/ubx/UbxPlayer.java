@@ -1102,11 +1102,38 @@ public final class UbxPlayer {
         lastError = "";
         voiceSong = "";
         final int gen = ++playbackGen;
+        final ImprovedGaitWalker.AccelProvider effectiveAccelProvider =
+                (accelProvider == null) ? null : new ImprovedGaitWalker.AccelProvider() {
+                    @Override public double[] readAccel() {
+                        double[] raw = accelProvider.readAccel();
+                        if (raw == null || raw.length < 3) return raw;
+                        int fTilt = forcedHeadTiltDeg;
+                        if (fTilt > 140 && fTilt <= 155) {
+                            // Compensate extra downward head pitch above ImprovedGaitWalker's +20 deg gaze clamp
+                            // (140 deg) so Slow Accel Walk sees the exact true torso gravity vector.
+                            double dRad = Math.toRadians(fTilt - 140.0);
+                            double c = Math.cos(dRad);
+                            double s = Math.sin(dRad);
+                            double hx = -raw[1];
+                            double hz = raw[2];
+                            double hxComp = c * hx + s * hz;
+                            double hzComp = -s * hx + c * hz;
+                            return new double[] { raw[0], -hxComp, hzComp };
+                        }
+                        return raw;
+                    }
+                };
         final ImprovedGaitWalker w = new ImprovedGaitWalker(backward, new GaitWalker.Sender() {
             @Override public boolean send(int[] angles, int timeMs) {
                 try {
-                    if (chest.playAllServos(angles, (short) timeMs)) {
-                        poseTracker.update(angles);
+                    int fTilt = forcedHeadTiltDeg;
+                    int[] toSend = angles;
+                    if (fTilt >= 105 && fTilt <= 155 && angles != null && angles.length >= 20) {
+                        toSend = angles.clone();
+                        toSend[19] = fTilt;
+                    }
+                    if (chest.playAllServos(toSend, (short) timeMs)) {
+                        poseTracker.update(toSend);
                         framesSent++;
                         return true;
                     }
@@ -1116,7 +1143,7 @@ public final class UbxPlayer {
                 }
                 return false;
             }
-        }, poseTracker.snapshot(), lo20, hi20, speed, leaseMs, fastStatic, accelProvider);
+        }, poseTracker.snapshot(), lo20, hi20, speed, leaseMs, fastStatic, effectiveAccelProvider);
         walker = w;
         playThread = new Thread(new Runnable() {
             @Override public void run() {
