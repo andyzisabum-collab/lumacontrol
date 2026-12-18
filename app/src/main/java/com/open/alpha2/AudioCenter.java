@@ -522,10 +522,14 @@ public final class AudioCenter {
         for (int attempt = 1; attempt <= 3; attempt++) {
             boolean headOk = false;
             boolean mouthOk = true;
-            try {
-                headOk = DirectLedController.stopHead5Mic();
-            } catch (Throwable ignore) {
-                headOk = false;
+            if (ledCenter == null || !ledCenter.isSpecialHeadPatternActive()) {
+                try {
+                    headOk = DirectLedController.stopHead5Mic();
+                } catch (Throwable ignore) {
+                    headOk = false;
+                }
+            } else {
+                headOk = true;
             }
             if (!LedCenter.isMouthTtsActive()) {
                 try {
@@ -611,16 +615,14 @@ public final class AudioCenter {
                 java.util.List<com.ubtechinc.alpha.hardware.DirectLedController.LedOp> ops =
                         new java.util.ArrayList<>(3);
                 if (h == -2 || e == -2) {
-                    // 關＝全域 OFF，一個就夠（頭眼一起清）。OFF 是「一鑊清空」，
-                    // 會連 pad 14/16 與 wifi 12/13 一起清。
-                    // 系統燈跟頭/眼/嘴一起關，所以這裡**不補 pad**。
-                    // 重要：這裡只可以清「已套用」那個 flag，**不可以**清
-                    // discoSystemLightsLevel——因為停歌排的 -2 可能還在 queue，
-                    // 落一首新歌已經 want(true) 了，還照清就會將新歌個指示燈關了
-                    // （實機：正在播歌 pad 不著）。要關由 stop/pause 路徑自己 want(false)。
                     boolean wasSysOn = discoSystemLightsOn;
                     discoSystemLightsOn = false;
-                    ops.add(com.ubtechinc.alpha.hardware.DirectLedController.LedOp.off());
+                    if (ledCenter == null || !ledCenter.isSpecialHeadPatternActive()) {
+                        ops.add(com.ubtechinc.alpha.hardware.DirectLedController.LedOp.off());
+                    } else if (!LedCenter.isMouthTtsActive()) {
+                        ops.add(com.ubtechinc.alpha.hardware.DirectLedController.LedOp.mouth(
+                                Integer.MAX_VALUE, 0, 0, Integer.MAX_VALUE, 0));
+                    }
                     ops.addAll(ledCenter.discoSystemLightsOps(false));
                     if (wasSysOn) ledCenter.discoMuteLed(false);
                 }
@@ -717,27 +719,14 @@ public final class AudioCenter {
             discoVocalPrev = vocal;
             double vocalRecent = Math.max(vocal, discoVocalRecentMax * decay);
             discoVocalRecentMax = vocalRecent;
+            // Top head LEDs always run rainbow beat-sync for songs/radio (never for talking/TTS).
+            if (!discoPauseHold && ledCenter != null) {
+                ledCenter.pushMusicRainbowSample(LedCenter.MUSIC_SRC_SONG, bass, high, now);
+            }
             if (!isDiscoEnabled()) return;
             // pause 中不推（見 discoPauseHold）：尾音幀不要再點燈。
             if (discoPauseHold) return;
-            // 頭：假立體聲 VU（左＝低頻粒數，右＝高頻粒數；變先推，靜音即 0/0 關）
-            int left = vuCount(bass, bassRecent);
-            int right = vuCount(high, highRecent);
-            boolean vuChanged = left != discoLastVuLeft || right != discoLastVuRight;
-            // 眼跟人聲：人聲頻段有存在感先閃——存在期間約 100ms 轉一次，
-            // 樂句起頭（爆發）即閃，不必等；1-7 純隨機
-            boolean vocalPresent = vocal >= Math.max(DISCO_VOCAL_FLOOR, vocalRecent * DISCO_VOCAL_PRESENCE_RATIO);
-            boolean vocalAttack = vocal - vocalPrev >= Math.max(DISCO_ONSET_MIN, vocalRecent * DISCO_ONSET_RATIO);
-            boolean eyeFire = vocalPresent
-                    && (vocalAttack || now - discoEyeLedAtMs >= DISCO_EYE_CADENCE_MS);
-            // 分開推出：眼 100ms 閘，頭 VU 100ms 閘（不要 hammer 驅動）
-            if (vuChanged && now - discoLastVuPushAtMs >= DISCO_VU_INTERVAL_MS) {
-                discoLastVuPushAtMs = now;
-                discoLastVuLeft = left;
-                discoLastVuRight = right;
-                discoPushHeadVu(left, right);
-            }
-            // 眼燈維持常亮白眼與雙眨眼，節奏燈僅驅動頭頂燈條與嘴燈。
+            // 眼燈維持常亮白眼與雙眨眼，頭頂燈條改由 LedCenter 彩虹節奏引擎統一驅動（不覆寫）。
             // 嘴：每幀計一次，有聲即最快呼吸（speed 0，與 TTS 一樣），
             // 變先推（不是每幀 hammer 驅動）；連續靜音 3 秒才真關
             // （不要給間奏／小聲位 chok 關）；TTS 正在播的時候讓路不動（它把聲要個嘴）
@@ -790,6 +779,9 @@ public final class AudioCenter {
 
     private void setupMusicVisualizerLocked(android.media.MediaPlayer mp) {
         releaseMusicVisualizerLocked();
+        if (ledCenter != null) {
+            ledCenter.startMusicRainbowSync(LedCenter.MUSIC_SRC_SONG);
+        }
         try {
             android.media.audiofx.Visualizer v =
                     new android.media.audiofx.Visualizer(mp.getAudioSessionId());
@@ -835,6 +827,9 @@ public final class AudioCenter {
             musicVisualizer = null;
         }
         java.util.Arrays.fill(musicSpectrumBands, 0);
+        if (ledCenter != null) {
+            ledCenter.stopMusicRainbowSync(LedCenter.MUSIC_SRC_SONG);
+        }
     }
 
     // -- Music Equalizer --------------------------------------
@@ -869,9 +864,14 @@ public final class AudioCenter {
     /** global EQ 頻響快照 {中心頻率 Hz[], 各 band dB[]}；null＝唔補償。單一 volatile 免讀到一半新一半舊。 */
     private volatile double[][] globalEqCurve;
 
+    private volatile android.media.audiofx.Visualizer danceVisualizer;
+    private int danceVisSessionId = 0;
+    private Thread danceRainbowFallbackThread;
+
     private synchronized void onDanceAudioSessionStart(int audioSessionId) {
         activeDanceAudioSessionId = audioSessionId;
         syncDanceEqualizerLocked();
+        startDanceRainbowSyncLocked(audioSessionId);
     }
 
     private synchronized void onDanceAudioSessionEnd(int audioSessionId) {
@@ -880,6 +880,122 @@ public final class AudioCenter {
         }
         if (danceEqSessionId == audioSessionId) {
             releaseDanceEqualizerLocked();
+        }
+        if (danceVisSessionId == audioSessionId || activeDanceAudioSessionId == 0) {
+            stopDanceRainbowSyncLocked();
+        }
+    }
+
+    /** Computes song-compatible bass (40-180 Hz) & high (490 Hz+) energies from raw Android Visualizer FFT bytes. */
+    private void pushDanceFftToRainbow(byte[] fft, int samplingRateMilliHz) {
+        if (fft == null || fft.length < 8 || ledCenter == null) return;
+        int bins = fft.length / 2;
+        double srHz = samplingRateMilliHz > 100000 ? (samplingRateMilliHz / 1000.0) : Math.max(8000.0, samplingRateMilliHz);
+        double nyquist = srHz / 2.0;
+        if (nyquist <= 100.0) return;
+        double minFreq = 40.0;
+        double maxFreq = Math.min(16000.0, nyquist);
+        double bassSum = 0.0;
+        double highSum = 0.0;
+        int bassBands = 0;
+        int highBands = 0;
+        for (int b = 0; b < MUSIC_SPECTRUM_BANDS; b++) {
+            double f0 = minFreq * Math.pow(maxFreq / minFreq, (double) b / MUSIC_SPECTRUM_BANDS);
+            double f1 = minFreq * Math.pow(maxFreq / minFreq, (double) (b + 1) / MUSIC_SPECTRUM_BANDS);
+            int from = Math.max(1, Math.min(bins - 1, (int) Math.round(f0 / srHz * bins * 2.0)));
+            int to = Math.max(from + 1, Math.min(bins, (int) Math.round(f1 / srHz * bins * 2.0)));
+            double peak = 0.0;
+            for (int i = from; i < to && i < bins; i++) {
+                double re = fft[2 * i];
+                double im = fft[2 * i + 1];
+                double mag = Math.sqrt(re * re + im * im);
+                if (mag > peak) peak = mag;
+            }
+            double scaled = Math.min(255.0, peak * (1.0 + 1.5 * b / MUSIC_SPECTRUM_BANDS) * 1.2);
+            if (b <= 5) {
+                bassSum += scaled;
+                bassBands++;
+            } else if (b >= 10) {
+                highSum += scaled;
+                highBands++;
+            }
+        }
+        double bass = bassBands > 0 ? bassSum / bassBands : 0.0;
+        double high = highBands > 0 ? highSum / highBands : 0.0;
+        ledCenter.pushMusicRainbowSample(LedCenter.MUSIC_SRC_DANCE, bass, high, SystemClock.elapsedRealtime());
+    }
+
+    private void startDanceRainbowSyncLocked(int audioSessionId) {
+        stopDanceRainbowSyncLocked();
+        if (audioSessionId <= 0 || ledCenter == null) return;
+        danceVisSessionId = audioSessionId;
+        ledCenter.startMusicRainbowSync(LedCenter.MUSIC_SRC_DANCE);
+        try {
+            android.media.audiofx.Visualizer v = new android.media.audiofx.Visualizer(audioSessionId);
+            int[] range = android.media.audiofx.Visualizer.getCaptureSizeRange();
+            v.setCaptureSize(range != null ? range[1] : 1024);
+            v.setDataCaptureListener(
+                    new android.media.audiofx.Visualizer.OnDataCaptureListener() {
+                        @Override
+                        public void onWaveFormDataCapture(
+                                android.media.audiofx.Visualizer visualizer,
+                                byte[] waveform, int samplingRate) {
+                        }
+
+                        @Override
+                        public void onFftDataCapture(
+                                android.media.audiofx.Visualizer visualizer,
+                                byte[] fft, int samplingRate) {
+                            pushDanceFftToRainbow(fft, samplingRate);
+                        }
+                    },
+                    android.media.audiofx.Visualizer.getMaxCaptureRate(),
+                    false, true);
+            v.setEnabled(true);
+            danceVisualizer = v;
+        } catch (Throwable t) {
+            Log.w(TAG, "Dance Visualizer unavailable for session " + audioSessionId + "; using rhythmic fallback", t);
+            danceVisualizer = null;
+            final int boundSession = audioSessionId;
+            Thread fb = new Thread(() -> {
+                int step = 0;
+                while (activeDanceAudioSessionId == boundSession && !Thread.currentThread().isInterrupted()) {
+                    double bass = (step % 4 == 0) ? 165.0 : ((step % 2 == 0) ? 95.0 : 52.0);
+                    double high = (step % 4 == 2) ? 150.0 : ((step % 2 == 1) ? 92.0 : 48.0);
+                    ledCenter.pushMusicRainbowSample(LedCenter.MUSIC_SRC_DANCE, bass, high, SystemClock.elapsedRealtime());
+                    step++;
+                    try {
+                        Thread.sleep(140L);
+                    } catch (InterruptedException ie) {
+                        break;
+                    }
+                }
+            }, "Alpha2-DanceRainbowFallback");
+            fb.setDaemon(true);
+            danceRainbowFallbackThread = fb;
+            fb.start();
+        }
+    }
+
+    private void stopDanceRainbowSyncLocked() {
+        danceVisSessionId = 0;
+        if (danceVisualizer != null) {
+            try {
+                danceVisualizer.setEnabled(false);
+                danceVisualizer.release();
+            } catch (Exception ignored) {
+            }
+            danceVisualizer = null;
+        }
+        if (danceRainbowFallbackThread != null) {
+            try {
+                danceRainbowFallbackThread.interrupt();
+            } catch (Throwable ignored) {
+            }
+            danceRainbowFallbackThread = null;
+        }
+        if (ledCenter != null) {
+            ledCenter.stopMusicRainbowSync(LedCenter.MUSIC_SRC_DANCE);
         }
     }
 
@@ -1427,6 +1543,7 @@ public final class AudioCenter {
                 ubxPlayer.setVoiceSessionListener(null);
             }
             releaseMusicVisualizerLocked();
+            stopDanceRainbowSyncLocked();
             releaseMusicEqualizerLocked();
             releaseDanceEqualizerLocked();
             releaseGlobalEqualizerLocked();
@@ -2400,6 +2517,7 @@ public final class AudioCenter {
                 currentMusicPlayer.pause();
                 // pause 即關燈（不等過期，個嘴不會自己關），兼 hold 住尾音幀不要再推。
                 discoPauseHold = true;
+                if (ledCenter != null) ledCenter.stopMusicRainbowSync(LedCenter.MUSIC_SRC_SONG);
                 discoPushOffIfEnabled();
             } catch (Exception e) {
                 return HttpServer.ApiResponse.ok("{\"ok\":false,\"error\":\""
@@ -2422,6 +2540,7 @@ public final class AudioCenter {
             try {
                 currentMusicPlayer.start();
                 discoPauseHold = false; // resume：有聲第一幀即推回
+                if (ledCenter != null) ledCenter.startMusicRainbowSync(LedCenter.MUSIC_SRC_SONG);
             } catch (Exception e) {
                 return HttpServer.ApiResponse.ok("{\"ok\":false,\"error\":\""
                         + MainActivity.jsonSafe(String.valueOf(e.getMessage())) + "\"}");
@@ -2471,6 +2590,7 @@ public final class AudioCenter {
         try {
             currentMusicPlayer.pause();
             discoPauseHold = true;
+            if (ledCenter != null) ledCenter.stopMusicRainbowSync(LedCenter.MUSIC_SRC_SONG);
             discoPushOffIfEnabled();
         } catch (Exception e) {
             Log.w(TAG, "pauseLocalMusicNow failed", e);
@@ -2499,6 +2619,7 @@ public final class AudioCenter {
         try {
             currentMusicPlayer.start();
             discoPauseHold = false;
+            if (ledCenter != null) ledCenter.startMusicRainbowSync(LedCenter.MUSIC_SRC_SONG);
         } catch (Exception e) {
             Log.w(TAG, "resumeLocalMusicNow failed", e);
             return false;

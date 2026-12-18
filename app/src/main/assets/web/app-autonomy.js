@@ -324,7 +324,7 @@
         const empty = document.createElement("div");
         empty.className = "hint";
         empty.style.margin = "0";
-        empty.textContent = isEn() ? "Turn on Thinking Mode to see Luma's moments here." : "開啟思維模式後，這裡會記下 Luma 的片刻。";
+        empty.textContent = isEn() ? "Turn on Thinking Mode to see your robot's moments here." : "開啟思維模式後，這裡會記下機械人的片刻。";
         logBox.appendChild(empty);
       } else {
         entries.slice(0, 8).forEach(function (entry) {
@@ -399,8 +399,8 @@
         empty.className = "hint";
         empty.style.margin = "4px 0 0";
         empty.textContent = isEn()
-          ? "Stand in front of Luma, enter a name above, and tap Remember."
-          : "站在鏡頭前輸入名字並按「記住」，Luma 下次見到就會請小智打招呼。";
+          ? "Stand in front of the robot's camera, enter a name above, and tap Remember."
+          : "站在機械人的鏡頭前輸入名字並按「記住」。";
         peopleBox.appendChild(empty);
       } else {
         people.forEach(function (p) {
@@ -808,7 +808,7 @@
   }
 
   function ensureCortexAnimation() {
-    if (!cortexAnim.rafId && el("thinkingRadarCanvas") && !document.hidden) {
+    if (cortexAnim.thinking && !cortexAnim.rafId && el("thinkingRadarCanvas") && !document.hidden) {
       cortexAnim.rafId = requestAnimationFrame(drawCortexRadar);
     }
   }
@@ -821,13 +821,25 @@
     const card = el("thinkingCortexCard");
     if (!card) return;
     const cortex = (s && s.thinkingCortex && typeof s.thinkingCortex === "object") ? s.thinkingCortex : null;
-    const isThinking = !!s.thinkingMode;
-    const isSweeping = s.thinkingPhase === "SWEEPING_FEET";
+    const isThinking = !!(s && s.thinkingMode);
+    const isSweeping = s && s.thinkingPhase === "SWEEPING_FEET";
+    cortexAnim.thinking = isThinking;
+    cortexAnim.sweeping = isSweeping;
+
+    card.classList.toggle("is-visible", isThinking);
+    card.hidden = !isThinking;
+    if (!isThinking) {
+      card.classList.remove("is-thinking", "is-sweeping");
+      if (cortexAnim.rafId) {
+        cancelAnimationFrame(cortexAnim.rafId);
+        cortexAnim.rafId = 0;
+      }
+      return;
+    }
+
     card.classList.toggle("is-thinking", isThinking);
     card.classList.toggle("is-sweeping", isSweeping);
 
-    cortexAnim.thinking = isThinking;
-    cortexAnim.sweeping = isSweeping;
     if (typeof s.headPanDeg === "number") {
       cortexAnim.targetPan = s.headPanDeg;
     } else if (cortex && typeof cortex.activePanDeg === "number") {
@@ -922,7 +934,7 @@
         empty.className = "cortex-feed-empty";
         empty.textContent = isEn()
           ? "Turn on Thinking Mode or tap a Neural Spark above to ignite the live Mind Stream."
-          : "開啟思維模式或點擊上方神經火花按鈕，即時觀看 Luma 的思考串流。";
+          : "開啟思維模式或點擊上方神經火花按鈕，即時觀看機械人的思考串流。";
         feed.appendChild(empty);
       } else {
         entries.slice(0, 6).forEach(function (entry) {
@@ -962,7 +974,21 @@
   };
 
   window.autonomyToggleThinking = function (enabled) {
-    Alpha2Api.autonomyThinkingSet({ enabled: String(!!enabled) }).then(function (res) {
+    const on = !!enabled;
+    const card = el("thinkingCortexCard");
+    cortexAnim.thinking = on;
+    if (card) {
+      card.classList.toggle("is-visible", on);
+      card.hidden = !on;
+      card.classList.toggle("is-thinking", on);
+      if (!on && cortexAnim.rafId) {
+        cancelAnimationFrame(cortexAnim.rafId);
+        cortexAnim.rafId = 0;
+      } else if (on) {
+        ensureCortexAnimation();
+      }
+    }
+    Alpha2Api.autonomyThinkingSet({ enabled: String(on) }).then(function (res) {
       if (res && res.ok) renderAutonomyState(res);
     });
   };
@@ -1032,7 +1058,7 @@
   };
 
   window.autonomySetWalkMode = function (mode) {
-    Alpha2Api.walkMode({ mode: String(mode || "slow") }).then(function () {
+    Alpha2Api.walkMode({ mode: String(mode || "fast") }).then(function () {
       refreshAutonomyStatus();
     }).catch(function () {
       refreshAutonomyStatus();

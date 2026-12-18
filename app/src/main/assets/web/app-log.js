@@ -557,7 +557,10 @@ function appendLog(msg) {
   }
   if (msg.type === "sonar_obstacle" && msg.data) {
     sonarThresholdCm = msg.data.thresholdCm;
-    sonarHistory.push({ triggered: !!msg.data.triggered });
+    sonarHistory.push({
+      triggered: !!msg.data.triggered,
+      distanceCm: typeof msg.data.distanceCm === "number" ? msg.data.distanceCm : -1
+    });
     if (sonarHistory.length > SONAR_HISTORY_LEN) {
       sonarHistory.shift();
     }

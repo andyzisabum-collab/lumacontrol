@@ -372,6 +372,23 @@ const Alpha2Api = (function() {
     return api('autonomy/wall_sensor/set', params);
   }
 
+  // ── games / soccer ──────────────────────────────────────
+  function gamesSoccerStatus(params) {
+    return api('games/soccer/status', params);
+  }
+
+  function gamesSoccerStart(params) {
+    return api('games/soccer/start', params);
+  }
+
+  function gamesSoccerStop(params) {
+    return api('games/soccer/stop', params);
+  }
+
+  function gamesSoccerConfig(params) {
+    return api('games/soccer/config', params);
+  }
+
   // ── camera ──────────────────────────────────────────────
   function cameraFps(params) {
     // 查詢相機 FPS 與是否串流中
@@ -1926,6 +1943,10 @@ const Alpha2Api = (function() {
     systemMusicStatus,
     systemMusicStop,
     systemMusicVolume,
+    gamesSoccerConfig,
+    gamesSoccerStart,
+    gamesSoccerStatus,
+    gamesSoccerStop,
     walkImproved,
     walkMode,
     walkSpeed,

@@ -323,6 +323,7 @@ def main() -> int:
         ("SafeUnzipTest", ["SafeUnzip.java"]),
         ("AuthThrottleTest", ["AuthThrottle.java"]),
         ("RandomMovePolicyTest", ["RandomMovePolicy.java"]),
+        ("SonarParseTest", ["SonarFrameParser.java"]),
     ):
         cmd = [javac, "-encoding", "UTF-8", "-nowarn", "-d", str(tmp)] \
             + [str(src / f) for f in files] + [str(testdir / (cls + ".java"))]

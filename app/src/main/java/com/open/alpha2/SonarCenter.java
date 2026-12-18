@@ -87,13 +87,26 @@ public final class SonarCenter {
     private volatile int lastPirTriggeredState = -1;
     private volatile boolean pirEnabled = false;
     private volatile boolean pirExplicitlyConfigured = false;
+    private volatile boolean sonarExplicitlyConfigured = false;
     private volatile long lastPirTriggerAtMs = 0L;
 
     /** XiaozhiBridge.HostState／static 縫轉交用：讀 threshold。 */
     public int getSonarThreshold() { return sonarThresholdCm; }
 
+    public boolean isExplicitlyConfigured() { return sonarExplicitlyConfigured; }
+
     /** XiaozhiBridge.HostState／servo/sonar 轉交用：寫 threshold（兼清 stale LED state）。 */
     public void applySonarThreshold(int distanceCm) {
+        sonarExplicitlyConfigured = true;
+        applyThresholdInternal(distanceCm);
+    }
+
+    /** Boot / automatic wall-avoidance default configuration (does not mark user-explicit override). */
+    public void applyAutoSonarThreshold(int distanceCm) {
+        applyThresholdInternal(distanceCm);
+    }
+
+    private void applyThresholdInternal(int distanceCm) {
         sonarThresholdCm = distanceCm;
         sonarLedActive = false; // 門檻已變更——下一幀重新判斷，不要沿用過期的 LED 狀態
         // 上面只是清旗不夠：已經正在著紫燈的時候改大 threshold，下一個 false 幀會
@@ -146,11 +159,10 @@ public final class SonarCenter {
         return false;
     }
 
-    /** RobotEventReceiver 收到 SONAR_DISTANCE_ACTION 之後的入口, 負責將
+    /** RobotEventReceiver 或串口 0x8B 收到聲納讀數之後的入口, 負責將
      *  distanceCm/triggered 接到 applyObstacleIndicator() (5-mic + mouth LED
-     *  雙路徑, 見該方法 javadoc)。和 handleChestObstacleFrame() 一樣, 只在
-     *  triggered 狀態實際改變那一刻才重新驅動 LED, 避免每秒 ~1 幀的重複讀數不斷
-     *  重送同一個 LED command。 */
+     *  雙路徑, 見該方法 javadoc)。只在 triggered 狀態實際改變那一刻才重新驅動 LED,
+     *  避免每秒 ~1 幀的重複讀數不斷重送同一個 LED command。 */
     public void onSonarDistanceReceived(int distanceCm, boolean triggered) {
         lastSonarDistanceCm = distanceCm;
         if (triggered == sonarLedActive) {
@@ -183,34 +195,51 @@ public final class SonarCenter {
         // Local PIR state tracking only — do not push unsolicited PIR events to Xiaozhi.
     }
 
-    /** 解析原始胸板串口接收幀，尋找 CHES_SEND_OBSTACLE（指令
-     *  byte -127 / 0x81, per Alpha2RobotApi#chest_configureSonar javadoc), which the
-     *  胸板在 servo/sonar 設定好觸發距離後會主動送出）。
-     *  假設（尚未在真實硬體上驗證，需由記錄下來的一幀確認）：
-     *  bytes[0] 是指令位元組，bytes[1] 是 param[0]，對應 sendCommand() 送出時
-     *  使用的對稱格式（指令位元組＋param 陣列）。若真實
-     *  幀其實帶有不同的標頭／偏移，只需調整這個方法——
-     *  紫色 LED 行為與「sonar_obstacle」事件維持不變。
-     *  On trigger (param[0] != 0): solid purple (color=5) head+eye LEDs, brightness 9.
-     *  解除時（param[0] == 0）：LED 關閉。也會以「sonar_obstacle」發布，使
-     *  前端圖表可依門檻繪製即時的觸發／解除狀態
-     *  line set via servo/sonar.
-     *
-     *  結論：這台機 sonar 讀數經獨立 broadcast "com.ubtechinc.sonar.distance"
-     *  (RobotWire.SONAR_DISTANCE_ACTION，extra 是 parse 好的 int "sonar_distance")，
-     *  不經這條 AIDL rcv 路。這個方法留給其他機身/firmware 版本；
-     *  這台機 cmd 恆等於 4 會提早 return，不影響真正生效那條路。 */
+    /**
+     * Decodes a chest serial {@code 0x8B} ({@code CHES_SONAR_DISTANCE}) payload into centimetres.
+     * Supports:
+     * <ul>
+     *   <li>V352 firmware 4-byte payload: {@code [0x8B, mmLo, mmHi, cmByte]} (e.g. {@code 8B EA 04 7D} = 1258 mm / 125 cm)</li>
+     *   <li>3-byte payload: {@code [0x8B, mmLo, mmHi]}</li>
+     *   <li>Legacy/Alexa 2- or 4-byte variant: {@code [0x8B, cmByte, ...]}</li>
+     * </ul>
+     * Returns {@code 0} for out-of-range / clear ({@code 0} or {@code 0xFFFF}), or {@code -1} if invalid.
+     */
+    public static int parseSonarDistanceCm(byte[] bytes, int len) {
+        return SonarFrameParser.parseDistanceCm(bytes, len);
+    }
+
+    /** 解析原始胸板串口接收幀：
+     *  1) CHES_SONAR_DISTANCE（0x8B / byte -117）：胸板 ~1Hz 主動上報實測超聲波距離（pure-direct 模式主路徑）。
+     *  2) CHES_SEND_OBSTACLE（0x81 / byte -127）：舊韌體障礙開關幀。 */
     public void handleChestObstacleFrame(byte[] bytes, int len) {
         if (bytes == null || len < 2) {
             return;
         }
-        int cmd = bytes[0]; // 刻意以有號位元組與 -127 比較——CHES_SEND_OBSTACLE 為負值
+        int cmd = bytes[0];
+        if (cmd == -117) { // 0x8B CHES_SONAR_DISTANCE
+            int distanceCm = parseSonarDistanceCm(bytes, len);
+            if (distanceCm < 0) {
+                return;
+            }
+            int threshold = sonarThresholdCm;
+            boolean triggered = threshold > 0 && distanceCm > 0 && distanceCm <= threshold;
+            EventBus.get().publish("sonar_obstacle",
+                    "{\"distanceCm\":" + distanceCm
+                            + ",\"thresholdCm\":" + threshold
+                            + ",\"triggered\":" + triggered + "}");
+            onSonarDistanceReceived(distanceCm, triggered);
+            return;
+        }
         if (cmd != -127) {
             return;
         }
         boolean triggered = bytes[1] != 0;
+        int dist = lastSonarDistanceCm;
         EventBus.get().publish("sonar_obstacle",
-                "{\"triggered\":" + triggered + ",\"thresholdCm\":" + sonarThresholdCm + "}");
+                "{\"distanceCm\":" + dist
+                        + ",\"triggered\":" + triggered
+                        + ",\"thresholdCm\":" + sonarThresholdCm + "}");
         if (triggered == sonarLedActive) {
             return; // 避免在每個重複的幀上重送相同的 LED 狀態
         }
@@ -230,7 +259,8 @@ public final class SonarCenter {
 
     /** 面板入頁同步共用：讀聲納門檻（0＝關；開關狀態即 threshold＞0）。 */
     public HttpServer.ApiResponse servoSonarGet() {
-        return HttpServer.ApiResponse.ok("{\"ok\":true,\"thresholdCm\":" + getSonarThreshold() + "}");
+        return HttpServer.ApiResponse.ok("{\"ok\":true,\"thresholdCm\":" + getSonarThreshold()
+                + ",\"distanceCm\":" + getSonarDistanceCm() + "}");
     }
 
     // 關掉之前記下的開機門檻（toggle 關→開還原用；預設 30，與出廠一致）。

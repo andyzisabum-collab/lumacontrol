@@ -129,6 +129,8 @@ public final class UbxPlayer {
 
     /** 變速倍率（黏性，作用於下次播放；正在播途中改只影響下一次）。 */
     private volatile float speed = 1.0f;
+    /** Optional head-tilt lock (105..155 deg, -1 = disabled) applied to servo #20 during .ubx playback (e.g. Soccer). */
+    private volatile int forcedHeadTiltDeg = -1;
 
     private static final float MIN_SPEED = 0.5f;
     private static final float MAX_SPEED = 2.0f;
@@ -522,6 +524,10 @@ public final class UbxPlayer {
                 DirectChestController.claimExternalMotion(Math.max(s.slotMs, (long) s.moveMs) + 1_500L);
                 int[] angles = new int[20];
                 for (int i = 0; i < 20; i++) angles[i] = s.sf.angles20[i] & 0xFF;
+                int fTilt = forcedHeadTiltDeg;
+                if (fTilt >= 105 && fTilt <= 155) {
+                    angles[19] = fTilt;
+                }
                 try {
                     if (chest.playAllServos(angles, (short) s.moveMs)) {
                         poseTracker.update(angles); // 命令位姿追蹤（成功發送才記）
@@ -1222,12 +1228,17 @@ public final class UbxPlayer {
         return false;
     }
 
-    /** Live head gaze offset while walking with ImprovedGaitWalker (keeps eye contact in Follow Me). */
+    /** Live head gaze offset while walking with ImprovedGaitWalker (keeps eye contact in Follow Me / Soccer). */
     public void setWalkGazeOffset(double panDeg, double tiltDeg) {
         WalkSession w = walker;
         if (w instanceof ImprovedGaitWalker) {
             ((ImprovedGaitWalker) w).setGazeOffset(panDeg, tiltDeg);
         }
+    }
+
+    /** Optional head-tilt lock (105..155 deg, or -1 to disable) applied during .ubx action playback (e.g., Soccer turns). */
+    public void setForcedHeadTiltDeg(int deg) {
+        this.forcedHeadTiltDeg = (deg >= 105 && deg <= 155) ? deg : -1;
     }
 
     /** Seamlessly switch Slow Accel Walk <-> Fast Static Walk at the next flat-footed boundary. */

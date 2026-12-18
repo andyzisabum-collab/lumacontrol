@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>Luma Control</title>
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3CradialGradient id='g' cx='34%25' cy='30%25' r='70%25'%3E%3Cstop offset='0%25' stop-color='%23ffffff'/%3E%3Cstop offset='42%25' stop-color='%23bfdbfe'/%3E%3Cstop offset='85%25' stop-color='%236366f1'/%3E%3Cstop offset='100%25' stop-color='%231e1b4b'/%3E%3C/radialGradient%3E%3C/defs%3E%3Ccircle cx='32' cy='32' r='26' fill='url(%23g)'/%3E%3Ccircle cx='32' cy='32' r='30' fill='none' stroke='%23bfdbfe' stroke-opacity='0.35' stroke-width='1.5'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="style.css?v=20261213g">
+<link rel="stylesheet" href="style.css?v=20261218a">
 </head>
 <body class="has-log-dock">
 
@@ -96,6 +96,7 @@
     <span class="side-brand-sub" id="sideBrandVersion">-</span>
   </div>
   <button class="tab-btn active" data-tab="tab-autonomy" onclick="switchTab('tab-autonomy')" data-i18n="nav_autonomy">✨ 主頁</button>
+  <button class="tab-btn" data-tab="tab-games" onclick="switchTab('tab-games')" data-i18n="nav_games">🏆 遊戲</button>
   <button class="tab-btn" data-tab="tab-status" onclick="switchTab('tab-status')" data-i18n="nav_status">📊 狀態</button>
   <button class="tab-btn" data-tab="tab-actions" onclick="switchTab('tab-actions')" data-i18n="nav_actions">🕺 動作</button>
   <button class="tab-btn" data-tab="tab-servo" onclick="switchTab('tab-servo')" data-i18n="nav_servo">⚙️ 舵機</button>
@@ -124,7 +125,7 @@
           <span class="orb-core"></span>
         </div>
         <div>
-          <h1 class="cockpit-title" data-i18n="autonomy_hero_title">Luma</h1>
+          <h1 class="cockpit-title" data-i18n="autonomy_hero_title">Your robot</h1>
           <p id="autonomyPhaseBadge" class="cockpit-sub" data-i18n="autonomy_hero_sub">隨時準備好陪伴你</p>
         </div>
       </div>
@@ -173,6 +174,109 @@
         <span class="cyber-switch-track"></span>
       </span>
     </label>
+
+    <!-- Neural Cortex · Live Mind Studio (only shown beneath Thinking Mode toggle when ON) -->
+    <section id="thinkingCortexCard" class="card thinking-cortex-card" aria-label="Neural Cortex Live Mind" hidden>
+      <div class="cortex-head">
+        <div class="cortex-title-wrap">
+          <span class="cortex-pulse-dot" aria-hidden="true"></span>
+          <div>
+            <h2 class="cortex-title">Neural Cortex · Live Mind</h2>
+            <div id="cortexSubline" class="cortex-subline">7-sector spatial radar · real-time cognitive stream</div>
+          </div>
+        </div>
+        <div class="cortex-badges">
+          <span id="cortexPostureBadge" class="telemetry-pill pill-violet">Survey Poise</span>
+          <span id="cortexFloorSweepsBadge" class="telemetry-pill pill-amber">Floor sweeps: 0</span>
+          <span id="cortexThoughtCount" class="telemetry-pill pill-cyan">0 thoughts</span>
+        </div>
+      </div>
+
+      <div class="cortex-pipeline" role="list" aria-label="Cognitive pipeline">
+        <div class="cortex-stage-pill is-active" data-cortex-stage="PERCEIVE" role="listitem">
+          <span class="cortex-stage-num">01</span><span>Perceive</span>
+        </div>
+        <div class="cortex-stage-pill" data-cortex-stage="QUESTION" role="listitem">
+          <span class="cortex-stage-num">02</span><span>Question</span>
+        </div>
+        <div class="cortex-stage-pill" data-cortex-stage="HYPOTHESIZE" role="listitem">
+          <span class="cortex-stage-num">03</span><span>Hypothesize</span>
+        </div>
+        <div class="cortex-stage-pill" data-cortex-stage="SYNTHESIZE" role="listitem">
+          <span class="cortex-stage-num">04</span><span>Synthesize</span>
+        </div>
+        <div class="cortex-stage-pill" data-cortex-stage="EUREKA" role="listitem">
+          <span class="cortex-stage-num">05</span><span>Eureka</span>
+        </div>
+        <div class="cortex-stage-pill" data-cortex-stage="MEMORY" role="listitem">
+          <span class="cortex-stage-num">06</span><span>Memory</span>
+        </div>
+      </div>
+
+      <div class="cortex-body-grid">
+        <div class="cortex-radar-panel">
+          <div class="cortex-radar-frame">
+            <canvas id="thinkingRadarCanvas" width="380" height="252" aria-label="7-sector spatial attention radar and brainwave monitor"></canvas>
+          </div>
+          <div class="cortex-radar-footer">
+            <span id="cortexSectorReadout" class="cortex-sector-readout">Center · 120°</span>
+            <div class="cortex-legend" aria-hidden="true">
+              <span class="leg-dot leg-person"></span><span>Person</span>
+              <span class="leg-dot leg-floor"></span><span>Floor</span>
+              <span class="leg-dot leg-object"></span><span>Object</span>
+              <span class="leg-dot leg-wall"></span><span>Wall</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="cortex-mind-panel">
+          <div class="cortex-monologue-box">
+            <div class="cortex-monologue-kicker">INNER MONOLOGUE</div>
+            <div class="cortex-headline-line">
+              <span id="cortexHeadline">Turn on Thinking Mode or trigger a Neural Spark to watch your robot map and reason about the room live.</span>
+              <span class="cortex-caret" aria-hidden="true"></span>
+            </div>
+            <div id="cortexHypothesis" class="cortex-hypothesis">Spatial radar ready · 7 sectors standing by.</div>
+          </div>
+
+          <div class="cortex-metrics-grid">
+            <div class="cortex-metric">
+              <div class="cortex-metric-top"><span>Focus</span><strong id="cortexFocusVal">65%</strong></div>
+              <div class="cortex-bar-track"><div id="cortexFocusBar" class="cortex-bar-fill bar-cyan" style="width:65%"></div></div>
+            </div>
+            <div class="cortex-metric">
+              <div class="cortex-metric-top"><span>Curiosity</span><strong id="cortexCuriosityVal">72%</strong></div>
+              <div class="cortex-bar-track"><div id="cortexCuriosityBar" class="cortex-bar-fill bar-amber" style="width:72%"></div></div>
+            </div>
+            <div class="cortex-metric">
+              <div class="cortex-metric-top"><span>Creativity</span><strong id="cortexCreativityVal">58%</strong></div>
+              <div class="cortex-bar-track"><div id="cortexCreativityBar" class="cortex-bar-fill bar-violet" style="width:58%"></div></div>
+            </div>
+            <div class="cortex-metric">
+              <div class="cortex-metric-top"><span>Room Map</span><strong id="cortexMapVal">0%</strong></div>
+              <div class="cortex-bar-track"><div id="cortexMapBar" class="cortex-bar-fill bar-emerald" style="width:0%"></div></div>
+            </div>
+          </div>
+
+          <div class="cortex-spark-row" role="group" aria-label="Neural Sparks">
+            <button type="button" class="cortex-spark-btn spark-cyan" data-spark="scan" onclick="autonomyThinkSpark('scan')">Deep Scan</button>
+            <button type="button" class="cortex-spark-btn spark-violet" data-spark="ponder" onclick="autonomyThinkSpark('ponder')">Ponder</button>
+            <button type="button" class="cortex-spark-btn spark-amber" data-spark="eureka" onclick="autonomyThinkSpark('eureka')">Spark Eureka</button>
+            <button type="button" class="cortex-spark-btn spark-emerald" data-spark="floor" onclick="autonomyThinkSpark('floor')">Check Feet</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="cortex-stream-wrap">
+        <div class="cortex-stream-head">
+          <span>LIVE MIND STREAM</span>
+          <span id="cortexStreamMeta" class="autonomy-subtle-meta">Synced to sensors &amp; vision</span>
+        </div>
+        <div id="cortexLiveFeed" class="cortex-live-feed">
+          <div class="cortex-feed-empty">Waiting for the next thought impulse…</div>
+        </div>
+      </div>
+    </section>
 
     <label class="card autonomy-switch-card accent-amber" for="autonomyKickObjectsToggle">
       <div class="autonomy-sw-copy">
@@ -246,11 +350,11 @@
           <div class="autonomy-sw-title" data-i18n="autonomy_walk_mode_t">步行模式</div>
           <div class="autonomy-sw-desc" data-i18n="autonomy_walk_mode_d">慢速直立高姿＋加速度計防前傾（165ms）、快速直立甩踝（105ms），或自動切換依牆距變換</div>
         </div>
-        <span id="autonomyWalkModeReadout" class="autonomy-subtle-meta">Slow · Accel</span>
+        <span id="autonomyWalkModeReadout" class="autonomy-subtle-meta">Fast · Static</span>
       </div>
       <div class="autonomy-sensor-pills" role="group" aria-label="Walk mode">
-        <button type="button" class="autonomy-sensor-pill is-active" data-walk-mode="slow" onclick="autonomySetWalkMode('slow')" data-i18n="autonomy_wm_slow">慢速（加速度計）</button>
-        <button type="button" class="autonomy-sensor-pill" data-walk-mode="fast" onclick="autonomySetWalkMode('fast')" data-i18n="autonomy_wm_fast">快速（靜態循環）</button>
+        <button type="button" class="autonomy-sensor-pill" data-walk-mode="slow" onclick="autonomySetWalkMode('slow')" data-i18n="autonomy_wm_slow">慢速（加速度計）</button>
+        <button type="button" class="autonomy-sensor-pill is-active" data-walk-mode="fast" onclick="autonomySetWalkMode('fast')" data-i18n="autonomy_wm_fast">快速（靜態循環）</button>
         <button type="button" class="autonomy-sensor-pill" data-walk-mode="cycle" onclick="autonomySetWalkMode('cycle')" data-i18n="autonomy_wm_cycle">自動切換</button>
       </div>
     </div>
@@ -268,109 +372,6 @@
         <button type="button" class="autonomy-sensor-pill" data-wall-sensor="pir" onclick="autonomySetWallSensor('pir')" data-i18n="autonomy_ws_pir">PIR + 相機</button>
         <button type="button" class="autonomy-sensor-pill" data-wall-sensor="both" onclick="autonomySetWallSensor('both')" data-i18n="autonomy_ws_both">兩者 + 相機</button>
         <button type="button" class="autonomy-sensor-pill" data-wall-sensor="camera" onclick="autonomySetWallSensor('camera')" data-i18n="autonomy_ws_camera">僅相機</button>
-      </div>
-    </div>
-  </section>
-
-  <!-- Neural Cortex · Live Mind Studio (Thinking Mode & Ground Sweep HUD) -->
-  <section id="thinkingCortexCard" class="card thinking-cortex-card" aria-label="Neural Cortex Live Mind">
-    <div class="cortex-head">
-      <div class="cortex-title-wrap">
-        <span class="cortex-pulse-dot" aria-hidden="true"></span>
-        <div>
-          <h2 class="cortex-title">Neural Cortex · Live Mind</h2>
-          <div id="cortexSubline" class="cortex-subline">7-sector spatial radar · real-time cognitive stream</div>
-        </div>
-      </div>
-      <div class="cortex-badges">
-        <span id="cortexPostureBadge" class="telemetry-pill pill-violet">Survey Poise</span>
-        <span id="cortexFloorSweepsBadge" class="telemetry-pill pill-amber">Floor sweeps: 0</span>
-        <span id="cortexThoughtCount" class="telemetry-pill pill-cyan">0 thoughts</span>
-      </div>
-    </div>
-
-    <div class="cortex-pipeline" role="list" aria-label="Cognitive pipeline">
-      <div class="cortex-stage-pill is-active" data-cortex-stage="PERCEIVE" role="listitem">
-        <span class="cortex-stage-num">01</span><span>Perceive</span>
-      </div>
-      <div class="cortex-stage-pill" data-cortex-stage="QUESTION" role="listitem">
-        <span class="cortex-stage-num">02</span><span>Question</span>
-      </div>
-      <div class="cortex-stage-pill" data-cortex-stage="HYPOTHESIZE" role="listitem">
-        <span class="cortex-stage-num">03</span><span>Hypothesize</span>
-      </div>
-      <div class="cortex-stage-pill" data-cortex-stage="SYNTHESIZE" role="listitem">
-        <span class="cortex-stage-num">04</span><span>Synthesize</span>
-      </div>
-      <div class="cortex-stage-pill" data-cortex-stage="EUREKA" role="listitem">
-        <span class="cortex-stage-num">05</span><span>Eureka</span>
-      </div>
-      <div class="cortex-stage-pill" data-cortex-stage="MEMORY" role="listitem">
-        <span class="cortex-stage-num">06</span><span>Memory</span>
-      </div>
-    </div>
-
-    <div class="cortex-body-grid">
-      <div class="cortex-radar-panel">
-        <div class="cortex-radar-frame">
-          <canvas id="thinkingRadarCanvas" width="380" height="252" aria-label="7-sector spatial attention radar and brainwave monitor"></canvas>
-        </div>
-        <div class="cortex-radar-footer">
-          <span id="cortexSectorReadout" class="cortex-sector-readout">Center · 120°</span>
-          <div class="cortex-legend" aria-hidden="true">
-            <span class="leg-dot leg-person"></span><span>Person</span>
-            <span class="leg-dot leg-floor"></span><span>Floor</span>
-            <span class="leg-dot leg-object"></span><span>Object</span>
-            <span class="leg-dot leg-wall"></span><span>Wall</span>
-          </div>
-        </div>
-      </div>
-
-      <div class="cortex-mind-panel">
-        <div class="cortex-monologue-box">
-          <div class="cortex-monologue-kicker">INNER MONOLOGUE</div>
-          <div class="cortex-headline-line">
-            <span id="cortexHeadline">Turn on Thinking Mode or trigger a Neural Spark to watch Alpha2 map and reason about the room live.</span>
-            <span class="cortex-caret" aria-hidden="true"></span>
-          </div>
-          <div id="cortexHypothesis" class="cortex-hypothesis">Spatial radar ready · 7 sectors standing by.</div>
-        </div>
-
-        <div class="cortex-metrics-grid">
-          <div class="cortex-metric">
-            <div class="cortex-metric-top"><span>Focus</span><strong id="cortexFocusVal">65%</strong></div>
-            <div class="cortex-bar-track"><div id="cortexFocusBar" class="cortex-bar-fill bar-cyan" style="width:65%"></div></div>
-          </div>
-          <div class="cortex-metric">
-            <div class="cortex-metric-top"><span>Curiosity</span><strong id="cortexCuriosityVal">72%</strong></div>
-            <div class="cortex-bar-track"><div id="cortexCuriosityBar" class="cortex-bar-fill bar-amber" style="width:72%"></div></div>
-          </div>
-          <div class="cortex-metric">
-            <div class="cortex-metric-top"><span>Creativity</span><strong id="cortexCreativityVal">58%</strong></div>
-            <div class="cortex-bar-track"><div id="cortexCreativityBar" class="cortex-bar-fill bar-violet" style="width:58%"></div></div>
-          </div>
-          <div class="cortex-metric">
-            <div class="cortex-metric-top"><span>Room Map</span><strong id="cortexMapVal">0%</strong></div>
-            <div class="cortex-bar-track"><div id="cortexMapBar" class="cortex-bar-fill bar-emerald" style="width:0%"></div></div>
-          </div>
-        </div>
-
-        <div class="cortex-spark-row" role="group" aria-label="Neural Sparks">
-          <button type="button" class="cortex-spark-btn spark-cyan" data-spark="scan" onclick="autonomyThinkSpark('scan')">Deep Scan</button>
-          <button type="button" class="cortex-spark-btn spark-violet" data-spark="ponder" onclick="autonomyThinkSpark('ponder')">Ponder</button>
-          <button type="button" class="cortex-spark-btn spark-amber" data-spark="eureka" onclick="autonomyThinkSpark('eureka')">Spark Eureka</button>
-          <button type="button" class="cortex-spark-btn spark-emerald" data-spark="floor" onclick="autonomyThinkSpark('floor')">Check Feet</button>
-        </div>
-      </div>
-    </div>
-
-    <div class="cortex-stream-wrap">
-      <div class="cortex-stream-head">
-        <span>LIVE MIND STREAM</span>
-        <span id="cortexStreamMeta" class="autonomy-subtle-meta">Synced to sensors &amp; vision</span>
-      </div>
-      <div id="cortexLiveFeed" class="cortex-live-feed">
-        <div class="cortex-feed-empty">Waiting for the next thought impulse…</div>
       </div>
     </div>
   </section>
@@ -443,6 +444,145 @@
       <div id="autonomyPeopleList" class="autonomy-people-list"></div>
     </div>
   </section>
+</div>
+
+<!-- ============ 分頁：遊戲 (Games: Soccer, Boxing, Chess) ============ -->
+<div id="tab-games" class="tab-page">
+  <div class="games-stack">
+    <!-- 1. Autonomous Soccer (Playable Now) -->
+    <section id="soccerGameCard" class="card games-soccer-card">
+      <div class="games-soccer-head">
+        <div class="games-title-group">
+          <div class="games-eyebrow">⚽ <span data-i18n="games_soccer_title">自主足球</span></div>
+          <p class="games-sub" data-i18n="games_soccer_sub">機械人全程低頭尋找指定顏色的球，看見即停止轉向並追上前用左右腳射門，持續進行直到你按停止。</p>
+        </div>
+        <div class="games-header-right">
+          <span id="soccerPhaseBadge" class="games-phase-badge" data-phase="idle" data-i18n="games_phase_idle">待命</span>
+          <div class="games-play-controls">
+            <button type="button" id="soccerPlayBtn" class="games-btn games-btn-play" onclick="gamesSoccerPlay()" data-i18n="games_play_btn">▶ 開始</button>
+            <button type="button" id="soccerStopBtn" class="games-btn games-btn-stop" onclick="gamesSoccerStop()" disabled data-i18n="games_stop_btn">■ 停止</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="games-soccer-layout">
+        <!-- Live Robot Feed + Ball Lock Canvas Overlay -->
+        <div class="games-feed-col">
+          <div class="games-section-label" data-i18n="games_live_feed_title">機械人即時視野</div>
+          <div id="soccerFeedShell" class="games-feed-shell">
+            <img id="soccerLiveFeed" alt="Your robot's live soccer view" style="display:none">
+            <canvas id="soccerOverlayCanvas" class="games-overlay-canvas"></canvas>
+            <div id="soccerFeedEmpty" class="games-feed-empty" data-i18n="games_feed_connecting">正在連接機械人相機…</div>
+          </div>
+          <div id="soccerLiveEvent" class="games-live-event"></div>
+          <div class="games-telemetry-grid">
+            <div class="games-stat-tile">
+              <span class="games-stat-label" data-i18n="games_stat_phase">狀態</span>
+              <strong id="soccerStatPhase" class="games-stat-val">—</strong>
+            </div>
+            <div class="games-stat-tile">
+              <span class="games-stat-label" data-i18n="games_stat_ball">球體鎖定</span>
+              <strong id="soccerStatBall" class="games-stat-val">—</strong>
+            </div>
+            <div class="games-stat-tile">
+              <span class="games-stat-label" data-i18n="games_stat_kicks">已踢球次數</span>
+              <strong id="soccerStatKicks" class="games-stat-val">0</strong>
+            </div>
+            <div class="games-stat-tile">
+              <span class="games-stat-label" data-i18n="games_stat_leg">上次起腳</span>
+              <strong id="soccerStatLeg" class="games-stat-val">—</strong>
+            </div>
+          </div>
+        </div>
+
+        <!-- Ball Color Picker & Independent Soccer Walk Mode -->
+        <div class="games-controls-col">
+          <div class="games-control-panel">
+            <div class="games-section-label" data-i18n="games_color_label">選擇球的顏色</div>
+            <div class="games-color-grid" role="group" aria-label="Ball color">
+              <button type="button" class="games-color-chip is-selected" data-soccer-color="red" onclick="gamesSoccerSelectColor('red')" aria-pressed="true">
+                <span class="games-color-dot" style="background:#EF4444"></span>
+                <span data-i18n="games_color_red">紅色</span>
+              </button>
+              <button type="button" class="games-color-chip" data-soccer-color="yellow" onclick="gamesSoccerSelectColor('yellow')" aria-pressed="false">
+                <span class="games-color-dot" style="background:#FACC15"></span>
+                <span data-i18n="games_color_yellow">黃色</span>
+              </button>
+              <button type="button" class="games-color-chip" data-soccer-color="blue" onclick="gamesSoccerSelectColor('blue')" aria-pressed="false">
+                <span class="games-color-dot" style="background:#3B82F6"></span>
+                <span data-i18n="games_color_blue">藍色</span>
+              </button>
+              <button type="button" class="games-color-chip" data-soccer-color="green" onclick="gamesSoccerSelectColor('green')" aria-pressed="false">
+                <span class="games-color-dot" style="background:#22C55E"></span>
+                <span data-i18n="games_color_green">綠色</span>
+              </button>
+              <button type="button" class="games-color-chip" data-soccer-color="pink" onclick="gamesSoccerSelectColor('pink')" aria-pressed="false">
+                <span class="games-color-dot" style="background:#EC4899"></span>
+                <span data-i18n="games_color_pink">粉紅</span>
+              </button>
+              <button type="button" class="games-color-chip" data-soccer-color="orange" onclick="gamesSoccerSelectColor('orange')" aria-pressed="false">
+                <span class="games-color-dot" style="background:#F97316"></span>
+                <span data-i18n="games_color_orange">橙色</span>
+              </button>
+              <button type="button" class="games-color-chip" data-soccer-color="black" onclick="gamesSoccerSelectColor('black')" aria-pressed="false">
+                <span class="games-color-dot games-color-dot-black" style="background:#18181B"></span>
+                <span data-i18n="games_color_black">黑色</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="games-control-panel">
+            <div class="games-walk-head">
+              <div class="games-section-label" data-i18n="games_walk_mode_title">足球專用步行模式</div>
+              <span id="soccerWalkModeReadout" class="autonomy-subtle-meta">Fast · Static</span>
+            </div>
+            <div class="autonomy-sensor-pills" role="group" aria-label="Soccer walk mode">
+              <button type="button" class="autonomy-sensor-pill" data-soccer-walk-mode="slow" onclick="gamesSoccerSetWalkMode('slow')" data-i18n="autonomy_wm_slow">慢速（加速度計）</button>
+              <button type="button" class="autonomy-sensor-pill is-active" data-soccer-walk-mode="fast" onclick="gamesSoccerSetWalkMode('fast')" data-i18n="autonomy_wm_fast">快速（靜態循環）</button>
+              <button type="button" class="autonomy-sensor-pill" data-soccer-walk-mode="cycle" onclick="gamesSoccerSetWalkMode('cycle')" data-i18n="autonomy_wm_cycle">自動切換</button>
+            </div>
+            <p class="games-scope-note" data-i18n="games_walk_mode_note">只影響足球模式，不會更改主頁或自主生命的全域步行設定（兩者皆預設為快速靜態循環）。</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- Multiplayer Soccer Coming Soon Banner -->
+      <div class="games-pvp-banner">
+        <div class="games-coming-icon" aria-hidden="true">🤝</div>
+        <div class="games-coming-copy">
+          <div class="games-coming-title-row">
+            <h3 data-i18n="games_soccer_pvp_t">雙機對戰足球（Luma Control 聯機）</h3>
+            <span class="games-soon-pill" data-i18n="games_coming_soon_tag">即將推出</span>
+          </div>
+          <p data-i18n="games_soccer_pvp_d">與另一台運行 Luma Control 的機械人進行雙機自主足球對戰，支援即時同步與比分追蹤。</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. Boxing — Coming Soon (underneath Soccer) -->
+    <section class="card games-coming-card accent-boxing">
+      <div class="games-coming-icon" aria-hidden="true">🥊</div>
+      <div class="games-coming-copy">
+        <div class="games-coming-title-row">
+          <h2 data-i18n="games_boxing_title">機械人拳擊</h2>
+          <span class="games-soon-pill" data-i18n="games_coming_soon_tag">即將推出</span>
+        </div>
+        <p data-i18n="games_boxing_desc">自主閃避與出拳格鬥，並支援與另一台運行 Luma Control 的機械人即時對戰。</p>
+      </div>
+    </section>
+
+    <!-- 3. Chess — Coming Soon (underneath Boxing) -->
+    <section class="card games-coming-card accent-chess">
+      <div class="games-coming-icon" aria-hidden="true">♟️</div>
+      <div class="games-coming-copy">
+        <div class="games-coming-title-row">
+          <h2 data-i18n="games_chess_title">西洋棋對弈</h2>
+          <span class="games-soon-pill" data-i18n="games_coming_soon_tag">即將推出</span>
+        </div>
+        <p data-i18n="games_chess_desc">透過鏡頭辨識棋盤與對手步法，讓你的機械人與你一局對弈。</p>
+      </div>
+    </section>
+  </div>
 </div>
 
 <div id="pagesAlpha2" data-backend-pages="alpha2">
@@ -2131,9 +2271,9 @@
        3. 中間檔案之間沒有排序依賴（function hoisting），保持原 section 順序方便對照。
      尾段 inline <script> 會覆寫 window.onAccelSample，假設 app-accel.js 已定義原本版本——
      所以全部 <script src> 一定要行完才到那個 inline script。 -->
-<script src="app-core.js?v=20261213h"></script>
-<script src="api-client.js?v=20261213g"></script>
-<script src="app-status.js?v=20261207b"></script>
+<script src="app-core.js?v=20261218a"></script>
+<script src="api-client.js?v=20261218a"></script>
+<script src="app-status.js?v=20261218a"></script>
 <script src="app-actions.js?v=20261117a"></script>
 <script src="app-speech.js?v=20261117a"></script>
 <script src="app-vosk.js?v=20261001a"></script>
@@ -2154,7 +2294,8 @@
 <script src="app-apk.js?v=20261001a"></script>
 <script src="app-policy.js?v=20261106a"></script>
 <script src="app-fall.js?v=20261117a"></script>
-<script src="app-autonomy.js?v=20261213h"></script>
+<script src="app-autonomy.js?v=20261218a"></script>
+<script src="app-games.js?v=20261218a"></script>
 <script src="app-log.js?v=20261213a"></script>
 
 <!-- ============================================================

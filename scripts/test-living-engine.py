@@ -17,12 +17,16 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 TEST_JAVA = r"""
 import com.open.alpha2.ApiValidator;
+import com.open.alpha2.AutonomousActSoundSynth;
 import com.open.alpha2.AutonomousLifeChoreographer;
 import com.open.alpha2.AutonomousLifeRepertoire;
+import com.open.alpha2.ColorTrackLogic;
 import com.open.alpha2.ConsciousnessEngine;
 import com.open.alpha2.DeepThinkingEngine;
 import com.open.alpha2.ForwardKickPlanner;
+import com.open.alpha2.HeadLedPatterns;
 import com.open.alpha2.LivingIdleController;
+import com.open.alpha2.SoccerBallLogic;
 import com.ubtechinc.alpha.hardware.ubx.GaitWalker;
 import com.ubtechinc.alpha.hardware.ubx.ImprovedGaitWalker;
 import java.util.Arrays;
@@ -42,7 +46,9 @@ public final class LivingEngineTest {
         testDeepThinkingEngine();
         testConsciousnessEngine();
         testLivingIdlePoseSynthesizer();
-        System.out.println("ALL LIVING ENGINE, AUTONOMOUS LIFE, DEEP THINKING, FORWARD KICK & BIOMECHANICAL GAIT TESTS PASSED");
+        testSoccerBallLogic();
+        testHeadLedPatterns();
+        System.out.println("ALL LIVING ENGINE, AUTONOMOUS LIFE, DEEP THINKING, FORWARD KICK, SOCCER, HEAD LED & BIOMECHANICAL GAIT TESTS PASSED");
     }
 
     private static void verifyCycle(String label, int[][] frames, boolean isSlow, int periodMs,
@@ -954,27 +960,96 @@ public final class LivingEngineTest {
                 == AutonomousLifeChoreographer.LifeAction.STAND_UP_FROM_SIT,
                 "Known person spotted while seated should prompt STAND_UP_FROM_SIT");
 
-        // Verify PERFORM_LIVELY_ACT triggers after a short walk burst when cooldown elapsed
+        // Verify PERFORM_LIVELY_ACT triggers after a walk burst when cooldown elapsed
         AutonomousLifeChoreographer.SensoryInput actIn = new AutonomousLifeChoreographer.SensoryInput();
         actIn.walkBurstMs = 9_500L;
-        actIn.timeSinceLastLivelyActMs = 12_000L;
+        actIn.timeSinceLastLivelyActMs = 24_000L;
+        actIn.timeSinceLastBackupTurnMs = 15_000L;
         actIn.energy = 0.85f;
+        actIn.randomPercent = 20;
         check(AutonomousLifeChoreographer.LifeDecisionEngine.choose(actIn)
                 == AutonomousLifeChoreographer.LifeAction.PERFORM_LIVELY_ACT,
                 "Walk burst + elapsed lively cooldown must trigger PERFORM_LIVELY_ACT");
 
-        // 4) 3D-URDF-verify ALL 20 new AutonomousLifeRepertoire behaviors + non-repeating ShuffleBag!
+        // Verify RANDOM_BACKUP_TURN: blocked before 45s, blocked when wallBlocked=true, fires naturally >= 45s when open!
+        AutonomousLifeChoreographer.SensoryInput earlyTurn = new AutonomousLifeChoreographer.SensoryInput();
+        earlyTurn.walkBurstMs = 6_000L;
+        earlyTurn.timeSinceLastBackupTurnMs = 30_000L;
+        earlyTurn.wallBlocked = false;
+        earlyTurn.randomPercent = 5;
+        check(AutonomousLifeChoreographer.LifeDecisionEngine.choose(earlyTurn)
+                != AutonomousLifeChoreographer.LifeAction.RANDOM_BACKUP_TURN,
+                "RANDOM_BACKUP_TURN must NOT trigger before 45s minimum cooldown");
+
+        AutonomousLifeChoreographer.SensoryInput wallTurn = new AutonomousLifeChoreographer.SensoryInput();
+        wallTurn.walkBurstMs = 6_000L;
+        wallTurn.timeSinceLastBackupTurnMs = 60_000L;
+        wallTurn.wallBlocked = true;
+        wallTurn.randomPercent = 5;
+        check(AutonomousLifeChoreographer.LifeDecisionEngine.choose(wallTurn)
+                == AutonomousLifeChoreographer.LifeAction.AVOID_WALL,
+                "When wallBlocked is true, must choose AVOID_WALL instead of RANDOM_BACKUP_TURN");
+
+        AutonomousLifeChoreographer.SensoryInput openTurn = new AutonomousLifeChoreographer.SensoryInput();
+        openTurn.walkBurstMs = 6_000L;
+        openTurn.timeSinceLastBackupTurnMs = 46_000L;
+        openTurn.wallBlocked = false;
+        openTurn.randomPercent = 25;
+        check(AutonomousLifeChoreographer.LifeDecisionEngine.choose(openTurn)
+                == AutonomousLifeChoreographer.LifeAction.RANDOM_BACKUP_TURN,
+                "After >=45s in open space with no wall, RANDOM_BACKUP_TURN must trigger naturally");
+
+        // 4) 3D-URDF-verify ALL 20 ~15s AutonomousLifeRepertoire behaviors + sound synthesis + ShuffleBag!
         AutonomousLifeRepertoire.LivelyAct[] acts = AutonomousLifeRepertoire.allActs();
         check(acts.length == 20, "AutonomousLifeRepertoire must contain exactly 20 lively acts, got " + acts.length);
+        int soundActsCount = 0;
+        int silentActsCount = 0;
         for (AutonomousLifeRepertoire.LivelyAct act : acts) {
             check(act.ledColor >= ApiValidator.LED_COLOR_MIN && act.ledColor <= ApiValidator.LED_COLOR_MAX,
                     act.name() + " invalid LED color: " + act.ledColor);
             check(act.ledBrightness >= ApiValidator.LED_BRIGHTNESS_MIN && act.ledBrightness <= ApiValidator.LED_BRIGHTNESS_MAX,
                     act.name() + " invalid LED brightness: " + act.ledBrightness);
             check(act.thoughtText != null && !act.thoughtText.isEmpty(), act.name() + " thoughtText missing");
-            double maxTorso = (act == AutonomousLifeRepertoire.LivelyAct.DRAMATIC_BOW) ? 16.0 : 12.0;
-            verifyLifeSequence("Act:" + act.name(), boot, AutonomousLifeRepertoire.buildStages(act), true, maxTorso, 14);
+            AutonomousLifeChoreographer.Stage[] actStages = AutonomousLifeRepertoire.buildStages(act);
+            int totalMs = AutonomousLifeRepertoire.totalDurationMs(actStages);
+            check(totalMs >= 13_500 && totalMs <= 17_000,
+                    act.name() + " duration must be ~15s (13500..17000ms), got " + totalMs + "ms");
+            double maxTorso = (act == AutonomousLifeRepertoire.LivelyAct.DRAMATIC_BOW
+                    || act == AutonomousLifeRepertoire.LivelyAct.CURIOUS_EAVESDROP
+                    || act == AutonomousLifeRepertoire.LivelyAct.KARATE_KATA
+                    || act == AutonomousLifeRepertoire.LivelyAct.BALLET_GRACE
+                    || act == AutonomousLifeRepertoire.LivelyAct.DEEP_BREATH_ZEN
+                    || act == AutonomousLifeRepertoire.LivelyAct.ROYAL_SALUTE) ? 16.0 : 12.0;
+            verifyLifeSequence("Act:" + act.name() + "(" + totalMs + "ms)", boot, actStages, true, maxTorso, 14);
+
+            // Verify synthesized sound ONLY for acts where sound is presumed, and null for silent acts!
+            byte[] pcm = AutonomousActSoundSynth.synthesize(act, totalMs);
+            if (act.hasSound()) {
+                soundActsCount++;
+                check(pcm != null && pcm.length >= 2 * AutonomousActSoundSynth.SAMPLE_RATE_HZ * 10,
+                        act.name() + " expected ~15s PCM audio, got " + (pcm == null ? "null" : pcm.length));
+                double sumSq = 0.0;
+                int samples = pcm.length / 2;
+                for (int si = 0; si < samples; si++) {
+                    int lo = pcm[si * 2] & 0xFF;
+                    int hi = pcm[si * 2 + 1];
+                    short sample = (short) ((hi << 8) | lo);
+                    sumSq += (double) sample * sample;
+                }
+                double rms = Math.sqrt(sumSq / samples);
+                check(rms >= 800.0, act.name() + " synthesized audio too quiet (RMS=" + rms + ")");
+            } else {
+                silentActsCount++;
+                check(pcm == null, act.name() + " is a silent act and must return null PCM");
+            }
         }
+        check(soundActsCount == 14 && silentActsCount == 6,
+                "Expected 14 sound acts and 6 silent acts, got sound=" + soundActsCount + ", silent=" + silentActsCount);
+        check(AutonomousLifeRepertoire.LivelyAct.AIR_DRUMMER.hasSound()
+                && AutonomousLifeRepertoire.LivelyAct.AIR_GUITAR_RIFF.hasSound()
+                && !AutonomousLifeRepertoire.LivelyAct.CURIOUS_EAVESDROP.hasSound()
+                && !AutonomousLifeRepertoire.LivelyAct.CHECK_MY_HANDS.hasSound(),
+                "Drums & guitar must have sound; eavesdrop & check hands must be silent");
         AutonomousLifeRepertoire.ShuffleBag bag = new AutonomousLifeRepertoire.ShuffleBag(new Random(1337L));
         Set<AutonomousLifeRepertoire.LivelyAct> firstDeck = new HashSet<AutonomousLifeRepertoire.LivelyAct>();
         AutonomousLifeRepertoire.LivelyAct prevAct = null;
@@ -1074,6 +1149,220 @@ public final class LivingEngineTest {
                 "DeepThinkingEngine.toJsonString() missing expected fields: " + json);
 
         System.out.println("  [OK] DeepThinkingEngine: all 5 postures URDF-verified, 6-stage pipeline, 100% 7-sector radar, sparks & JSON");
+    }
+
+    private static void testSoccerBallLogic() {
+        final int w = 160, h = 120;
+        final int bg = 0xFFD8D5CE; // neutral indoor light-gray floor
+        int[][] samples = {
+                { 0xFFE52525, 0 }, // RED
+                { 0xFFF2D01B, 1 }, // YELLOW
+                { 0xFF2266EE, 2 }, // BLUE
+                { 0xFF28B848, 3 }, // GREEN
+                { 0xFFEC5AA4, 4 }, // PINK
+                { 0xFFF27816, 5 }, // ORANGE
+                { 0xFF141517, 6 }, // BLACK
+        };
+        SoccerBallLogic.BallColor[] colors = SoccerBallLogic.BallColor.values();
+        check(colors.length == 7, "Must support all 7 ball colors (red, yellow, blue, green, pink, orange, black)");
+
+        boolean[] mask = new boolean[w * h];
+        ColorTrackLogic.Scratch scratch = new ColorTrackLogic.Scratch();
+
+        // 1) All 7 colors accurately detected at target coordinates and distinguished from other colors
+        for (int ci = 0; ci < colors.length; ci++) {
+            SoccerBallLogic.BallColor col = colors[ci];
+            check(SoccerBallLogic.BallColor.parse(col.id) == col, "BallColor.parse must resolve " + col.id);
+            int[] px = new int[w * h];
+            Arrays.fill(px, bg);
+            int cx = 104, cy = 82, rad = 14;
+            int ballRgb = samples[ci][0];
+            for (int y = 0; y < h; y++) {
+                for (int x = 0; x < w; x++) {
+                    int dx = x - cx, dy = y - cy;
+                    if (dx * dx + dy * dy <= rad * rad) {
+                        px[y * w + x] = ballRgb;
+                    }
+                }
+            }
+            SoccerBallLogic.BallDetection det = SoccerBallLogic.detectBall(
+                    px, w, h, col, -1f, -1f, false, mask, scratch);
+            check(det.found, "Must detect " + col.id + " ball");
+            check(Math.abs(det.fx - (cx / (float) w)) < 0.03f,
+                    col.id + " fx mismatch: " + det.fx);
+            check(Math.abs(det.fy - (cy / (float) h)) < 0.03f,
+                    col.id + " fy mismatch: " + det.fy);
+
+            // Cross-color rejection check against a contrasting color
+            SoccerBallLogic.BallColor other = colors[(ci + 3) % colors.length];
+            SoccerBallLogic.BallDetection wrong = SoccerBallLogic.detectBall(
+                    px, w, h, other, -1f, -1f, false, mask, scratch);
+            check(!wrong.found, col.id + " ball must not falsely trigger " + other.id);
+        }
+
+        // 2) Reject giant wall/floor blob (>55% area) and thin horizontal line artifact
+        int[] giantBlue = new int[w * h];
+        Arrays.fill(giantBlue, 0xFF2266EE);
+        check(!SoccerBallLogic.detectBall(giantBlue, w, h, SoccerBallLogic.BallColor.BLUE,
+                -1f, -1f, false, mask, scratch).found, "Giant full-frame wall must be rejected");
+
+        int[] thinStripe = new int[w * h];
+        Arrays.fill(thinStripe, bg);
+        for (int y = 40; y < 44; y++) {
+            for (int x = 10; x < 140; x++) thinStripe[y * w + x] = 0xFFE52525;
+        }
+        check(!SoccerBallLogic.detectBall(thinStripe, w, h, SoccerBallLogic.BallColor.RED,
+                -1f, -1f, false, mask, scratch).found, "Thin non-ball stripe must be rejected");
+
+        // 3) Autonomous search -> stop/steer -> chase -> left/right kick state machine
+        check(SoccerBallLogic.decideAction(SoccerBallLogic.BallDetection.none(), 90, true, true)
+                == SoccerBallLogic.SoccerAction.SEARCH_TURN_LEFT, "Unseen ball + lastSeenLeft -> SEARCH_TURN_LEFT");
+        check(SoccerBallLogic.decideAction(SoccerBallLogic.BallDetection.none(), 90, false, true)
+                == SoccerBallLogic.SoccerAction.SEARCH_TURN_RIGHT, "Unseen ball + !lastSeenLeft -> SEARCH_TURN_RIGHT");
+
+        SoccerBallLogic.BallDetection farLeft = new SoccerBallLogic.BallDetection(true, 0.18f, 0.42f, 0.12f, 0.12f, 0.48f, 0.014f, 260);
+        check(SoccerBallLogic.decideAction(farLeft, 95, false, true)
+                == SoccerBallLogic.SoccerAction.STEER_LEFT, "Ball far left -> STEER_LEFT");
+
+        SoccerBallLogic.BallDetection farRight = new SoccerBallLogic.BallDetection(true, 0.82f, 0.42f, 0.12f, 0.12f, 0.48f, 0.014f, 260);
+        check(SoccerBallLogic.decideAction(farRight, 95, true, true)
+                == SoccerBallLogic.SoccerAction.STEER_RIGHT, "Ball far right -> STEER_RIGHT");
+
+        SoccerBallLogic.BallDetection aheadFar = new SoccerBallLogic.BallDetection(true, 0.50f, 0.42f, 0.12f, 0.12f, 0.48f, 0.014f, 260);
+        check(SoccerBallLogic.decideAction(aheadFar, 95, true, true)
+                == SoccerBallLogic.SoccerAction.CHASE_FORWARD, "Ball centered ahead -> CHASE_FORWARD");
+
+        SoccerBallLogic.BallDetection closeLeft = new SoccerBallLogic.BallDetection(true, 0.34f, 0.74f, 0.18f, 0.20f, 0.86f, 0.045f, 860);
+        check(SoccerBallLogic.decideAction(closeLeft, 24, true, false)
+                == SoccerBallLogic.SoccerAction.KICK_LEFT, "Ball close on left -> KICK_LEFT");
+
+        SoccerBallLogic.BallDetection closeRight = new SoccerBallLogic.BallDetection(true, 0.66f, 0.74f, 0.18f, 0.20f, 0.86f, 0.045f, 860);
+        check(SoccerBallLogic.decideAction(closeRight, 24, false, true)
+                == SoccerBallLogic.SoccerAction.KICK_RIGHT, "Ball close on right -> KICK_RIGHT");
+
+        SoccerBallLogic.BallDetection closeCenter = new SoccerBallLogic.BallDetection(true, 0.50f, 0.76f, 0.18f, 0.20f, 0.88f, 0.050f, 960);
+        check(SoccerBallLogic.decideAction(closeCenter, 22, true, true)
+                == SoccerBallLogic.SoccerAction.KICK_LEFT, "Dead-center close ball honors preferLeftOnCenter=true");
+        check(SoccerBallLogic.decideAction(closeCenter, 22, true, false)
+                == SoccerBallLogic.SoccerAction.KICK_RIGHT, "Dead-center close ball honors preferLeftOnCenter=false");
+
+        // 4) Isolated Soccer walk mode defaults to Fast Static & honors Slow / Fast / Cycle
+        check("fast".equals(SoccerBallLogic.normalizeSoccerWalkMode(null)), "Null soccer walk mode defaults to fast");
+        check("fast".equals(SoccerBallLogic.normalizeSoccerWalkMode("unknown")), "Invalid soccer walk mode defaults to fast");
+        check(SoccerBallLogic.resolveFastStatic("fast", true, 0.80f, 0.10f), "Fast soccer walk mode always uses fast static");
+        check(!SoccerBallLogic.resolveFastStatic("slow", true, 0.30f, 0.01f), "Slow soccer walk mode always uses slow accel");
+        check(SoccerBallLogic.resolveFastStatic("cycle", true, 0.35f, 0.015f), "Cycle uses fast static when ball is far");
+        check(!SoccerBallLogic.resolveFastStatic("cycle", true, 0.70f, 0.060f), "Cycle switches to slow accel when closing in on ball");
+
+        System.out.println("  [OK] SoccerBallLogic: all 7 ball colors, background rejection, search/steer/chase/L+R kick & isolated Fast/Slow/Cycle gait");
+    }
+
+    private static void testHeadLedPatterns() {
+        // 1) Soccer staggered White / Off ("black") checkerboard, slot #5 (WiFi blue LED) untouched!
+        HeadLedPatterns.HeadFrame soc = HeadLedPatterns.soccerCheckerboardFrame();
+        check(soc.color == HeadLedPatterns.COLOR_WHITE, "Soccer checkerboard color must be White (7), got " + soc.color);
+        check(soc.brightness == 9, "Soccer checkerboard brightness must be 9, got " + soc.brightness);
+        check(soc.p4 == 5 && soc.p3 == 10,
+                "Soccer checkerboard masks must be P4=5 (L#1,#3) & P3=10 (R#2,#4), got P4=" + soc.p4 + " P3=" + soc.p3);
+        check((soc.p4 & HeadLedPatterns.LEFT_WIFI_BIT) == 0 && (soc.p3 & HeadLedPatterns.RIGHT_WIFI_BIT) == 0,
+                "Soccer checkerboard MUST leave slot #5 WiFi blue LED untouched!");
+        int[] leftBits  = { 1, 2, 4, 8 };   // slots #1..#4 on Left strip (P4)
+        int[] rightBits = { 16, 8, 4, 2 };  // slots #1..#4 on Right strip (P3, reversed)
+        boolean prevLeft = false;
+        for (int row = 0; row < 4; row++) {
+            boolean lOn = (soc.p4 & leftBits[row]) != 0;
+            boolean rOn = (soc.p3 & rightBits[row]) != 0;
+            check(lOn != rOn, "Soccer checkerboard row " + (row + 1) + " must alternate ON/OFF across L/R");
+            if (row > 0) {
+                check(lOn != prevLeft, "Soccer checkerboard row " + (row + 1) + " must alternate vertically!");
+            }
+            prevLeft = lOn;
+        }
+
+        // 2) Thinking Mode orbiting loading spinner + Eureka flash (slot #5 always 0)
+        int seenLeft = 0, seenRight = 0;
+        Set<Integer> thinkingColors = new HashSet<>();
+        for (int step = 0; step < 24; step++) {
+            HeadLedPatterns.HeadFrame f = HeadLedPatterns.thinkingLoadingFrame(step, false);
+            check((f.p4 & HeadLedPatterns.LEFT_WIFI_BIT) == 0 && (f.p3 & HeadLedPatterns.RIGHT_WIFI_BIT) == 0,
+                    "Thinking frame " + step + " must NOT touch slot #5 WiFi LED");
+            check((f.p4 | f.p3) != 0, "Thinking frame " + step + " must light LEDs");
+            seenLeft |= f.p4;
+            seenRight |= f.p3;
+            thinkingColors.add(f.color);
+        }
+        check(seenLeft == HeadLedPatterns.LEFT_SAFE_MASK_ALL && seenRight == HeadLedPatterns.RIGHT_SAFE_MASK_ALL,
+                "Thinking spinner must orbit all 2x4 controllable LEDs! got L=" + seenLeft + " R=" + seenRight);
+        check(thinkingColors.size() == 3, "Thinking spinner should smoothly cycle 3 cool colors, got " + thinkingColors.size());
+        HeadLedPatterns.HeadFrame eureka = HeadLedPatterns.thinkingLoadingFrame(0, true);
+        check(eureka.p4 == 15 && eureka.p3 == 30, "Eureka flash must light all 2x4 safe LEDs without slot #5");
+
+        // 3) RainbowBeatSync for songs, dances, and musical autonomous acts
+        HeadLedPatterns.RainbowBeatSync sync = new HeadLedPatterns.RainbowBeatSync();
+        HeadLedPatterns.HeadFrame silent = sync.update(0.0, 0.0, 1000L);
+        check(silent.p3 == 0 && silent.p4 == 0, "Silence must produce 0/0 LEDs");
+        Set<Integer> seenRainbow = new HashSet<>();
+        long now = 1500L;
+        for (int k = 0; k < 20; k++) {
+            double bass = (k % 2 == 0) ? 140.0 : 22.0;
+            double high = (k % 2 == 1) ? 135.0 : 25.0;
+            HeadLedPatterns.HeadFrame f = sync.update(bass, high, now);
+            check((f.p4 & HeadLedPatterns.LEFT_WIFI_BIT) == 0 && (f.p3 & HeadLedPatterns.RIGHT_WIFI_BIT) == 0,
+                    "RainbowBeatSync must NEVER touch slot #5 WiFi LED");
+            check(f.p4 > 0 || f.p3 > 0, "Audible beat must light VU bars");
+            seenRainbow.add(f.color);
+            now += 250L;
+        }
+        for (int rc : HeadLedPatterns.RAINBOW_COLORS) {
+            check(seenRainbow.contains(rc), "RainbowBeatSync must cycle through rainbow color " + rc);
+        }
+        // Quiet tail returns cleanly to 0/0
+        HeadLedPatterns.HeadFrame quietTail = sync.update(0.5, 0.5, now + 300L);
+        check(quietTail.p3 == 0 && quietTail.p4 == 0, "Quiet audio must drop VU bars to 0/0");
+
+        // 4) PCM16 bass/treble split analyzer
+        int nSamples = 800; // 50 ms at 16 kHz
+        byte[] silencePcm = new byte[nSamples * 2];
+        double[] eSil = HeadLedPatterns.analyzePcm16BassHigh(silencePcm, 0, silencePcm.length);
+        check(eSil[0] == 0.0 && eSil[1] == 0.0, "Silent PCM must yield 0/0 energy");
+
+        byte[] bassPcm = new byte[nSamples * 2];
+        byte[] treblePcm = new byte[nSamples * 2];
+        for (int i = 0; i < nSamples; i++) {
+            double t = i / 16000.0;
+            short sb = (short) (Math.sin(2.0 * Math.PI * 100.0 * t) * 24000.0);
+            short st = (short) (Math.sin(2.0 * Math.PI * 2600.0 * t) * 24000.0);
+            bassPcm[2 * i] = (byte) (sb & 0xFF);
+            bassPcm[2 * i + 1] = (byte) ((sb >> 8) & 0xFF);
+            treblePcm[2 * i] = (byte) (st & 0xFF);
+            treblePcm[2 * i + 1] = (byte) ((st >> 8) & 0xFF);
+        }
+        double[] eBass = HeadLedPatterns.analyzePcm16BassHigh(bassPcm, 0, bassPcm.length);
+        double[] eTreb = HeadLedPatterns.analyzePcm16BassHigh(treblePcm, 0, treblePcm.length);
+        check(eBass[0] > eBass[1] * 2.0 && eBass[0] > 40.0,
+                "100Hz sine must register strongly as bass: bass=" + eBass[0] + " high=" + eBass[1]);
+        check(eTreb[1] > eTreb[0] * 2.0 && eTreb[1] > 40.0,
+                "2600Hz sine must register strongly as treble: bass=" + eTreb[0] + " high=" + eTreb[1]);
+
+        // 5) Musical Autonomous Life acts filter (ONLY musical acts get rainbow head lights!)
+        check(AutonomousLifeRepertoire.LivelyAct.AIR_GUITAR_RIFF.isMusicalRainbowAct(), "Air Guitar must get rainbow sync");
+        check(AutonomousLifeRepertoire.LivelyAct.AIR_DRUMMER.isMusicalRainbowAct(), "Air Drums must get rainbow sync");
+        check(AutonomousLifeRepertoire.LivelyAct.HAPPY_GROOVE.isMusicalRainbowAct(), "Funk Groove must get rainbow sync");
+        check(AutonomousLifeRepertoire.LivelyAct.ROBOT_POP_LOCK.isMusicalRainbowAct(), "Robot Pop-Lock must get rainbow sync");
+        check(AutonomousLifeRepertoire.LivelyAct.CONDUCT_SYMPHONY.isMusicalRainbowAct(), "Conduct Symphony must get rainbow sync");
+        check(AutonomousLifeRepertoire.LivelyAct.BALLET_GRACE.isMusicalRainbowAct(), "Ballet Waltz must get rainbow sync");
+        check(!AutonomousLifeRepertoire.LivelyAct.TAI_CHI_FLOW.isMusicalRainbowAct(), "Tai Chi must NOT get rainbow sync");
+        check(!AutonomousLifeRepertoire.LivelyAct.TELESCOPE_SCOUT.isMusicalRainbowAct(), "Scout must NOT get rainbow sync");
+        check(!AutonomousLifeRepertoire.LivelyAct.SHADOW_BOXING.isMusicalRainbowAct(), "Shadow Boxing must NOT get rainbow sync");
+        check(!AutonomousLifeRepertoire.LivelyAct.DRAMATIC_BOW.isMusicalRainbowAct(), "Dramatic Bow must NOT get rainbow sync");
+        check(!AutonomousLifeRepertoire.LivelyAct.CHECK_MY_HANDS.isMusicalRainbowAct(), "Check Hands must NOT get rainbow sync");
+        int musicalCount = 0;
+        for (AutonomousLifeRepertoire.LivelyAct a : AutonomousLifeRepertoire.LivelyAct.values()) {
+            if (a.isMusicalRainbowAct()) musicalCount++;
+        }
+        check(musicalCount == 6, "Exactly 6 musical autonomous acts should get rainbow sync, got " + musicalCount);
+
+        System.out.println("  [OK] HeadLedPatterns: Soccer checkerboard (P4=5/P3=10, slot #5 untouched), Thinking spinner, RainbowBeatSync, PCM analyzer & musical act filter");
     }
 }
 """
@@ -1177,9 +1466,13 @@ def main() -> int:
             sdk_hw / "ubx" / "GaitWalker.java",
             sdk_hw / "ubx" / "ImprovedGaitWalker.java",
             app_pkg / "ApiValidator.java",
+            app_pkg / "ColorTrackLogic.java",
             app_pkg / "ForwardKickPlanner.java",
+            app_pkg / "HeadLedPatterns.java",
+            app_pkg / "SoccerBallLogic.java",
             app_pkg / "AutonomousLifeChoreographer.java",
             app_pkg / "AutonomousLifeRepertoire.java",
+            app_pkg / "AutonomousActSoundSynth.java",
             app_pkg / "DeepThinkingEngine.java",
             app_pkg / "ConsciousnessEngine.java",
             app_pkg / "LivingIdleController.java",

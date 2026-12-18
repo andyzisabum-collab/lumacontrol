@@ -3366,8 +3366,10 @@ body.has-log-dock main {
 
 /* Neural Cortex · Live Mind Studio (Thinking Mode HUD) */
 .thinking-cortex-card {
+  display: none;
+  grid-column: 1 / -1;
   position: relative;
-  margin-bottom: 18px;
+  margin: 0;
   background:
     radial-gradient(120% 100% at 10% 0%, rgba(56, 189, 248, 0.11), transparent 55%),
     radial-gradient(90% 90% at 92% 8%, rgba(167, 139, 250, 0.12), transparent 55%),
@@ -3375,6 +3377,10 @@ body.has-log-dock main {
   border: 1px solid rgba(148, 163, 184, 0.16);
   overflow: hidden;
   transition: border-color 0.4s ease, box-shadow 0.4s ease;
+}
+.thinking-cortex-card.is-visible {
+  display: block;
+  animation: page-fade-rise 0.28s var(--ease-out) both;
 }
 .thinking-cortex-card.is-thinking {
   border-color: rgba(139, 92, 246, 0.52);
@@ -4271,5 +4277,390 @@ body.has-log-dock main {
   background: linear-gradient(135deg, rgba(244, 63, 94, 0.96), rgba(251, 113, 133, 0.94));
   box-shadow: 0 10px 28px rgba(244, 63, 94, 0.36);
 }
+
+/* ==================== Games Tab (Soccer, Boxing, Chess) ==================== */
+.games-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  max-width: 1120px;
+  margin: 0 auto;
+}
+
+.games-soccer-card {
+  position: relative;
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  transition: border-color 0.25s ease, box-shadow 0.25s ease;
+}
+.games-soccer-card.is-running {
+  border-color: rgba(52, 211, 153, 0.42);
+  box-shadow: 0 16px 48px rgba(16, 185, 129, 0.14);
+}
+
+.games-soccer-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  margin-bottom: 18px;
+}
+.games-title-group {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+.games-eyebrow {
+  font-size: 21px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: #f8fafc;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.games-sub {
+  margin: 6px 0 0;
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: rgba(226, 232, 240, 0.74);
+}
+.games-header-right {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.games-phase-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 6px 12px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  background: rgba(148, 163, 184, 0.14);
+  color: #cbd5e1;
+  border: 1px solid rgba(148, 163, 184, 0.26);
+}
+.games-phase-badge[data-phase="searching"] {
+  background: rgba(56, 189, 248, 0.16);
+  color: #7dd3fc;
+  border-color: rgba(56, 189, 248, 0.4);
+}
+.games-phase-badge[data-phase="aligning"],
+.games-phase-badge[data-phase="chasing"] {
+  background: rgba(52, 211, 153, 0.18);
+  color: #6ee7b7;
+  border-color: rgba(52, 211, 153, 0.45);
+}
+.games-phase-badge[data-phase="kicking"] {
+  background: rgba(251, 191, 36, 0.22);
+  color: #fde68a;
+  border-color: rgba(251, 191, 36, 0.55);
+}
+.games-phase-badge[data-phase="paused"] {
+  background: rgba(251, 113, 133, 0.18);
+  color: #fda4af;
+  border-color: rgba(251, 113, 133, 0.45);
+}
+
+.games-play-controls {
+  display: flex;
+  gap: 8px;
+}
+.games-btn {
+  min-height: 44px;
+  padding: 0 20px;
+  border-radius: 999px;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+  border: 1px solid transparent;
+  transition: transform 0.18s ease, box-shadow 0.2s ease, opacity 0.2s ease, background 0.2s ease;
+}
+.games-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+.games-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+.games-btn-play {
+  background: linear-gradient(135deg, #10b981, #059669);
+  color: #ecfdf5;
+  border-color: rgba(110, 231, 183, 0.45);
+  box-shadow: 0 8px 22px rgba(16, 185, 129, 0.30);
+}
+.games-btn-play:hover:not(:disabled) {
+  background: linear-gradient(135deg, #34d399, #10b981);
+}
+.games-btn-stop {
+  background: linear-gradient(135deg, rgba(225, 29, 72, 0.88), rgba(244, 63, 94, 0.88));
+  color: #fff1f2;
+  border-color: rgba(253, 164, 175, 0.45);
+  box-shadow: 0 8px 22px rgba(225, 29, 72, 0.26);
+}
+.games-btn-stop:hover:not(:disabled) {
+  background: linear-gradient(135deg, #f43f5e, #e11d48);
+}
+
+.games-soccer-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+@media (max-width: 860px) {
+  .games-soccer-layout {
+    grid-template-columns: 1fr;
+  }
+}
+
+.games-section-label {
+  font-size: 12.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: rgba(203, 213, 225, 0.8);
+  margin-bottom: 10px;
+}
+
+.games-feed-shell {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  border-radius: 18px;
+  overflow: hidden;
+  background: radial-gradient(circle at 50% 35%, rgba(30, 41, 59, 0.8), rgba(9, 12, 20, 0.96));
+  border: 1px solid rgba(255, 255, 255, 0.10);
+}
+.games-feed-shell img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+.games-overlay-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.games-feed-empty {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  text-align: center;
+  font-size: 13.5px;
+  color: rgba(203, 213, 225, 0.7);
+}
+.games-live-event {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  font-size: 13px;
+  line-height: 1.45;
+  color: rgba(241, 245, 249, 0.88);
+  min-height: 40px;
+}
+
+.games-telemetry-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 10px;
+}
+@media (max-width: 560px) {
+  .games-telemetry-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.games-stat-tile {
+  padding: 9px 10px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.games-stat-label {
+  font-size: 11px;
+  color: rgba(148, 163, 184, 0.85);
+}
+.games-stat-val {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: #f8fafc;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.games-controls-col {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.games-control-panel {
+  padding: 14px 15px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.games-color-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+  gap: 8px;
+}
+.games-color-chip {
+  min-height: 44px;
+  padding: 8px 12px;
+  border-radius: 13px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1.5px solid rgba(255, 255, 255, 0.10);
+  color: #e2e8f0;
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: transform 0.16s ease, background 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
+}
+.games-color-chip:hover {
+  background: rgba(255, 255, 255, 0.09);
+  border-color: rgba(255, 255, 255, 0.24);
+}
+.games-color-chip.is-selected {
+  background: rgba(99, 102, 241, 0.20);
+  border-color: #93c5fd;
+  color: #ffffff;
+  box-shadow: 0 0 0 1px rgba(147, 197, 253, 0.35), 0 8px 20px rgba(59, 130, 246, 0.22);
+}
+.games-color-dot {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  flex: none;
+  box-shadow: 0 0 10px rgba(255, 255, 255, 0.24);
+  border: 1.5px solid rgba(255, 255, 255, 0.38);
+}
+.games-color-dot-black {
+  border-color: rgba(226, 232, 240, 0.72);
+}
+
+.games-walk-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.games-walk-head .games-section-label {
+  margin-bottom: 0;
+}
+.games-scope-note {
+  margin: 10px 0 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: rgba(147, 197, 253, 0.88);
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(59, 130, 246, 0.10);
+  border: 1px solid rgba(96, 165, 250, 0.22);
+}
+
+.games-pvp-banner {
+  margin-top: 18px;
+  padding: 14px 16px;
+  border-radius: 16px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  background: linear-gradient(135deg, rgba(56, 189, 248, 0.08), rgba(99, 102, 241, 0.08));
+  border: 1px dashed rgba(147, 197, 253, 0.32);
+}
+.games-pvp-banner h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  color: #f1f5f9;
+}
+.games-pvp-banner p {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: rgba(203, 213, 225, 0.78);
+}
+
+.games-coming-card {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 18px 20px;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  background: linear-gradient(145deg, rgba(255, 255, 255, 0.045), rgba(255, 255, 255, 0.02));
+}
+.games-coming-card.accent-boxing {
+  border-left: 3px solid rgba(251, 113, 133, 0.72);
+}
+.games-coming-card.accent-chess {
+  border-left: 3px solid rgba(167, 139, 250, 0.72);
+}
+.games-coming-icon {
+  width: 48px;
+  height: 48px;
+  border-radius: 14px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 24px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+}
+.games-coming-copy {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.games-coming-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.games-coming-card h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 700;
+  color: #f8fafc;
+}
+.games-coming-card p {
+  margin: 5px 0 0;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: rgba(203, 213, 225, 0.76);
+}
+.games-soon-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  background: rgba(251, 191, 36, 0.15);
+  color: #fde68a;
+  border: 1px solid rgba(251, 191, 36, 0.35);
+}
+
 
 

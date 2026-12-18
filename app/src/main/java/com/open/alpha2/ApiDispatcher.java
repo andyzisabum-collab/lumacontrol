@@ -67,9 +67,14 @@ public final class ApiDispatcher {
     private final PolicyCenter policyCenter;
     private final FallRecoveryCenter fallRecoveryCenter;
     private volatile AutonomyCenter autonomyCenter;
+    private volatile SoccerCenter soccerCenter;
 
     public void setAutonomyCenter(AutonomyCenter center) {
         this.autonomyCenter = center;
+    }
+
+    public void setSoccerCenter(SoccerCenter center) {
+        this.soccerCenter = center;
     }
 
     public ApiDispatcher(Context context, Host host, XiaozhiBridge.HostState sensorState,
@@ -885,17 +890,26 @@ public final class ApiDispatcher {
             case "autonomy/status":
                 return autonomyCenter != null ? autonomyCenter.statusResponse() : HttpServer.ApiResponse.error("autonomy not initialised");
             case "autonomy/thinking/set":
+                if (soccerCenter != null && "true".equalsIgnoreCase(query.get("enabled"))) {
+                    soccerCenter.stopInternal("Switched to Thinking Mode");
+                }
                 return autonomyCenter != null ? autonomyCenter.thinkingSetResponse(query) : HttpServer.ApiResponse.error("autonomy not initialised");
             case "autonomy/think/spark":
                 return autonomyCenter != null ? autonomyCenter.thinkSparkResponse(query) : HttpServer.ApiResponse.error("autonomy not initialised");
             case "autonomy/roaming/set":
             case "autonomy/life/set":
+                if (soccerCenter != null && "true".equalsIgnoreCase(query.get("enabled"))) {
+                    soccerCenter.stopInternal("Switched to Autonomous Life");
+                }
                 return autonomyCenter != null ? autonomyCenter.roamingSetResponse(query) : HttpServer.ApiResponse.error("autonomy not initialised");
             case "autonomy/kick_objects/set":
                 return autonomyCenter != null ? autonomyCenter.kickObjectsSetResponse(query) : HttpServer.ApiResponse.error("autonomy not initialised");
             case "autonomy/kick_now":
                 return autonomyCenter != null ? autonomyCenter.kickNowResponse(query) : HttpServer.ApiResponse.error("autonomy not initialised");
             case "autonomy/follow/set":
+                if (soccerCenter != null && "true".equalsIgnoreCase(query.get("enabled"))) {
+                    soccerCenter.stopInternal("Switched to Follow Human");
+                }
                 return autonomyCenter != null ? autonomyCenter.followSetResponse(query) : HttpServer.ApiResponse.error("autonomy not initialised");
             case "autonomy/face_recog/set":
                 return autonomyCenter != null ? autonomyCenter.faceRecogSetResponse(query) : HttpServer.ApiResponse.error("autonomy not initialised");
@@ -917,6 +931,15 @@ public final class ApiDispatcher {
                 return autonomyCenter != null ? autonomyCenter.peopleDeleteResponse(query) : HttpServer.ApiResponse.error("autonomy not initialised");
             case "autonomy/people/greet":
                 return autonomyCenter != null ? autonomyCenter.peopleGreetResponse(query) : HttpServer.ApiResponse.error("autonomy not initialised");
+
+            case "games/soccer/status":
+                return soccerCenter != null ? soccerCenter.statusResponse() : HttpServer.ApiResponse.error("soccer not initialised");
+            case "games/soccer/start":
+                return soccerCenter != null ? soccerCenter.start(query) : HttpServer.ApiResponse.error("soccer not initialised");
+            case "games/soccer/stop":
+                return soccerCenter != null ? soccerCenter.stop() : HttpServer.ApiResponse.error("soccer not initialised");
+            case "games/soccer/config":
+                return soccerCenter != null ? soccerCenter.setConfig(query) : HttpServer.ApiResponse.error("soccer not initialised");
 
             // 已移除：service_config/get|set（alpha2services 專用 config，機身已無此
             // 服務，對 open alpha2 無用）。reboot 亦已

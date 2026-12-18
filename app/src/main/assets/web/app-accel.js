@@ -138,6 +138,41 @@ function drawSonarChart() {
   ctx.font = "11px sans-serif";
   ctx.fillText(t("sonar_threshold_label", { n: sonarThresholdCm }), 6, midY - 6);
 
+  // Live ultrasonic distance trace (0..200 cm scaled bottom->top) + latest reading readout
+  const distSamples = sonarHistory.filter(function (s) { return typeof s.distanceCm === "number" && s.distanceCm >= 0; });
+  if (distSamples.length > 0) {
+    const latestDist = distSamples[distSamples.length - 1].distanceCm;
+    const distLabel = latestDist > 0 ? ("Live: " + latestDist + " cm") : "Live: Clear";
+    ctx.save();
+    ctx.fillStyle = "#0284c7";
+    ctx.font = "600 11px sans-serif";
+    ctx.textAlign = "right";
+    ctx.fillText(distLabel, w - 8, topY - 4);
+    ctx.restore();
+  }
+
+  if (sonarHistory.length >= 2 && distSamples.length >= 2) {
+    ctx.save();
+    ctx.strokeStyle = "rgba(14, 165, 233, 0.78)";
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    let started = false;
+    sonarHistory.forEach(function (sample, i) {
+      if (typeof sample.distanceCm !== "number" || sample.distanceCm < 0) return;
+      const px = (i / (SONAR_HISTORY_LEN - 1)) * w;
+      const clamped = Math.max(0, Math.min(200, sample.distanceCm || 200));
+      const py = topY + (clamped / 200) * (bottomY - topY);
+      if (!started) {
+        ctx.moveTo(px, py);
+        started = true;
+      } else {
+        ctx.lineTo(px, py);
+      }
+    });
+    if (started) ctx.stroke();
+    ctx.restore();
+  }
+
   if (sonarHistory.length < 2) return;
 
   ctx.strokeStyle = "#db2777";

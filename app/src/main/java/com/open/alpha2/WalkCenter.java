@@ -281,11 +281,15 @@ public final class WalkCenter {
     }
 
     private boolean startImprovedWithLifecycle(boolean back, float speed, long leaseMs) {
+        return startImprovedWithFastOverride(back, speed, leaseMs, isFastStaticEffective(),
+                !WALK_MODE_FAST.equals(walkMode));
+    }
+
+    private boolean startImprovedWithFastOverride(boolean back, float speed, long leaseMs,
+            boolean fastStatic, boolean needAccel) {
         com.ubtechinc.alpha.hardware.DirectChestController.claimExternalMotion(2_000L);
         int[][] bounds = calBounds();
-        boolean fastStatic = isFastStaticEffective();
-        // Enable real Android accelerometer for Slow Walk and Cycle Mode (never needed in pure Fast Static mode)
-        if (!WALK_MODE_FAST.equals(walkMode)) {
+        if (needAccel) {
             ensureWalkAccelHeldLocked();
         }
         Runnable onEnd = new Runnable() {
@@ -336,6 +340,42 @@ public final class WalkCenter {
      */
     public synchronized boolean holdLocal(float speed, boolean back) {
         return holdInternal(speed, back, 0L, true);
+    }
+
+    /**
+     * Local hold using ImprovedGaitWalker with an explicit {@code fastStaticOverride}, without
+     * ever mutating the global Home / Autonomous Life {@code walkMode} preference.
+     */
+    public synchronized boolean holdLocalWithFastOverride(float speed, boolean back, boolean fastStaticOverride) {
+        if (!MainActivity.isBootServoReady()) {
+            lastError = "booting";
+            return false;
+        }
+        float sp = GaitWalker.clampSpeed(speed);
+        String want = back ? UbxPlayer.WALK_BACK : UbxPlayer.WALK_FWD;
+        if (!fastStaticOverride) {
+            ensureWalkAccelHeldLocked();
+        }
+        if (ubxPlayer.isWalking() && !ubxPlayer.isWalkFinishing()) {
+            if (want.equals(ubxPlayer.walkName()) && ubxPlayer.isWalkImproved()) {
+                ubxPlayer.setWalkLeaseMs(0L);
+                ubxPlayer.setWalkSpeed(sp);
+                ubxPlayer.setWalkFastStatic(fastStaticOverride);
+                ubxPlayer.beatWalk();
+                return true;
+            }
+            ubxPlayer.stop();
+        } else if (ubxPlayer.isWalking() && ubxPlayer.isWalkFinishing()
+                && ubxPlayer.isWalkImproved() && want.equals(ubxPlayer.walkName())) {
+            if (ubxPlayer.tryResumeWalk(0L, sp)) {
+                ubxPlayer.setWalkFastStatic(fastStaticOverride);
+                return true;
+            }
+        }
+        if (ubxPlayer.isPlaying() && !ubxPlayer.isWalking()) ubxPlayer.stop();
+        boolean ok = startImprovedWithFastOverride(back, sp, 0L, fastStaticOverride, !fastStaticOverride);
+        lastError = ok ? "" : ubxPlayer.lastError();
+        return ok;
     }
 
     /**

@@ -55,6 +55,7 @@ public final class AutonomousLifeChoreographer {
         SEARCH_ROOM_SCAN,
         PERFORM_LIVELY_ACT,
         FLOOR_SWEEP_FEET,
+        RANDOM_BACKUP_TURN,
         WALK_EXPLORE
     }
 
@@ -72,6 +73,7 @@ public final class AutonomousLifeChoreographer {
         public long timeSinceLastGreetMs;
         public long timeSinceLastLivelyActMs;
         public long timeSinceLastFloorSweepMs;
+        public long timeSinceLastBackupTurnMs;
 
         public boolean wallBlocked;
         public boolean faceVisible;
@@ -623,8 +625,9 @@ public final class AutonomousLifeChoreographer {
         public static final long STRETCH_COOLDOWN_MS     = 50_000L;
         public static final long PONDER_COOLDOWN_MS      = 38_000L;
         public static final long SCAN_COOLDOWN_MS        = 20_000L;
-        public static final long LIVELY_ACT_COOLDOWN_MS  = 10_000L;
+        public static final long LIVELY_ACT_COOLDOWN_MS  = 22_000L;
         public static final long FLOOR_SWEEP_COOLDOWN_MS = 90_000L; // ~1.5 minutes
+        public static final long RANDOM_BACKUP_TURN_COOLDOWN_MS = 45_000L; // minimum 45s between natural backup+turns
 
         public static LifeAction choose(SensoryInput in) {
             if (in == null) return LifeAction.WALK_EXPLORE;
@@ -667,7 +670,7 @@ public final class AutonomousLifeChoreographer {
                 }
             }
 
-            // 4) Wall / obstacle ahead -> avoid safely!
+            // 4) Wall / obstacle ahead -> always back up first (3x duration), then turn!
             if (in.wallBlocked) {
                 return LifeAction.AVOID_WALL;
             }
@@ -678,8 +681,17 @@ public final class AutonomousLifeChoreographer {
                 return LifeAction.FLOOR_SWEEP_FEET;
             }
 
-            // 5) Lively personality repertoire & organic human moments after short walking bursts!
-            if (in.walkBurstMs >= 6_500L) {
+            // 4c) Natural random backup-and-turn ONLY when NO wall is detected, with a strict
+            //     45-second minimum cooldown so it explores the room naturally without spamming!
+            if (!in.wallBlocked
+                    && in.timeSinceLastBackupTurnMs >= RANDOM_BACKUP_TURN_COOLDOWN_MS
+                    && in.walkBurstMs >= 4_500L
+                    && (in.timeSinceLastBackupTurnMs >= 65_000L || in.randomPercent < 62)) {
+                return LifeAction.RANDOM_BACKUP_TURN;
+            }
+
+            // 5) Lively personality repertoire (~15s acts) & organic human moments after walking bursts!
+            if (in.walkBurstMs >= 8_500L) {
                 // Sit down to rest & people-watch when energy dips or after exploring a while
                 if (in.walkBurstMs >= 11_000L) {
                     boolean readyToSit = in.timeSinceLastSitMs >= SIT_COOLDOWN_MS
@@ -688,9 +700,9 @@ public final class AutonomousLifeChoreographer {
                         return LifeAction.SIT_DOWN_TO_REST;
                     }
                 }
-                // Perform one of 20 creative, lively behaviors frequently so he's super fun to watch!
+                // Perform one of 20 ~15s expressive acts regularly so he's genuinely lively!
                 if (in.timeSinceLastLivelyActMs >= LIVELY_ACT_COOLDOWN_MS
-                        && (in.walkBurstMs >= 9_000L || in.randomPercent < 55)) {
+                        && (in.walkBurstMs >= 13_000L || in.randomPercent < 55)) {
                     return LifeAction.PERFORM_LIVELY_ACT;
                 }
             }

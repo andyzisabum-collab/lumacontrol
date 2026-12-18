@@ -62,6 +62,7 @@ public final class AutonomyCenter {
     private static final long LEG_LOOKUP_COOLDOWN_MS = 7_500L;
     private static final long LEG_LOOKUP_HOLD_MS = 5_000L;
     private static final long KICK_COOLDOWN_MS = 8_000L;
+    private static final long BACKUP_DURATION_MS = 6_600L; // 3x previous 2200ms backup (same gait animation)
     private static final long CORNER_WINDOW_MS = 14_000L;
     private static final long BOREDOM_REST_MS = 75_000L;
     private static final int MAX_THOUGHT_LOG = 14;
@@ -104,6 +105,7 @@ public final class AutonomyCenter {
     private final KnownPeopleStore knownPeopleStore;
     private final ConsciousnessEngine consciousnessEngine = new ConsciousnessEngine();
     private final DeepThinkingEngine deepThinking = new DeepThinkingEngine(System.currentTimeMillis());
+    private final AutonomousActAudioPlayer actAudioPlayer = new AutonomousActAudioPlayer();
     private final LivingIdleController livingIdle;
     private volatile PolicyCenter policyCenter;
     private volatile FallRecoveryCenter fallRecoveryCenter;
@@ -133,6 +135,7 @@ public final class AutonomyCenter {
     private volatile long lastFaceDetectedAtMs = 0L;
     private volatile long lastFaceRecogAtMs = 0L;
     private volatile long lastThinkingPhotoAtMs = 0L;
+    private volatile long lastSonarKickAtMs = 0L;
     private volatile int avoidanceTurns = 0;
     private volatile int itemsInspected = 0;
     private volatile int explorationCycles = 0;
@@ -246,6 +249,9 @@ public final class AutonomyCenter {
         if (this.sonarCenter != null && usesPirForWalls()) {
             this.sonarCenter.setPirEnabled(true);
         }
+        if (this.sonarCenter != null && usesSonarForWalls()) {
+            ensureObstacleSonarConfigured(false);
+        }
         if (this.faceTrackCenter != null) {
             this.faceTrackCenter.setLookUpOnLegs(this.lookUpOnLegsEnabled);
         }
@@ -319,8 +325,8 @@ public final class AutonomyCenter {
             if (sonarCenter != null) {
                 sonarCenter.setPirEnabled(usesPirForWalls());
             }
-            if (thinkingEnabled || roamingEnabled) {
-                ensureObstacleSonarConfigured();
+            if (usesSonarForWalls()) {
+                ensureObstacleSonarConfigured(true);
             }
             String label = WALL_SENSOR_PIR.equals(clean) ? "PIR + Camera"
                     : (WALL_SENSOR_BOTH.equals(clean) ? "Sonar + PIR + Camera"
@@ -408,6 +414,7 @@ public final class AutonomyCenter {
                 markInteresting();
                 thinkingEnabled = true;
                 thinkingPhase = "THINKING";
+                try { ledCenter.setThinkingHeadLed(true); } catch (Throwable ignored) {}
                 recordThought("THINKING", "action",
                         "Thinking Mode active — staying in place to inspect the environment, recognize people, and build room memory.");
                 startFaceMonitorLocked();
@@ -703,6 +710,7 @@ public final class AutonomyCenter {
 
     public void shutdown() {
         shutdownRequested = true;
+        actAudioPlayer.stop();
         livingIdle.shutdown();
         synchronized (modeLock) {
             stopThinkingInternal();
@@ -816,6 +824,7 @@ public final class AutonomyCenter {
 
     private void stopThinkingInternal() {
         thinkingEnabled = false;
+        try { ledCenter.setThinkingHeadLed(false); } catch (Throwable ignored) {}
         if (!roamingEnabled) thinkingPhase = "IDLE";
         if (thinkingThread != null) {
             thinkingThread.interrupt();
@@ -826,7 +835,11 @@ public final class AutonomyCenter {
 
     private void stopRoamingInternal() {
         roamingEnabled = false;
-        if (!thinkingEnabled) thinkingPhase = "IDLE";
+        actAudioPlayer.stop();
+        if (!thinkingEnabled) {
+            thinkingPhase = "IDLE";
+            try { ledCenter.clearHeadStatusLed(); } catch (Throwable ignored) {}
+        }
         if (roamingThread != null) {
             roamingThread.interrupt();
             roamingThread = null;
@@ -870,7 +883,7 @@ public final class AutonomyCenter {
      * stages (Perceive -> Question -> Hypothesize -> Synthesize -> Eureka -> Memory) to the HUD!
      */
     private void runThinkingLoop() {
-        ensureObstacleSonarConfigured();
+        ensureObstacleSonarConfigured(true);
         ensureCameraStartedBestEffort();
         try { walkCenter.release(); } catch (Throwable ignored) {}
         try { ledCenter.setHeadEyeLedLong(6, 7); } catch (Throwable ignored) {}
@@ -1067,7 +1080,9 @@ public final class AutonomyCenter {
                         || dec.stage == DeepThinkingEngine.CognitiveStage.SYNTHESIZE
                         ? "PONDERING" : "THINKING");
         lifePosture = dec.posture.id.toLowerCase();
-        try { ledCenter.setHeadEyeLedLong(dec.ledColor, dec.ledBrightness); } catch (Throwable ignored) {}
+        if (dec.stage == DeepThinkingEngine.CognitiveStage.EUREKA) {
+            try { ledCenter.triggerThinkingEurekaFlash(); } catch (Throwable ignored) {}
+        }
         recordThought(thinkingPhase, dec.thoughtKind, dec.thoughtText);
         publishAutonomyUpdate();
 
@@ -1311,8 +1326,9 @@ public final class AutonomyCenter {
             long lastStretchAtMs = loopStartMs - 20_000L;
             long lastPonderAtMs = loopStartMs - 15_000L;
             long lastRoomScanAtMs = loopStartMs - 8_000L;
-            long lastLivelyActAtMs = loopStartMs - 6_000L; // first lively act fires quickly after ~6-7s!
+            long lastLivelyActAtMs = loopStartMs - 14_000L; // first ~15s act appears naturally after initial walk
             long lastFloorSweepAtMs = loopStartMs;         // deep ground-look foot sweep every ~90s (~1.5 min)
+            long lastBackupTurnAtMs = loopStartMs;         // natural random backup+turn waits >= 45s minimum
             long lastFaceEngageAtMs = 0L;
             long lastSeatedWaveAtMs = 0L;
             long lastSeatedTickAtMs = 0L;
@@ -1331,6 +1347,7 @@ public final class AutonomyCenter {
             while (roamingEnabled && !shutdownRequested && !Thread.currentThread().isInterrupted()) {
                 if (MotionLock.isLocked()) {
                     roamingEnabled = false;
+                    actAudioPlayer.stop();
                     thinkingPhase = "IDLE";
                     recordThought("IDLE", "warn", "Low battery motion lock triggered — pausing Autonomous Life.");
                     break;
@@ -1339,6 +1356,7 @@ public final class AutonomyCenter {
                 // 0. NON-INTERFERING FALL RECOVERY YIELD: if a real fall or self stand-up starts,
                 //    immediately yield 100% control until FallRecoveryCenter finishes standing up!
                 if (isFallRecoveryBusy()) {
+                    actAudioPlayer.stop();
                     setFallPostureGuard(false);
                     try { walkCenter.setGazeOffset(0.0, 0.0); } catch (Throwable ignored) {}
                     try { walkCenter.release(); } catch (Throwable ignored) {}
@@ -1459,6 +1477,7 @@ public final class AutonomyCenter {
                 in.timeSinceLastGreetMs = Math.max(0L, now - lastFaceEngageAtMs);
                 in.timeSinceLastLivelyActMs = Math.max(0L, now - lastLivelyActAtMs);
                 in.timeSinceLastFloorSweepMs = Math.max(0L, now - lastFloorSweepAtMs);
+                in.timeSinceLastBackupTurnMs = Math.max(0L, now - lastBackupTurnAtMs);
 
                 in.wallBlocked = (sonarWall || pirWall || visualWall) && !itemReady;
                 in.faceVisible = faceFresh;
@@ -1816,7 +1835,6 @@ public final class AutonomyCenter {
                         consecutiveSonarWallReadings = 0;
                         ledWalkSet = false;
 
-                        boolean needBackup = (sonarWall && sonarCm <= CLOSE_BACKUP_SONAR_CM) || consecutiveWallHits >= 2;
                         boolean bigTurn = consecutiveWallHits >= 2;
 
                         try { walkCenter.setGazeOffset(0.0, 0.0); } catch (Throwable ignored) {}
@@ -1838,17 +1856,17 @@ public final class AutonomyCenter {
                             wallSource = "Camera wall ahead (" + Math.round(wallConfidence * 100f) + "%)";
                         }
 
-                        if (needBackup) {
-                            thinkingPhase = "BACKING_UP";
-                            String backMsg = bigTurn
-                                    ? ("Corner detected (" + wallSource + ") — stepping back smoothly to make room.")
-                                    : ("Obstacle close (" + wallSource + ") — stepping backward carefully.");
-                            recordThought("BACKING_UP", "avoid", backMsg);
-                            if (!walkTimedStep(true, 1.0f, 2200L)) break;
-                            if (isFallRecoveryBusy()) continue;
-                        }
+                        // Step 1: ALWAYS back up FIRST (3x duration = 6.6s, exact same backup gait!)
+                        thinkingPhase = "BACKING_UP";
+                        String backMsg = bigTurn
+                                ? ("Corner detected (" + wallSource + ") — backing up steadily before turning.")
+                                : ("Obstacle ahead (" + wallSource + ") — backing up steadily first before turning.");
+                        recordThought("BACKING_UP", "avoid", backMsg);
+                        publishAutonomyUpdate();
+                        if (!walkTimedStep(true, 1.0f, BACKUP_DURATION_MS)) break;
+                        if (isFallRecoveryBusy()) continue;
 
-                        // Smooth human-like left/right clearance glance before picking direction
+                        // Step 2: ONLY AFTER backup completes cleanly, glance left/right and turn!
                         thinkingPhase = "AVOIDING_WALL";
                         moveHeadSmooth(150, 118, 420);
                         if (!sleepInterruptibly(460)) break;
@@ -1874,7 +1892,7 @@ public final class AutonomyCenter {
                                 + " / R:" + (rightSonar > 0 ? rightSonar + "cm" : "clear") + ")")
                                 : "";
                         recordThought("AVOIDING_WALL", "avoid",
-                                wallSource + " — turning " + (bigTurn ? "wide " : "") + dirWord + lrNote + ".");
+                                wallSource + " — finished backing up, now turning " + (bigTurn ? "wide " : "") + dirWord + lrNote + ".");
 
                         String turnAct = bigTurn
                                 ? (goLeft ? WalkFollower.DEFAULT_WALK_LEFT_BIG : WalkFollower.DEFAULT_WALK_RIGHT_BIG)
@@ -1886,8 +1904,58 @@ public final class AutonomyCenter {
                         try { actionDirect.stopActionWithRecovery(); } catch (Throwable ignored) {}
                         if (!sleepInterruptibly(650)) break;
 
+                        lastBackupTurnAtMs = System.currentTimeMillis();
                         thinkingPhase = "AUTONOMOUS_LIFE";
                         walkStartedAtMs = 0L;
+                        walkBurstStartedAtMs = 0L;
+                        continue;
+                    }
+
+                    case RANDOM_BACKUP_TURN: {
+                        // Only allowed when no wall is detected — natural exploratory direction change!
+                        if (in.wallBlocked) continue;
+                        ledWalkSet = false;
+                        try { walkCenter.setGazeOffset(0.0, 0.0); } catch (Throwable ignored) {}
+                        try { walkCenter.release(); } catch (Throwable ignored) {}
+                        try { ledCenter.setHeadEyeLedLong(6, 7); } catch (Throwable ignored) {}
+                        if (!waitForWalkStop(2600L)) break;
+                        if (isFallRecoveryBusy()) continue;
+
+                        // Step 1: Back up FIRST (3x duration = 6.6s, exact same backup gait!)
+                        thinkingPhase = "BACKING_UP";
+                        recordThought("BACKING_UP", "action",
+                                "Open space ahead — stepping back naturally before picking a fresh direction to explore.");
+                        publishAutonomyUpdate();
+                        if (!walkTimedStep(true, 1.0f, BACKUP_DURATION_MS)) break;
+                        if (isFallRecoveryBusy()) continue;
+
+                        // Step 2: ONLY AFTER backup completes, turn in a random direction!
+                        boolean goLeft = random.nextBoolean();
+                        turnLeftNext = !goLeft;
+                        String dirWord = goLeft ? "left" : "right";
+                        thinkingPhase = "TURNING_RANDOM";
+                        moveHeadSmooth(goLeft ? 148 : 92, 118, 380);
+                        if (!sleepInterruptibly(420)) break;
+                        moveHeadSmooth(WalkFollower.PAN_HOME, WalkFollower.TILT_HOME + 2, 340);
+                        if (!sleepInterruptibly(360)) break;
+                        if (isFallRecoveryBusy()) continue;
+
+                        recordThought("TURNING_RANDOM", "action",
+                                "Backed up smoothly — turning " + dirWord + " to explore a new part of the room.");
+                        publishAutonomyUpdate();
+
+                        String turnAct = goLeft ? WalkFollower.DEFAULT_WALK_LEFT : WalkFollower.DEFAULT_WALK_RIGHT;
+                        long turnEpoch = externalMotionEpoch.get();
+                        try { actionDirect.playActionDirect(turnAct); } catch (Throwable ignored) {}
+                        if (!sleepInterruptibly(2600)) break;
+                        if (externalMotionEpoch.get() != turnEpoch) continue;
+                        try { actionDirect.stopActionWithRecovery(); } catch (Throwable ignored) {}
+                        if (!sleepInterruptibly(650)) break;
+
+                        lastBackupTurnAtMs = System.currentTimeMillis();
+                        thinkingPhase = "AUTONOMOUS_LIFE";
+                        walkStartedAtMs = 0L;
+                        walkBurstStartedAtMs = 0L;
                         continue;
                     }
 
@@ -1997,17 +2065,29 @@ public final class AutonomyCenter {
                         AutonomousLifeRepertoire.LivelyAct act = livelyBag.next();
                         thinkingPhase = act.phaseCode;
                         lifePosture = "performing";
-                        try { ledCenter.setHeadEyeLedLong(act.ledColor, act.ledBrightness); } catch (Throwable ignored) {}
+                        if (!act.isMusicalRainbowAct()) {
+                            try { ledCenter.setHeadEyeLedLong(act.ledColor, act.ledBrightness); } catch (Throwable ignored) {}
+                        }
                         recordThought(act.phaseCode, "action", act.thoughtText);
                         publishAutonomyUpdate();
                         notifyChanged();
 
                         boolean guardBow = (act == AutonomousLifeRepertoire.LivelyAct.DRAMATIC_BOW
-                                || act == AutonomousLifeRepertoire.LivelyAct.CURIOUS_EAVESDROP);
+                                || act == AutonomousLifeRepertoire.LivelyAct.CURIOUS_EAVESDROP
+                                || act == AutonomousLifeRepertoire.LivelyAct.KARATE_KATA
+                                || act == AutonomousLifeRepertoire.LivelyAct.BALLET_GRACE
+                                || act == AutonomousLifeRepertoire.LivelyAct.DEEP_BREATH_ZEN
+                                || act == AutonomousLifeRepertoire.LivelyAct.ROYAL_SALUTE);
+                        AutonomousLifeChoreographer.Stage[] actStages = AutonomousLifeRepertoire.buildStages(act);
+                        int actDurMs = AutonomousLifeRepertoire.totalDurationMs(actStages);
                         if (guardBow) setFallPostureGuard(true);
                         try {
-                            executeLifeStages(AutonomousLifeRepertoire.buildStages(act), true, true);
+                            if (act.hasSound()) {
+                                actAudioPlayer.startAsync(act, actDurMs, ledCenter);
+                            }
+                            executeLifeStages(actStages, true, true);
                         } finally {
+                            actAudioPlayer.stop();
                             if (guardBow) setFallPostureGuard(false);
                         }
                         lifePosture = "standing";
@@ -2632,7 +2712,7 @@ public final class AutonomyCenter {
     }
 
     /**
-     * Triggered automatically when Luma becomes bored after exploring quietly without seeing
+     * Triggered automatically when your robot becomes bored after exploring quietly without seeing
      * people or discovering anything new: pauses walking, smoothly crouches down in 3 stages,
      * settles, and cuts torque / loosens ALL servos into a calm resting state.
      */
@@ -2775,6 +2855,11 @@ public final class AutonomyCenter {
             int rawSonarCm = sonarCenter != null ? sonarCenter.getSonarDistanceCm() : -1;
             int sonarCm = usesSonarForWalls() ? rawSonarCm : -1;
             int sonarTh = sonarCenter != null ? sonarCenter.getSonarThreshold() : DEFAULT_AVOID_SONAR_CM;
+
+            if (usesSonarForWalls() && sonarCenter != null && !sonarCenter.isExplicitlyConfigured()
+                    && (sonarTh < DEFAULT_AVOID_SONAR_CM || rawSonarCm < 0)) {
+                ensureObstacleSonarConfigured(false);
+            }
 
             // Feed real-time sonar & voice sensory streams into ConsciousnessEngine
             if (sonarCm > 0) {
@@ -2976,7 +3061,7 @@ public final class AutonomyCenter {
         if (jpeg == null || jpeg.length == 0) return;
         String roster = knownPeopleStore.formatRosterForPrompt();
         StringBuilder q = new StringBuilder();
-        q.append("Look at this 5-second camera check from Luma robot. ");
+        q.append("Look at this 5-second camera check from your robot. ");
         if (!roster.isEmpty()) {
             q.append("Known people you can recognize: ").append(roster).append(". ");
         }
@@ -3295,12 +3380,35 @@ public final class AutonomyCenter {
     }
 
     private void ensureObstacleSonarConfigured() {
+        ensureObstacleSonarConfigured(true);
+    }
+
+    private void ensureObstacleSonarConfigured(boolean markExplicit) {
         try {
             if (sonarCenter == null) return;
             sonarCenter.setPirEnabled(usesPirForWalls());
-            if (usesSonarForWalls() && sonarCenter.getSonarThreshold() < DEFAULT_AVOID_SONAR_CM) {
-                sonarCenter.applySonarThreshold(DEFAULT_AVOID_SONAR_CM);
-                HardwareDirectManager.get(appContext).chest().configureSonar(DEFAULT_AVOID_SONAR_CM);
+            if (!usesSonarForWalls()) return;
+            int curTh = sonarCenter.getSonarThreshold();
+            int target = Math.max(curTh, DEFAULT_AVOID_SONAR_CM);
+            long now = System.currentTimeMillis();
+            boolean needsThreshold = curTh < DEFAULT_AVOID_SONAR_CM;
+            boolean needsPingKick = sonarCenter.getSonarDistanceCm() < 0
+                    && (now - lastSonarKickAtMs) >= 4_000L;
+            if (!needsThreshold && !needsPingKick) {
+                return;
+            }
+            if (!DirectProbes.isChestReady(appContext)) {
+                return;
+            }
+            if (HardwareDirectManager.get(appContext).chest().configureSonar(target)) {
+                lastSonarKickAtMs = now;
+                if (curTh != target) {
+                    if (markExplicit) {
+                        sonarCenter.applySonarThreshold(target);
+                    } else {
+                        sonarCenter.applyAutoSonarThreshold(target);
+                    }
+                }
             }
         } catch (Throwable ignored) {}
     }
@@ -3751,6 +3859,7 @@ public final class AutonomyCenter {
     public HttpServer.ApiResponse slackenServosNowResponse() {
         synchronized (modeLock) {
             thinkingEnabled = false;
+            try { ledCenter.setThinkingHeadLed(false); } catch (Throwable ignored) {}
             if (thinkingThread != null) {
                 thinkingThread.interrupt();
                 thinkingThread = null;

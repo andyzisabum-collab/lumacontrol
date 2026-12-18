@@ -38,6 +38,7 @@ public final class LedCenter {
     /** onDestroy 共用：停 pad LED worker＋meter worker＋眼部眨眼線程＋反註冊音量廣播。 */
     public void shutdown() {
         stopEyeBlinkLoop();
+        shutdownHeadStatusLed();
         padLedExecutor.shutdownNow();
         volumeMeterExecutor.shutdownNow();
         try {
@@ -919,9 +920,260 @@ public final class LedCenter {
         return HttpServer.ApiResponse.okTrue();
     }
 
-    /** 狀態指示燈（恆亮）：僅控制頭頂左右 LED 燈條，永遠不改動常亮白眼。 */
+    // -- 頭部狀態燈效統一仲裁（Soccer 棋盤格 > 音樂/舞蹈/樂器彩虹同步 > Thinking 載入圈 > 靜態狀態） --
+    // 所有模式嚴格只用左右第 1..4 顆 LED（P3<=30、P4<=15），絕不碰第 5 顆 WiFi 藍燈，亦絕不動白眼眨眼。
+    public static final int MUSIC_SRC_SONG  = 1;
+    public static final int MUSIC_SRC_DANCE = 2;
+    public static final int MUSIC_SRC_ACT   = 4;
+
+    private static final long MUSIC_LED_MIN_INTERVAL_MS = 95L;
+    private static final int MUSIC_LED_EFFECT_MS = 380;
+    private static final long THINKING_LED_STEP_MS = 160L;
+    private static final int THINKING_LED_EFFECT_MS = 460;
+
+    private final Object headStatusLock = new Object();
+    private final java.util.concurrent.ExecutorService headStatusExecutor =
+            java.util.concurrent.Executors.newSingleThreadExecutor();
+    private final HeadLedPatterns.RainbowBeatSync rainbowBeatSync =
+            new HeadLedPatterns.RainbowBeatSync();
+
+    private volatile boolean soccerHeadActive = false;
+    private volatile boolean thinkingHeadActive = false;
+    private volatile int musicSyncSources = 0;
+    private volatile long thinkingEurekaUntilMs = 0L;
+    private volatile long lastMusicPushMs = 0L;
+    private Thread thinkingAnimThread = null;
+    private boolean musicPushQueued = false;
+    private HeadLedPatterns.HeadFrame pendingMusicFrame = null;
+
+    private void postHeadStatus(Runnable r) {
+        try {
+            headStatusExecutor.execute(r);
+        } catch (java.util.concurrent.RejectedExecutionException ignored) {}
+    }
+
+    private void shutdownHeadStatusLed() {
+        Thread anim;
+        synchronized (headStatusLock) {
+            soccerHeadActive = false;
+            thinkingHeadActive = false;
+            musicSyncSources = 0;
+            pendingMusicFrame = null;
+            musicPushQueued = false;
+            anim = thinkingAnimThread;
+            thinkingAnimThread = null;
+        }
+        if (anim != null) anim.interrupt();
+        headStatusExecutor.shutdownNow();
+    }
+
+    /** True while any high-priority animated/special head pattern owns the top LED strip. */
+    public boolean isSpecialHeadPatternActive() {
+        return soccerHeadActive || musicSyncSources != 0 || thinkingHeadActive;
+    }
+
+    /** True while rainbow music-sync owns the top LED strip (songs, dances, or musical acts). */
+    public boolean isMusicRainbowActive() {
+        return musicSyncSources != 0 && !soccerHeadActive;
+    }
+
+    /**
+     * Soccer Mode head LEDs: staggered white/off ("black") checkerboard across slots #1..#4
+     * ({@code ON OFF / OFF ON / ON OFF / OFF ON}), leaving slot #5 (blue WiFi LED) untouched.
+     * Turns head LEDs #1..#4 cleanly OFF when Soccer stops!
+     */
+    public void setSoccerHeadLed(boolean active) {
+        synchronized (headStatusLock) {
+            soccerHeadActive = active;
+        }
+        if (active) {
+            postHeadStatus(() -> {
+                if (!soccerHeadActive) return;
+                pushHeadFrame(HeadLedPatterns.soccerCheckerboardFrame(), Integer.MAX_VALUE);
+            });
+        } else {
+            postHeadStatus(() -> restoreAfterPriorityRelease());
+        }
+    }
+
+    /**
+     * Thinking Mode head LEDs: smooth 8-step orbiting "loading" comet around slots #1..#4,
+     * leaving slot #5 (blue WiFi LED) untouched. Turns OFF cleanly when Thinking Mode stops!
+     */
+    public void setThinkingHeadLed(boolean active) {
+        Thread toInterrupt = null;
+        synchronized (headStatusLock) {
+            if (thinkingHeadActive == active) return;
+            thinkingHeadActive = active;
+            if (active) {
+                if (thinkingAnimThread == null || !thinkingAnimThread.isAlive()) {
+                    Thread t = new Thread(this::runThinkingLoadingLoop, "Alpha2-ThinkingHeadLed");
+                    t.setDaemon(true);
+                    thinkingAnimThread = t;
+                    t.start();
+                }
+            } else {
+                toInterrupt = thinkingAnimThread;
+                thinkingAnimThread = null;
+            }
+        }
+        if (toInterrupt != null) toInterrupt.interrupt();
+        if (!active) {
+            postHeadStatus(() -> restoreAfterPriorityRelease());
+        }
+    }
+
+    /** Briefly pulses gold/white on the head loading spinner during a Thinking Mode Eureka spark. */
+    public void triggerThinkingEurekaFlash() {
+        thinkingEurekaUntilMs = android.os.SystemClock.elapsedRealtime() + 700L;
+    }
+
+    /**
+     * Enables real-time rainbow music-synced head lights for {@code sourceBit}
+     * ({@link #MUSIC_SRC_SONG}, {@link #MUSIC_SRC_DANCE}, or {@link #MUSIC_SRC_ACT}).
+     * Never called for TTS/talking!
+     */
+    public void startMusicRainbowSync(int sourceBit) {
+        boolean becameActive;
+        synchronized (headStatusLock) {
+            int before = musicSyncSources;
+            musicSyncSources = before | sourceBit;
+            becameActive = (before == 0 && musicSyncSources != 0);
+        }
+        if (becameActive) {
+            rainbowBeatSync.reset();
+            lastMusicPushMs = 0L;
+        }
+    }
+
+    /**
+     * Pushes a live audio bass/treble energy sample into the rainbow beat-sync head VU engine.
+     * Coalesced &amp; rate-limited (~95ms) so audio/Visualizer threads never block or flood the driver.
+     */
+    public void pushMusicRainbowSample(int sourceBit, double bass, double high, long nowMs) {
+        if (soccerHeadActive || (musicSyncSources & sourceBit) == 0) return;
+        if (com.ubtechinc.alpha.hardware.MotionLock.isFull() || PowerControl.isInSavePower()) return;
+        if (lastMusicPushMs > 0L && (nowMs - lastMusicPushMs) < MUSIC_LED_MIN_INTERVAL_MS) {
+            return;
+        }
+        lastMusicPushMs = nowMs;
+        HeadLedPatterns.HeadFrame frame = rainbowBeatSync.update(bass, high, nowMs);
+        boolean schedule = false;
+        synchronized (headStatusLock) {
+            if (soccerHeadActive || (musicSyncSources & sourceBit) == 0) return;
+            pendingMusicFrame = frame;
+            if (!musicPushQueued) {
+                musicPushQueued = true;
+                schedule = true;
+            }
+        }
+        if (schedule) {
+            postHeadStatus(this::drainPendingMusicFrame);
+        }
+    }
+
+    /** Stops rainbow music-sync for {@code sourceBit} and cleanly turns off/restores head LEDs. */
+    public void stopMusicRainbowSync(int sourceBit) {
+        boolean allStopped;
+        synchronized (headStatusLock) {
+            int before = musicSyncSources;
+            musicSyncSources = before & ~sourceBit;
+            allStopped = (before != 0 && musicSyncSources == 0);
+            if (allStopped) {
+                pendingMusicFrame = null;
+            }
+        }
+        if (allStopped) {
+            rainbowBeatSync.reset();
+            postHeadStatus(() -> restoreAfterPriorityRelease());
+        }
+    }
+
+    /** Turns off head status LEDs #1..#4 when no higher-priority mode is active. */
+    public void clearHeadStatusLed() {
+        postHeadStatus(() -> {
+            if (!isSpecialHeadPatternActive()) {
+                try { DirectLedController.stopHead5Mic(); } catch (Throwable ignored) {}
+            }
+        });
+    }
+
+    private void drainPendingMusicFrame() {
+        for (;;) {
+            HeadLedPatterns.HeadFrame frame;
+            synchronized (headStatusLock) {
+                frame = pendingMusicFrame;
+                pendingMusicFrame = null;
+                if (frame == null || soccerHeadActive || musicSyncSources == 0) {
+                    musicPushQueued = false;
+                    return;
+                }
+            }
+            pushHeadFrame(frame, MUSIC_LED_EFFECT_MS);
+        }
+    }
+
+    private void restoreAfterPriorityRelease() {
+        if (com.ubtechinc.alpha.hardware.MotionLock.isFull() || PowerControl.isInSavePower()) return;
+        if (soccerHeadActive) {
+            pushHeadFrame(HeadLedPatterns.soccerCheckerboardFrame(), Integer.MAX_VALUE);
+            return;
+        }
+        if (musicSyncSources != 0) {
+            return; // active music stream will push next frame within ~95ms
+        }
+        if (thinkingHeadActive) {
+            return; // thinking loading loop will push next frame within ~160ms
+        }
+        // Nothing active -> turn head LEDs #1..#4 cleanly OFF (WiFi #5 & white eyes untouched!)
+        try {
+            DirectLedController.stopHead5Mic();
+        } catch (Throwable ignored) {}
+    }
+
+    private void runThinkingLoadingLoop() {
+        int step = 0;
+        while (thinkingHeadActive) {
+            if (!soccerHeadActive && musicSyncSources == 0
+                    && !com.ubtechinc.alpha.hardware.MotionLock.isFull()
+                    && !PowerControl.isInSavePower()) {
+                boolean eureka = android.os.SystemClock.elapsedRealtime() < thinkingEurekaUntilMs;
+                HeadLedPatterns.HeadFrame frame = HeadLedPatterns.thinkingLoadingFrame(step++, eureka);
+                pushHeadFrame(frame, THINKING_LED_EFFECT_MS);
+            }
+            try {
+                Thread.sleep(THINKING_LED_STEP_MS);
+            } catch (InterruptedException ie) {
+                if (!thinkingHeadActive) break;
+            }
+        }
+    }
+
+    private void pushHeadFrame(HeadLedPatterns.HeadFrame frame, int runTimeMs) {
+        if (frame == null) return;
+        if (com.ubtechinc.alpha.hardware.MotionLock.isFull() || PowerControl.isInSavePower()) return;
+        try {
+            if (frame.p3 == 0 && frame.p4 == 0) {
+                DirectLedController.stopHead5Mic();
+            } else {
+                DirectLedController.setHead5MicRaw(
+                        frame.color, frame.brightness,
+                        frame.p3, frame.p4,
+                        Integer.MAX_VALUE, 0, runTimeMs, 0);
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "pushHeadFrame failed: " + t.getMessage());
+        }
+    }
+
+    /** 狀態指示燈（恆亮）：僅控制頭頂左右第 1..4 顆 LED（留白眼與第 5 顆 WiFi 藍燈不動）。
+     *  當足球棋盤格、音樂/舞蹈彩虹同步或 Thinking 載入動畫正在執行時，自動讓路不覆寫。 */
     public void setHeadStripLedLong(int color, int brightness) {
-        DirectLedController.setHead5MicRaw(color, brightness, 31, 31, Integer.MAX_VALUE, 0, Integer.MAX_VALUE, 0);
+        if (isSpecialHeadPatternActive()) return;
+        DirectLedController.setHead5MicRaw(
+                color, brightness,
+                HeadLedPatterns.RIGHT_SAFE_MASK_ALL, HeadLedPatterns.LEFT_SAFE_MASK_ALL,
+                Integer.MAX_VALUE, 0, Integer.MAX_VALUE, 0);
     }
 
     /** 狀態燈入口（保留舊方法名供各模組相容）：僅亮頭頂 LED 燈條，不動眼睛 LED。 */

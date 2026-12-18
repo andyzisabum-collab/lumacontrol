@@ -11,6 +11,9 @@ function switchTab(tabId) {
   document.querySelectorAll(".tab-btn").forEach(function (el) { el.classList.remove("active"); });
   document.getElementById(tabId).classList.add("active");
   document.querySelector(".tab-btn[data-tab=\"" + tabId + "\"]").classList.add("active");
+  if (typeof window.onGamesTabVisibilityChanged === "function") {
+    try { window.onGamesTabVisibilityChanged(tabId === "tab-games"); } catch (ign) {}
+  }
 }
 
 // ---------------- Device info: battery / Bluetooth ----------------
