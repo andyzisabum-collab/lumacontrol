@@ -113,7 +113,6 @@ public final class ActionDirect {
             long flen = f.length();
             if (!f.isFile() || flen <= 0 || flen > 1024L * 1024L) {
                 Log.w(TAG, "loadActionInfo skip unusual file len=" + flen);
-                actionInfoCache = out;
                 return out;
             }
             byte[] data = new byte[(int) flen];
@@ -128,11 +127,11 @@ public final class ActionDirect {
                 // 用實際讀到的 bytes（短讀會有 NUL 混入；UTF-8 strict 不得先 fallback GBK）。
                 String text = decodeActionInfo(data, off);
                 for (String line : text.split("\n")) {
-                line = line.trim();
-                if (line.isEmpty()) continue;
-                String[] cols = line.split("##", -1);
-                if (cols.length < 4) continue;
-                out.add(new String[]{cols[0].trim(), cols[1].trim(), cols[2].trim(), cols[3].trim()});
+                    line = line.trim();
+                    if (line.isEmpty()) continue;
+                    String[] cols = line.split("##", -1);
+                    if (cols.length < 4) continue;
+                    out.add(new String[]{cols[0].trim(), cols[1].trim(), cols[2].trim(), cols[3].trim()});
                 }
             } finally {
                 try { in.close(); } catch (Exception ignore) {}
@@ -140,7 +139,10 @@ public final class ActionDirect {
         } catch (Exception e) {
             Log.w(TAG, "loadActionInfo failed", e);
         }
-        actionInfoCache = out;
+        // Only cache non-empty results so an early-boot read before /sdcard mounts never locks out actions.
+        if (!out.isEmpty()) {
+            actionInfoCache = out;
+        }
         return out;
     }
 
@@ -459,9 +461,27 @@ public final class ActionDirect {
                 if (r[1].equals(n)) { id = r[0]; break; }
             }
         }
-        if (id == null) return null;
-        java.io.File f = new java.io.File(ACTION_DIR + "/" + id + ".ubx");
-        return f.isFile() ? f : null;
+        if (id == null) {
+            id = resolveActionId(n);
+        }
+        if (id != null) {
+            java.io.File f = new java.io.File(ACTION_DIR + "/" + id + ".ubx");
+            if (f.isFile()) return f;
+        }
+        // Safe direct fallback: allow bare action ID / basename directly under /sdcard/actions/
+        if (n.indexOf('/') < 0 && n.indexOf('\\') < 0 && !n.contains("..")) {
+            java.io.File direct = new java.io.File(ACTION_DIR + "/" + n + ".ubx");
+            try {
+                String target = direct.getCanonicalPath();
+                String base = new java.io.File(ACTION_DIR).getCanonicalPath();
+                if (!target.equals(base) && target.startsWith(base + java.io.File.separator)
+                        && target.toLowerCase(java.util.Locale.US).endsWith(".ubx")
+                        && direct.isFile()) {
+                    return direct;
+                }
+            } catch (Exception ignore) {}
+        }
+        return null;
     }
 
     public HttpServer.ApiResponse actionListDirect() {
@@ -495,7 +515,7 @@ public final class ActionDirect {
     }
 
     public HttpServer.ApiResponse actionPlayDirect(String name) {
-        com.ubtechinc.alpha.hardware.DirectChestController.claimExternalMotion(2_000L);
+        com.ubtechinc.alpha.hardware.DirectChestController.claimExternalMotion(5_000L);
         WalkCenter wc = walkCenter;
         Boolean walkBack = (wc != null && wc.isImprovedWalking()) ? matchMainWalkDirection(name) : null;
         if (walkBack != null) {
@@ -531,7 +551,7 @@ public final class ActionDirect {
      * 語義動作、随機 filler 共用，HTTP action/play 另有「正在播先報錯」守卫故不經此。
      */
     public UbxErrorCode.API_ERROR_CODE playActionDirect(String nameOrId) {
-        com.ubtechinc.alpha.hardware.DirectChestController.claimExternalMotion(2_000L);
+        com.ubtechinc.alpha.hardware.DirectChestController.claimExternalMotion(5_000L);
         WalkCenter wc = walkCenter;
         Boolean walkBack = (wc != null && wc.isImprovedWalking()) ? matchMainWalkDirection(nameOrId) : null;
         if (walkBack != null) {

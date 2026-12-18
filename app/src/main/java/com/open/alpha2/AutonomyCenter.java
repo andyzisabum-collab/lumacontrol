@@ -137,6 +137,9 @@ public final class AutonomyCenter {
     private final AtomicInteger faceScansSent = new AtomicInteger(0);
     private final java.util.concurrent.atomic.AtomicBoolean periodicPhotoInFlight =
             new java.util.concurrent.atomic.AtomicBoolean(false);
+    private final java.util.concurrent.atomic.AtomicLong externalMotionEpoch =
+            new java.util.concurrent.atomic.AtomicLong(0L);
+    private volatile long externalActionYieldUntilMs = 0L;
     private volatile boolean shutdownRequested = false;
     private volatile StateListener stateListener;
 
@@ -622,8 +625,19 @@ public final class AutonomyCenter {
     /** Called when external servo/walk/action commands re-energize servos so slackened/resting state stays accurate. */
     public void onExternalMotionStarted() {
         boolean changed = false;
+        externalMotionEpoch.incrementAndGet();
+        externalActionYieldUntilMs = System.currentTimeMillis() + 2_500L;
         livingIdle.notifyExternalMotionYield();
         consciousnessEngine.onInteractionWake(System.currentTimeMillis());
+        if (lifeSeated) {
+            lifeSeated = false;
+            lifePosture = "standing";
+            setFallPostureGuard(false);
+            changed = true;
+        }
+        try {
+            if (walkCenter != null) walkCenter.setGazeOffset(0.0, 0.0);
+        } catch (Throwable ignored) {}
         synchronized (modeLock) {
             if (servosSlackened || needStandUpOnWake
                     || "SLACKENED".equals(thinkingPhase) || "RESTING".equals(thinkingPhase)) {
@@ -640,6 +654,14 @@ public final class AutonomyCenter {
             publishAutonomyUpdate();
             notifyChanged();
         }
+    }
+
+    /** True while an external user-triggered dance/action/walk should hold exclusive servo ownership. */
+    private boolean isExternalActionYielding(long knownEpoch) {
+        if (externalMotionEpoch.get() != knownEpoch) return true;
+        if (System.currentTimeMillis() < externalActionYieldUntilMs) return true;
+        return actionDirect != null && actionDirect.isPlaying()
+                && (walkCenter == null || !walkCenter.isWalking());
     }
 
     /** Called on direct manual servo tuning/calibration so Living Idle politely pauses for a few seconds. */
@@ -875,6 +897,7 @@ public final class AutonomyCenter {
         long lastTalkAt = System.currentTimeMillis();
         long lastFaceGreetAt = 0L;
         long lastScanStepAt = System.currentTimeMillis();
+        long loopExternalEpoch = externalMotionEpoch.get();
 
         while (thinkingEnabled && !shutdownRequested && !Thread.currentThread().isInterrupted()) {
             if (MotionLock.isLocked()) {
@@ -882,6 +905,19 @@ public final class AutonomyCenter {
                 thinkingPhase = "IDLE";
                 recordThought("IDLE", "warn", "Low battery motion lock triggered — resting.");
                 break;
+            }
+            if (isExternalActionYielding(loopExternalEpoch)) {
+                while (thinkingEnabled && !shutdownRequested
+                        && (System.currentTimeMillis() < externalActionYieldUntilMs
+                            || (actionDirect != null && actionDirect.isPlaying())
+                            || com.ubtechinc.alpha.hardware.DirectChestController.isExternalMotionActive())) {
+                    if (!sleepInterruptibly(250)) break;
+                }
+                if (!thinkingEnabled || shutdownRequested) break;
+                if (!sleepInterruptibly(900)) break;
+                loopExternalEpoch = externalMotionEpoch.get();
+                lastScanStepAt = System.currentTimeMillis();
+                continue;
             }
             long now = System.currentTimeMillis();
 
@@ -972,9 +1008,12 @@ public final class AutonomyCenter {
     private boolean executeLifeStages(AutonomousLifeChoreographer.Stage[] stages,
             boolean keepInterruptible, boolean yieldOnFall) {
         if (stages == null || stages.length == 0) return true;
+        final long startEpoch = externalMotionEpoch.get();
         livingIdle.notifyExternalMotionYield();
         for (int i = 0; i < stages.length; i++) {
             if (shutdownRequested || MotionLock.isLocked()) return false;
+            if (externalMotionEpoch.get() != startEpoch) return false;
+            if (actionDirect != null && actionDirect.isPlaying()) return false;
             if (yieldOnFall && isFallRecoveryBusy()) return false;
             if (keepInterruptible && (!roamingEnabled || Thread.currentThread().isInterrupted())) {
                 return false;
@@ -996,6 +1035,7 @@ public final class AutonomyCenter {
                     return false;
                 }
             }
+            if (externalMotionEpoch.get() != startEpoch) return false;
         }
         return true;
     }
@@ -1052,6 +1092,7 @@ public final class AutonomyCenter {
             boolean ledWalkSet = false;
             boolean cycleFastState = false;
             boolean justStoodFromSit = false;
+            long loopExternalEpoch = externalMotionEpoch.get();
 
             while (roamingEnabled && !shutdownRequested && !Thread.currentThread().isInterrupted()) {
                 if (MotionLock.isLocked()) {
@@ -1086,6 +1127,28 @@ public final class AutonomyCenter {
                     recordThought("AUTONOMOUS_LIFE", "action",
                             "Caught my balance and back on my feet — resuming Autonomous Life!");
                     publishAutonomyUpdate();
+                    continue;
+                }
+
+                // 0b. USER ACTION / DANCE YIELD: never fight or preempt a user-started action or dance!
+                if (isExternalActionYielding(loopExternalEpoch)) {
+                    setFallPostureGuard(false);
+                    try { walkCenter.setGazeOffset(0.0, 0.0); } catch (Throwable ignored) {}
+                    try { walkCenter.release(); } catch (Throwable ignored) {}
+                    lifeSeated = false;
+                    lifePosture = "standing";
+                    ledWalkSet = false;
+                    walkStartedAtMs = 0L;
+                    walkBurstStartedAtMs = 0L;
+                    while (roamingEnabled && !shutdownRequested
+                            && (System.currentTimeMillis() < externalActionYieldUntilMs
+                                || (actionDirect != null && actionDirect.isPlaying())
+                                || com.ubtechinc.alpha.hardware.DirectChestController.isExternalMotionActive())) {
+                        if (!sleepInterruptibly(250)) break;
+                    }
+                    if (!roamingEnabled || shutdownRequested) break;
+                    if (!sleepInterruptibly(1200)) break;
+                    loopExternalEpoch = externalMotionEpoch.get();
                     continue;
                 }
 
@@ -1390,8 +1453,9 @@ public final class AutonomyCenter {
                             turnLeftNext = !turnLeftNext;
                             recordThought("AUTONOMOUS_LIFE", "action",
                                     "Nice seeing you! Turning smoothly to explore another corner of the room.");
+                            long turnEpoch = externalMotionEpoch.get();
                             try { actionDirect.playActionDirect(turnAct); } catch (Throwable ignored) {}
-                            if (sleepInterruptibly(2200)) {
+                            if (sleepInterruptibly(2200) && externalMotionEpoch.get() == turnEpoch) {
                                 try { actionDirect.stopActionWithRecovery(); } catch (Throwable ignored) {}
                                 sleepInterruptibly(550);
                             }
@@ -1579,8 +1643,10 @@ public final class AutonomyCenter {
                         String turnAct = bigTurn
                                 ? (goLeft ? WalkFollower.DEFAULT_WALK_LEFT_BIG : WalkFollower.DEFAULT_WALK_RIGHT_BIG)
                                 : (goLeft ? WalkFollower.DEFAULT_WALK_LEFT : WalkFollower.DEFAULT_WALK_RIGHT);
+                        long turnEpoch = externalMotionEpoch.get();
                         try { actionDirect.playActionDirect(turnAct); } catch (Throwable ignored) {}
                         if (!sleepInterruptibly(bigTurn ? 3200 : 2600)) break;
+                        if (externalMotionEpoch.get() != turnEpoch) continue;
                         try { actionDirect.stopActionWithRecovery(); } catch (Throwable ignored) {}
                         if (!sleepInterruptibly(650)) break;
 
@@ -1884,6 +1950,7 @@ public final class AutonomyCenter {
     }
 
     private void moveHeadSmooth(int pan, int tilt, int timeMs) {
+        if (actionDirect != null && actionDirect.isPlaying()) return;
         int clampedPan = Math.max(WalkFollower.PAN_MIN, Math.min(WalkFollower.PAN_MAX, pan));
         int clampedTilt = Math.max(WalkFollower.TILT_MIN, Math.min(WalkFollower.TILT_MAX, tilt));
         currentHeadTiltDeg = clampedTilt;
@@ -2381,8 +2448,9 @@ public final class AutonomyCenter {
             try { ledCenter.setHeadEyeLedLong(5, 7); } catch (Throwable ignored) {}
             String turnAct = "TURN_LEFT".equals(intent)
                     ? WalkFollower.DEFAULT_WALK_LEFT : WalkFollower.DEFAULT_WALK_RIGHT;
+            long turnEpoch = externalMotionEpoch.get();
             try { actionDirect.playActionDirect(turnAct); } catch (Throwable ignored) {}
-            if (sleepInterruptibly(2500)) {
+            if (sleepInterruptibly(2500) && externalMotionEpoch.get() == turnEpoch) {
                 try { actionDirect.stopActionWithRecovery(); } catch (Throwable ignored) {}
                 sleepInterruptibly(600);
             }

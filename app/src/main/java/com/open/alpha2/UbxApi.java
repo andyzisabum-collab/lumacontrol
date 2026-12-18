@@ -341,7 +341,7 @@ public final class UbxApi {
         if (!f.isFile()) return HttpServer.ApiResponse.error("not found");
         HardwareDirectManager dm = HardwareDirectManager.get(appContext);
         if (!dm.chest().isAvailable()) return HttpServer.ApiResponse.error("chest not available");
-        com.ubtechinc.alpha.hardware.DirectChestController.claimExternalMotion(2_000L);
+        com.ubtechinc.alpha.hardware.DirectChestController.claimExternalMotion(5_000L);
         UbxFile ubx;
         try {
             ubx = UbxParser.parseFile(f);

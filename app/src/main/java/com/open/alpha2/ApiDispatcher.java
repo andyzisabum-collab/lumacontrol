@@ -318,6 +318,7 @@ public final class ApiDispatcher {
             case "ubx/speed":
                 // 枚舉校驗在 ubxSpeedResponse 內經 ApiValidator.parseUbxSpeedValue 統一做,
                 // 這裡只保證必填 (缺席即 400), 避免兩次 parse。
+                if (autonomyCenter != null) autonomyCenter.onExternalMotionStarted();
                 return ubxApi.ubxSpeedResponse(ApiValidator.require(query, "value"));
 
             // -- 按住向前行／向後行（步態＝.ubx；租約守護，見 WalkCenter）-------------------------
@@ -1133,9 +1134,11 @@ public final class ApiDispatcher {
             case "ubx/list":
                 return ubxApi.ubxListResponse();
             case "ubx/play":
+                if (autonomyCenter != null) autonomyCenter.onExternalMotionStarted();
                 return ubxApi.ubxPlayResponse(ApiValidator.optionalNullable(query, "name"),
                         ApiValidator.optionalNullable(query, "path"));
             case "ubx/speed":
+                if (autonomyCenter != null) autonomyCenter.onExternalMotionStarted();
                 return ubxApi.ubxSpeedResponse(ApiValidator.require(query, "value"));
             case "ubx/stop":
                 return ubxApi.ubxStopResponse();

@@ -44,6 +44,13 @@ final class VoiceStream {
         void onSessionEnd(int audioSessionId);
     }
 
+    /** Callback fired the moment audio output is primed and clocking out to the speaker. */
+    interface StartCallback {
+        void onAudioReady(long audioStartMonoMs);
+    }
+
+    private static final long AUDIO_HEAD_WAIT_CAP_MS = 160L;
+
     private volatile boolean abort;
     private volatile AudioTrack liveTrack;
 
@@ -58,21 +65,33 @@ final class VoiceStream {
     }
 
     void play(File file, float speed, long deadlineMonoMs, StopFlag stop) {
-        play(file, speed, deadlineMonoMs, stop, null);
+        play(file, speed, deadlineMonoMs, stop, null, null);
+    }
+
+    void play(File file, float speed, long deadlineMonoMs, StopFlag stop, SessionListener sessionListener) {
+        play(file, speed, deadlineMonoMs, stop, sessionListener, null);
     }
 
     /**
      * 播 file，變速 speed（=輸出幀對應的輸入步進，2x 取每 2 幀其一），
      * 至自然播完 / 到達 deadlineMonoMs / stop 三者之一即收尾（stop+release 全關）。
      * 阻塞調用，設計跑在 UbxPlayer 的 voice 線程。
+     *
+     * <p>若提供 {@code startCallback}，會在完成 MediaExtractor/MediaCodec/AudioTrack 初始化、
+     * 預解第一塊 PCM 並呼叫 {@code track.play()}、確認播放頭推進後才觸發 {@code onAudioReady}，
+     * 確保舵機第 0 幀與音樂第 1 拍精準同步（即使 0.5x–2.0x 變速亦零起步滯後）。</p>
      */
-    void play(File file, float speed, long deadlineMonoMs, StopFlag stop, SessionListener sessionListener) {
+    void play(File file, float speed, long deadlineMonoMs, StopFlag stop,
+              SessionListener sessionListener, StartCallback startCallback) {
         abort = false;
         final long callMono = nowMs();
+        final long requestedSpanMs = (deadlineMonoMs == Long.MAX_VALUE)
+                ? Long.MAX_VALUE : Math.max(0L, deadlineMonoMs - callMono);
         MediaExtractor ex = null;
         MediaCodec codec = null;
         AudioTrack track = null;
         int sessionId = 0;
+        boolean callbackFired = false;
         try {
             ex = new MediaExtractor();
             ex.setDataSource(file.getAbsolutePath());
@@ -144,18 +163,59 @@ final class VoiceStream {
                 return;
             }
             sessionId = track.getAudioSessionId();
+
+            // Pre-decode initial PCM chunk BEFORE track.play() so audio starts instantaneously
+            // when the sync barrier releases servo Frame 0 (zero MediaCodec cold-start lag).
+            PumpState st = new PumpState(codec, channels);
+            byte[] primeBytes = predecodeFirstChunk(ex, codec, st, channels, speed, stop);
+            if (abort || (stop != null && stop.isStopped())) {
+                return;
+            }
+
+            track.play();
+            if (primeBytes != null && primeBytes.length > 0) {
+                int off = 0;
+                while (off < primeBytes.length) {
+                    if (abort || (stop != null && stop.isStopped())) return;
+                    int w = track.write(primeBytes, off, primeBytes.length - off);
+                    if (w < 0) return;
+                    if (w == 0) {
+                        try { Thread.sleep(4); } catch (InterruptedException e) { return; }
+                        continue;
+                    }
+                    off += w;
+                }
+            }
+
+            // Wait briefly for AudioFlinger hardware sink to begin advancing playback head.
+            long playCallMs = nowMs();
+            long headPosFrames = 0;
+            while (!abort && (stop == null || !stop.isStopped())
+                    && (nowMs() - playCallMs) < AUDIO_HEAD_WAIT_CAP_MS) {
+                try {
+                    headPosFrames = track.getPlaybackHeadPosition() & 0xFFFFFFFFL;
+                } catch (Exception ignore) {
+                    break;
+                }
+                if (headPosFrames > 0) break;
+                try { Thread.sleep(4); } catch (InterruptedException e) { return; }
+            }
+            long playedMs = (headPosFrames > 0 && sampleRate > 0)
+                    ? Math.min(80L, (headPosFrames * 1000L) / sampleRate) : 0L;
+            final long audioStart = nowMs() - playedMs;
+
+            // Release servo start barrier FIRST so EQ attachment never delays Frame 0.
+            if (startCallback != null) {
+                callbackFired = true;
+                try { startCallback.onAudioReady(audioStart); } catch (Throwable ignore) {}
+            }
             if (sessionListener != null && sessionId > 0) {
                 try { sessionListener.onSessionStart(sessionId); } catch (Throwable ignore) {}
             }
-            track.play();
-            // deadline 原本由 caller 用 voiceLoop 起點計；decode/AudioTrack 起機要時間，
-            // 不補回這段，慢速/快速都會提早 cut 了歌尾。
-            final long audioStart = nowMs();
-            long effectiveDeadline = deadlineMonoMs;
-            if (effectiveDeadline != Long.MAX_VALUE) {
-                long setupDrift = audioStart - callMono;
-                if (setupDrift > 0) effectiveDeadline += setupDrift;
-            }
+
+            // Compute deadline directly from actual audible audioStart so prep time never trims the song.
+            long effectiveDeadline = (requestedSpanMs == Long.MAX_VALUE)
+                    ? Long.MAX_VALUE : (audioStart + requestedSpanMs);
             if (fullDurationMs > 0 && effectiveDeadline != Long.MAX_VALUE) {
                 long requestedContentMs = (long) Math.max(0,
                         (effectiveDeadline - audioStart) * (double) speed);
@@ -167,12 +227,16 @@ final class VoiceStream {
             }
             Log.i(TAG, "streaming " + file.getName() + " " + speed + "x sr=" + sampleRate
                     + " ch=" + channels + " songMs=" + fullDurationMs
+                    + " prepMs=" + (audioStart - callMono)
                     + " deadlineMs=" + (effectiveDeadline == Long.MAX_VALUE ? -1 : effectiveDeadline - audioStart));
-            String why = pump(ex, codec, track, channels, speed, effectiveDeadline, stop);
+            String why = pump(ex, codec, track, st, channels, speed, effectiveDeadline, stop);
             Log.i(TAG, "stream end " + file.getName() + " " + why);
         } catch (Exception e) {
             Log.w(TAG, "voice stream failed " + file.getName() + ": " + e.getMessage());
         } finally {
+            if (startCallback != null && !callbackFired) {
+                try { startCallback.onAudioReady(nowMs()); } catch (Throwable ignore) {}
+            }
             liveTrack = null;
             if (track != null) {
                 // 正常播完/自停：等 AudioTrack 緩衝區真正播完才 stop，否則尾音會被丟。
@@ -244,116 +308,152 @@ final class VoiceStream {
         return Math.max(1024, Math.min(frames, RING_FRAMES / 2));
     }
 
-    /** @return 結束原因：eos（自然播完）/bound（b*timeBase 自停）/stopped（打斷）/track-dead. */
-    private String pump(MediaExtractor ex, MediaCodec codec, AudioTrack track, int channels,
-                        float speed, long deadlineMonoMs, StopFlag stop) {
-        ByteBuffer[] inBufs = codec.getInputBuffers();
-        ByteBuffer[] outBufs = codec.getOutputBuffers();
-        int maxOutFrames = maxOutputFrames(outBufs, channels);
-        MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
-        short[] ring = new short[RING_FRAMES * channels];
-        int ringStart = 0; // 已消費絕對幀數（只加不減；array 內數據已前移，寫位用 ringAvail 相對下標）
-        int ringAvail = 0; // 環內有效輸入幀數（相對下標 0..ringAvail-1）
+    /** Shared decoder/resampler ring state across pre-decode prime and continuous pump. */
+    private static final class PumpState {
+        ByteBuffer[] inBufs;
+        ByteBuffer[] outBufs;
+        int maxOutFrames;
+        final MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
+        final short[] ring;
+        int ringStart = 0;
+        int ringAvail = 0;
         boolean inputEos = false;
         boolean outEosSeen = false;
-        double pos = 0; // 當前輸出幀對應的輸入幀位置（分數）
-        short[] out = new short[OUT_CHUNK_FRAMES * channels];
+        double pos = 0;
+        final short[] out;
+
+        PumpState(MediaCodec codec, int channels) {
+            this.inBufs = codec.getInputBuffers();
+            this.outBufs = codec.getOutputBuffers();
+            this.maxOutFrames = maxOutputFrames(this.outBufs, channels);
+            this.ring = new short[RING_FRAMES * channels];
+            this.out = new short[OUT_CHUNK_FRAMES * channels];
+        }
+    }
+
+    /** Pre-decodes up to one output chunk before track.play() so playback starts immediately. */
+    private byte[] predecodeFirstChunk(MediaExtractor ex, MediaCodec codec, PumpState st,
+                                       int channels, float speed, StopFlag stop) {
+        long deadline = nowMs() + 1200L;
+        while (nowMs() < deadline) {
+            if (abort || (stop != null && stop.isStopped())) return null;
+            stepDecode(ex, codec, st, channels);
+            int produced = resampleChunk(st, channels, speed);
+            if (produced > 0) {
+                return shortsToLeBytes(st.out, produced * channels);
+            }
+            if (st.outEosSeen) return null;
+        }
+        return null;
+    }
+
+    private boolean stepDecode(MediaExtractor ex, MediaCodec codec, PumpState st, int channels) {
+        if (!st.inputEos && (RING_FRAMES - st.ringAvail) > Math.max(4096, st.maxOutFrames)) {
+            int ii = codec.dequeueInputBuffer(10000);
+            if (ii >= 0) {
+                ByteBuffer ib = st.inBufs[ii];
+                int n = ex.readSampleData(ib, 0);
+                if (n < 0) {
+                    codec.queueInputBuffer(ii, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM);
+                    st.inputEos = true;
+                } else {
+                    codec.queueInputBuffer(ii, 0, n, ex.getSampleTime(), 0);
+                    ex.advance();
+                }
+            }
+        }
+        boolean progressed = false;
+        for (int k = 0; k < 4; k++) {
+            if (RING_FRAMES - st.ringAvail < st.maxOutFrames) break;
+            int oi = codec.dequeueOutputBuffer(st.info, 10000);
+            if (oi >= 0) {
+                progressed = true;
+                if (st.info.size > 0) {
+                    ByteBuffer ob = st.outBufs[oi];
+                    int frames = st.info.size / (2 * channels);
+                    int space = RING_FRAMES - st.ringAvail;
+                    if (frames > space) {
+                        Log.w(TAG, "ring full, dropped " + (frames - space) + " frames");
+                        frames = space;
+                    }
+                    ob.position(st.info.offset);
+                    for (int f = 0; f < frames; f++) {
+                        for (int c = 0; c < channels; c++) {
+                            st.ring[st.ringAvail * channels + c] = ob.getShort();
+                        }
+                        st.ringAvail++;
+                    }
+                }
+                codec.releaseOutputBuffer(oi, false);
+                if ((st.info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) st.outEosSeen = true;
+            } else if (oi == MediaCodec.INFO_OUTPUT_BUFFERS_CHANGED) {
+                st.outBufs = codec.getOutputBuffers();
+                st.maxOutFrames = maxOutputFrames(st.outBufs, channels);
+            } else {
+                break;
+            }
+        }
+        return progressed;
+    }
+
+    private static int resampleChunk(PumpState st, int channels, float speed) {
+        int produced = 0;
+        while (produced < OUT_CHUNK_FRAMES) {
+            int need = (int) Math.floor(st.pos) + 2 - st.ringStart;
+            if (need > st.ringAvail) {
+                if (st.outEosSeen && st.ringAvail > 0 && st.pos < st.ringStart + st.ringAvail) {
+                    // 尾幀：用末幀頂住
+                } else {
+                    break;
+                }
+            }
+            int i0 = (int) Math.floor(st.pos);
+            double frac = st.pos - i0;
+            int r0 = i0 - st.ringStart;
+            int r1 = r0 + 1;
+            if (r0 < 0) { r0 = 0; frac = 0; }
+            if (r1 >= st.ringAvail) r1 = st.ringAvail - 1;
+            for (int c = 0; c < channels; c++) {
+                double v = st.ring[r0 * channels + c] * (1 - frac) + st.ring[r1 * channels + c] * frac;
+                st.out[produced * channels + c] = (short) Math.max(-32768, Math.min(32767, Math.round(v)));
+            }
+            produced++;
+            st.pos += speed;
+            int consumed = (int) Math.floor(st.pos) - st.ringStart;
+            if (consumed > RING_FRAMES / 2) {
+                int remain = st.ringAvail - consumed;
+                if (remain > 0) {
+                    System.arraycopy(st.ring, consumed * channels, st.ring, 0, remain * channels);
+                }
+                st.ringStart += consumed;
+                st.ringAvail = Math.max(0, remain);
+            }
+        }
+        return produced;
+    }
+
+    private static byte[] shortsToLeBytes(short[] samples, int count) {
+        byte[] bytes = new byte[count * 2];
+        for (int i = 0; i < count; i++) {
+            bytes[i * 2] = (byte) (samples[i] & 0xFF);
+            bytes[i * 2 + 1] = (byte) ((samples[i] >> 8) & 0xFF);
+        }
+        return bytes;
+    }
+
+    /** @return 結束原因：eos（自然播完）/bound（b*timeBase 自停）/stopped（打斷）/track-dead. */
+    private String pump(MediaExtractor ex, MediaCodec codec, AudioTrack track, PumpState st, int channels,
+                        float speed, long deadlineMonoMs, StopFlag stop) {
         int stallRounds = 0; // 連續無進展計數：壞歌不要空轉到 bound（可以幾分鐘）
 
         while (true) {
             if (abort || stop.isStopped()) return "stopped";
             if (System.nanoTime() / 1000000L >= deadlineMonoMs) return "bound"; // b*timeBase 自停
-            // 喂輸入（環將滿時停喂，免慢速下溢出丟尾；空位只看 ringAvail，
-            // ringStart 是絕對已消費數，不可以計入下標）
-            if (!inputEos && (RING_FRAMES - ringAvail) > Math.max(4096, maxOutFrames)) {
-                int ii = codec.dequeueInputBuffer(10000);
-                if (ii >= 0) {
-                    ByteBuffer ib = inBufs[ii];
-                    int n = ex.readSampleData(ib, 0);
-                    if (n < 0) {
-                        codec.queueInputBuffer(ii, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM);
-                        inputEos = true;
-                    } else {
-                        codec.queueInputBuffer(ii, 0, n, ex.getSampleTime(), 0);
-                        ex.advance();
-                    }
-                }
-            }
-            // 收輸出 → 環（環不夠位就不 dequeue，等下輪消費完才收，不丟尾）
-            boolean progressed = false;
-            for (int k = 0; k < 4; k++) {
-                if (RING_FRAMES - ringAvail < maxOutFrames) break;
-                int oi = codec.dequeueOutputBuffer(info, 10000);
-                if (oi >= 0) {
-                    progressed = true;
-                    if (info.size > 0) {
-                        ByteBuffer ob = outBufs[oi];
-                        int frames = info.size / (2 * channels);
-                        int space = RING_FRAMES - ringAvail;
-                        if (frames > space) {
-                            Log.w(TAG, "ring full, dropped " + (frames - space) + " frames");
-                            frames = space;
-                        }
-                        ob.position(info.offset);
-                        for (int f = 0; f < frames; f++) {
-                            for (int c = 0; c < channels; c++) {
-                                ring[ringAvail * channels + c] = ob.getShort();
-                            }
-                            ringAvail++;
-                        }
-                    }
-                    codec.releaseOutputBuffer(oi, false);
-                    if ((info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) outEosSeen = true;
-                } else if (oi == MediaCodec.INFO_OUTPUT_BUFFERS_CHANGED) {
-                    outBufs = codec.getOutputBuffers();
-                    maxOutFrames = maxOutputFrames(outBufs, channels);
-                } else {
-                    break; // TRY_AGAIN_LATER 或 FORMAT_CHANGED（mp3 全程與參，沿用初值）
-                }
-            }
-            // 消費：線性插值產生一塊輸出
-            int produced = 0;
-            while (produced < OUT_CHUNK_FRAMES) {
-                int need = (int) Math.floor(pos) + 2 - ringStart; // 相對環首
-                if (need > ringAvail) {
-                    if (outEosSeen && ringAvail > 0 && pos < ringStart + ringAvail) {
-                        // 尾幀：用末幀頂住
-                    } else if (outEosSeen) {
-                        break;
-                    } else {
-                        break; // 等更多輸入
-                    }
-                }
-                int i0 = (int) Math.floor(pos);
-                double frac = pos - i0;
-                int r0 = i0 - ringStart;
-                int r1 = r0 + 1;
-                if (r0 < 0) { r0 = 0; frac = 0; }
-                if (r1 >= ringAvail) r1 = ringAvail - 1;
-                for (int c = 0; c < channels; c++) {
-                    double v = ring[r0 * channels + c] * (1 - frac) + ring[r1 * channels + c] * frac;
-                    out[produced * channels + c] = (short) Math.max(-32768, Math.min(32767, Math.round(v)));
-                }
-                produced++;
-                pos += speed;
-                // 整理環：消費過半則前移
-                int consumed = (int) Math.floor(pos) - ringStart;
-                if (consumed > RING_FRAMES / 2) {
-                    int remain = ringAvail - consumed;
-                    if (remain > 0) {
-                        System.arraycopy(ring, consumed * channels, ring, 0, remain * channels);
-                    }
-                    ringStart += consumed;
-                    ringAvail = Math.max(0, remain);
-                }
-            }
+            boolean progressed = stepDecode(ex, codec, st, channels);
+            int produced = resampleChunk(st, channels, speed);
             if (produced > 0) {
                 stallRounds = 0; // 有出聲即是有進展，清計數
-                byte[] bytes = new byte[produced * channels * 2];
-                for (int i = 0; i < produced * channels; i++) {
-                    bytes[i * 2] = (byte) (out[i] & 0xFF);
-                    bytes[i * 2 + 1] = (byte) ((out[i] >> 8) & 0xFF);
-                }
+                byte[] bytes = shortsToLeBytes(st.out, produced * channels);
                 int off = 0;
                 while (off < bytes.length) {
                     if (abort || stop.isStopped()) return "stopped";
@@ -365,12 +465,9 @@ final class VoiceStream {
                     }
                     off += w;
                 }
-            } else if (outEosSeen && pos >= ringStart + ringAvail) {
+            } else if (st.outEosSeen && st.pos >= st.ringStart + st.ringAvail) {
                 return "eos"; // 自然播完
             } else if (!progressed) {
-                // 輸入未 EOS 但幾百輪都沒有進展（decoder 卡死/壞檔）：早退，不空轉。
-                // 正常播實有進展（每輪最多等 4×10ms dequeue + 5ms sleep），
-                // 400 輪 ≈ 20s，遠超正常抖動。
                 if (++stallRounds > 400) return "stalled";
                 try { Thread.sleep(5); } catch (InterruptedException e) { return "stopped"; }
             } else {

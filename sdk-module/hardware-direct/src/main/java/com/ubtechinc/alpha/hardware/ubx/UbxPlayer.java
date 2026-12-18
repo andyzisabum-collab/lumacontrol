@@ -1,5 +1,6 @@
 package com.ubtechinc.alpha.hardware.ubx;
 
+import android.media.AudioManager;
 import android.util.Log;
 
 import com.ubtechinc.alpha.hardware.DirectChestController;
@@ -8,7 +9,12 @@ import com.ubtechinc.alpha.hardware.ServoPoseTracker;
 
 import java.io.File;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 /**
  * .ubx 動作播放器（pure-direct，clean-room）。
@@ -51,6 +57,14 @@ public final class UbxPlayer {
     private static final String TAG = "UbxPlayer";
     private static final int MIN_TIME_MS = 20;
     private static final int MAX_TIME_MS = 30000;
+    /** Maximum time servo thread waits for initial audio MediaPlayer/VoiceStream prepare before fallback. */
+    private static final long AUDIO_PREPARE_TIMEOUT_MS = 4000L;
+    /** Maximum time to poll MediaPlayer.getCurrentPosition() > 0 right after start() for AudioFlinger warmup. */
+    private static final long AUDIO_PIPELINE_WAIT_CAP_MS = 220L;
+    /** How early before a delayed voice cue (startMs > 0) to pre-prepare MediaPlayer. */
+    private static final long VOICE_PREPREPARE_LEAD_MS = 1500L;
+    /** Same 90% full-song threshold as VoiceStream so 1x dances don't chop off the final beat. */
+    private static final double FULL_SONG_MIN_RATIO = 0.9;
 
     private Thread playThread;
     private Thread voiceThread;
@@ -58,6 +72,7 @@ public final class UbxPlayer {
     private volatile int playbackGen;
     private volatile boolean stopReq;
     private volatile boolean voiceStopReq;
+    private volatile SyncClock activeSync;
     private volatile String currentName = "";
     private volatile int framesSent;
     private volatile int framesTotal;
@@ -128,24 +143,119 @@ public final class UbxPlayer {
 
     public float getSpeed() { return speed; }
 
+    private static long nowMs() {
+        return System.nanoTime() / 1000000L;
+    }
+
+    /**
+     * Shared monotonic clock + start barrier locking servo Frame 0 to audible beat 0.
+     *
+     * <p>When a dance/action has music starting at t=0, the voice thread prepares MediaPlayer or
+     * VoiceStream first, starts audio output, waits until the audio pipeline actually begins
+     * clocking samples out, records the exact monotonic zero timestamp, and releases the servo
+     * thread so Frame 0 hits the chest servos in lock-step with beat 1.</p>
+     */
+    static final class SyncClock {
+        private final boolean waitForAudio;
+        private final CountDownLatch latch;
+        private volatile long startMonoMs;
+        private volatile boolean released;
+        private volatile boolean aborted;
+
+        SyncClock(boolean waitForAudio) {
+            this.waitForAudio = waitForAudio;
+            this.latch = new CountDownLatch(waitForAudio ? 1 : 0);
+            this.startMonoMs = waitForAudio ? 0L : nowMs();
+            this.released = !waitForAudio;
+        }
+
+        boolean waitsForAudio() { return waitForAudio; }
+
+        boolean isReleased() { return released; }
+
+        boolean isAborted() { return aborted; }
+
+        /** Releases the servo thread anchored at {@code audioStartMonoMs} (idempotent). */
+        void releaseAt(long audioStartMonoMs) {
+            if (!released) {
+                startMonoMs = audioStartMonoMs;
+                released = true;
+            }
+            latch.countDown();
+        }
+
+        /**
+         * Fine-tunes the shared monotonic zero once AudioFlinger settles (~250 ms after start)
+         * so any residual initial hardware DMA latency is cancelled out on all subsequent beats.
+         */
+        void adjustStartMonoMs(long adjustedStartMonoMs) {
+            long cur = startMonoMs;
+            if (!released || aborted || cur == 0L) return;
+            long delta = adjustedStartMonoMs - cur;
+            if (Math.abs(delta) > 25L && Math.abs(delta) <= 350L) {
+                startMonoMs = adjustedStartMonoMs;
+            }
+        }
+
+        /** Aborts waiting immediately (called by stop() or fatal interruption). */
+        void abort() {
+            aborted = true;
+            if (!released) {
+                startMonoMs = nowMs();
+                released = true;
+            }
+            latch.countDown();
+        }
+
+        /** Waits for audio start barrier. Returns shared t=0 monotonic ms, or -1 if aborted. */
+        long awaitStart(long timeoutMs) throws InterruptedException {
+            if (waitForAudio && !released) {
+                boolean ok = latch.await(timeoutMs, TimeUnit.MILLISECONDS);
+                if (!ok && !released) {
+                    startMonoMs = nowMs();
+                    released = true;
+                }
+            }
+            return aborted ? -1L : startMonoMs();
+        }
+
+        long startMonoMs() {
+            long s = startMonoMs;
+            return s != 0L ? s : nowMs();
+        }
+    }
+
     /** 一幀的播放項：沿用官方 leaf-order 幀列，槽位與發送時長按 a.m 原文分別計算。 */
-    private static final class Slot {
+    static final class Slot {
         final UbxFile.UbxServoFrame sf;
+        final long startMs; // 共享時間軸上的起點
         final long slotMs;  // (start+end) * T：本幀槽位
-        final int moveMs;   // start * timeBase：cmd3 time 實參（解析器已預計算 moveTimeHintMs）
-        Slot(UbxFile.UbxServoFrame sf, long slotMs, int moveMs) {
-            this.sf = sf; this.slotMs = slotMs; this.moveMs = moveMs;
+        final int moveMs;   // start * timeBase：cmd3 time 實參（鉗位 [20, 30000] 防 short 溢位）
+        Slot(UbxFile.UbxServoFrame sf, long startMs, long slotMs, int moveMs) {
+            this.sf = sf; this.startMs = startMs; this.slotMs = slotMs; this.moveMs = moveMs;
         }
     }
 
     /** voice 播放項：與 clock 下並行 schedule，起播/自停按 a/o 原文。 */
-    private static final class VSong {
+    static final class VSong {
         final long startMs; // 本槽起點（共享 clock 下偏移）
-        final long boundMs; // b*timeBase：mp3 自停上限
+        final long boundMs; // b*timeBase：mp3 自停上限（Long.MAX_VALUE 表自然播完）
         final File file;    // 已解析出的本地 mp3（null 表缺文件，槽照走）
         final String name;
         VSong(long startMs, long boundMs, File file, String name) {
             this.startMs = startMs; this.boundMs = boundMs; this.file = file; this.name = name;
+        }
+    }
+
+    /** Compiled servo + voice playback schedule on a single unified timeline. */
+    static final class PlaybackPlan {
+        final List<Slot> slots;
+        final List<VSong> vsongs;
+        final long totalServoMs;
+        PlaybackPlan(List<Slot> slots, List<VSong> vsongs, long totalServoMs) {
+            this.slots = slots;
+            this.vsongs = vsongs;
+            this.totalServoMs = totalServoMs;
         }
     }
 
@@ -178,7 +288,7 @@ public final class UbxPlayer {
 
     /**
      * 配樂文件解析（a/o.b(I) 原文）：path = ubx去擴展名/music名。
-     * music 精確命中優先，找不到退回目錄下第一首 *.mp3；無音樂返回 null（槽照走）。
+     * 精確命中 → 不分大小寫精確命中 → 目錄下排序首首 *.mp3 → 父目錄同名 fallback；無音樂返回 null。
      */
     static File resolveVoiceFile(File ubxFile, String base, String music) {
         if (ubxFile == null || music == null || music.isEmpty()) return null;
@@ -190,14 +300,95 @@ public final class UbxPlayer {
             if (hit.isFile()) return hit;
             File[] all = dir.listFiles();
             if (all != null) {
+                Arrays.sort(all, new Comparator<File>() {
+                    @Override public int compare(File a, File b) {
+                        return a.getName().compareToIgnoreCase(b.getName());
+                    }
+                });
+                // 1) Case-insensitive exact filename match
                 for (File f : all) {
-                    if (f.isFile() && f.getName().toLowerCase(java.util.Locale.US).endsWith(".mp3")) {
+                    if (f.isFile() && f.getName().equalsIgnoreCase(music)) {
+                        return f;
+                    }
+                }
+                // 2) Deterministic first .mp3 fallback in action folder
+                for (File f : all) {
+                    if (f.isFile() && f.getName().toLowerCase(Locale.US).endsWith(".mp3")) {
                         return f;
                     }
                 }
             }
         }
+        File directParentHit = new File(parent, music);
+        if (directParentHit.isFile()) return directParentHit;
         return null;
+    }
+
+    /**
+     * Builds the unified servo + voice timeline from a parsed {@link UbxFile}.
+     *
+     * <p>Synchronizes voice start cursors across {@link UbxParser.UbxPlanNode} blocks so an intro
+     * block without music never causes a later block's song to fire at t=0, preserves silent voice
+     * lead-in frames without wrongly substituting {@code track.musicName}, clamps servo
+     * {@code moveMs} to {@code [20, 30000]} to prevent {@code short} overflow, and guarantees a
+     * positive audio bound so songs are never cut off at 0 ms.</p>
+     */
+    static PlaybackPlan buildPlan(UbxFile ubx, String name, File ubxFile, float sp) {
+        List<Slot> seq = new ArrayList<>();
+        List<VSong> vsongs = new ArrayList<>();
+        String base = name;
+        if (base != null && base.toLowerCase(Locale.US).endsWith(".ubx")) {
+            base = base.substring(0, base.length() - 4);
+        }
+        long servoElapsed = 0L;
+        long voiceElapsed = 0L;
+        if (ubx != null) {
+            List<UbxParser.UbxPlanNode> planNodes = UbxParser.computeOfficialPlan(ubx);
+            for (UbxParser.UbxPlanNode node : planNodes) {
+                int[] span = node.spanIdx < node.track.daSpans.size() ? node.track.daSpans.get(node.spanIdx) : null;
+                if (span == null) continue;
+                int tickMs = node.tickMs > 0 ? node.tickMs : resolveTickMs(ubx, node.track);
+                // Align voice timeline to at least this block's servo start when prior blocks had
+                // no voice (or shorter voice), while never delaying servos for an ongoing long song.
+                if (voiceElapsed < servoElapsed) {
+                    voiceElapsed = servoElapsed;
+                }
+                boolean spanHasExplicitVoiceMusic = false;
+                for (int fi = span[0]; fi < span[1] && fi < node.track.frames.size(); fi++) {
+                    UbxFile.UbxServoFrame sf = node.track.frames.get(fi);
+                    if (sf.voice && sf.music != null && !sf.music.isEmpty()) {
+                        spanHasExplicitVoiceMusic = true;
+                        break;
+                    }
+                }
+                for (int fi = span[0]; fi < span[1] && fi < node.track.frames.size(); fi++) {
+                    UbxFile.UbxServoFrame sf = node.track.frames.get(fi);
+                    if (sf.voice) {
+                        long slotMs = scaleTime((long) (sf.start + sf.end) * (long) tickMs, sp);
+                        String music = (sf.music != null && !sf.music.isEmpty())
+                                ? sf.music
+                                : (spanHasExplicitVoiceMusic ? null : node.track.musicName);
+                        if (ubxFile != null && music != null && !music.isEmpty()) {
+                            File mf = resolveVoiceFile(ubxFile, base, music);
+                            long boundMs = scaleTime((long) sf.start * (long) tickMs, sp);
+                            if (boundMs <= 0L) {
+                                boundMs = slotMs > 0L ? slotMs : Long.MAX_VALUE;
+                            }
+                            vsongs.add(new VSong(voiceElapsed, boundMs, mf,
+                                    mf != null ? mf.getName() : music));
+                        }
+                        voiceElapsed += slotMs;
+                        continue;
+                    }
+                    if (sf.groupBytes <= 0) continue; // d.f 關鍵幀表葉：只作位姿參考不發送
+                    int moveMs = scaleTimeClamped((long) sf.start * (long) tickMs, sp);
+                    long slotMs = scaleTime((long) (sf.start + sf.end) * (long) tickMs, sp);
+                    seq.add(new Slot(sf, servoElapsed, slotMs, moveMs));
+                    servoElapsed += slotMs;
+                }
+            }
+        }
+        return new PlaybackPlan(seq, vsongs, servoElapsed);
     }
 
     /** 開始播放（已在播則返回 false）。ubxFile 供配樂尋址（null 則無聲）。 */
@@ -212,66 +403,40 @@ public final class UbxPlayer {
             return false;
         }
         final float sp = speed; // 本次播放快照；途中改速不影響正在播的
-        List<Slot> seq = new ArrayList<>();
-        List<VSong> vsongs = new ArrayList<>();
-        String base = name != null && name.endsWith(".ubx") ? name.substring(0, name.length() - 4) : name;
-        if (ubx != null) {
-            long voiceElapsed = 0;
-            // 官方（Alpha2Services 1.1.7.3）流程：leaf 鏈＋block 內置 gate 表＋LOOP／
-            // 跳 track／-2 跨 track 續接＋per-block timebase（見 UbxParser.computeOfficialPlan）。
-            List<UbxParser.UbxPlanNode> planNodes = UbxParser.computeOfficialPlan(ubx);
-            for (UbxParser.UbxPlanNode node : planNodes) {
-                int[] span = node.spanIdx < node.track.daSpans.size() ? node.track.daSpans.get(node.spanIdx) : null;
-                if (span == null) continue;
-                int tickMs = node.tickMs > 0 ? node.tickMs : resolveTickMs(ubx, node.track);
-                for (int fi = span[0]; fi < span[1] && fi < node.track.frames.size(); fi++) {
-                    UbxFile.UbxServoFrame sf = node.track.frames.get(fi);
-                    if (sf.voice) {
-                        if (ubxFile == null) continue;
-                        String music = sf.music != null ? sf.music : node.track.musicName;
-                        File mf = resolveVoiceFile(ubxFile, base, music);
-                        // 配樂自停上限不鉗 30000（那是胸協議 move 的鉗位；歌可長達數分鐘，
-                        // 鉗了會提前腰斬——0.67x 下 69s bound 曾被誤殺成 30s）。
-                        long boundMs = scaleTime((long) sf.start * (long) tickMs, sp);
-                        long slotMs = scaleTime((long) (sf.start + sf.end) * (long) tickMs, sp);
-                        vsongs.add(new VSong(voiceElapsed, boundMs, mf,
-                                mf != null ? mf.getName() : (music != null ? music : "")));
-                        voiceElapsed += slotMs;
-                        continue;
-                    }
-                    if (sf.groupBytes <= 0) continue; // d.f 關鍵幀表葉：只作位姿參考不發送
-                    int moveMs = (int) scaleTime((long) sf.start * (long) tickMs, sp);
-                    long slotMs = scaleTime((long) (sf.start + sf.end) * (long) tickMs, sp);
-                    seq.add(new Slot(sf, slotMs, moveMs));
-                }
-            }
-        }
-        if (seq.isEmpty() && vsongs.isEmpty()) {
+        final PlaybackPlan built = buildPlan(ubx, name, ubxFile, sp);
+        final List<Slot> plan = built.slots;
+        final List<VSong> vplan = built.vsongs;
+        if (plan.isEmpty() && vplan.isEmpty()) {
             lastError = "no timed frames";
             return false;
         }
-        if (!seq.isEmpty() && (chest == null || !chest.isAvailable())) {
+        if (!plan.isEmpty() && (chest == null || !chest.isAvailable())) {
             lastError = "chest not available";
             return false;
         }
         stopReq = false;
         voiceStopReq = false;
         framesSent = 0;
-        framesTotal = seq.size();
+        framesTotal = plan.size();
         currentName = name != null ? name : "";
         lastError = "";
         voiceSong = "";
         final int gen = ++playbackGen;
-        final List<Slot> plan = seq;
-        final List<VSong> vplan = vsongs;
         final DirectChestController c = chest;
+        // Lock servo Frame 0 to beat 0 whenever a playable audio track starts at t=0.
+        boolean waitForAudioStart = !plan.isEmpty() && !vplan.isEmpty()
+                && vplan.get(0).startMs == 0L
+                && vplan.get(0).file != null && vplan.get(0).file.isFile();
+        final SyncClock sync = new SyncClock(waitForAudioStart);
+        activeSync = sync;
+        DirectChestController.claimExternalMotion(5_000L);
         if (!plan.isEmpty()) {
             final String playName = name;
             playThread = new Thread(new Runnable() {
                 @Override public void run() {
                     MotionLock.enterPlay(playName);
                     try {
-                        loop(plan, c, gen);
+                        loop(plan, built.totalServoMs, c, gen, sync);
                     } finally {
                         MotionLock.leavePlay();
                     }
@@ -282,25 +447,24 @@ public final class UbxPlayer {
         if (!vplan.isEmpty()) {
             final float vsp = sp; // 配樂與舵機用同一個快照：播音起線前改速不要聲畫分裂
             voiceThread = new Thread(new Runnable() {
-                @Override public void run() { voiceLoop(vplan, vsp, gen); }
+                @Override public void run() { voiceLoop(vplan, vsp, gen, sync); }
             }, "ubx-voice");
             voiceThread.start();
         }
-        long totalMs = 0;
-        for (Slot s : plan) totalMs += s.slotMs;
         Log.i(TAG, "play start " + currentName + " frames=" + framesTotal
-                + " vsongs=" + vplan.size() + " totalMs=" + totalMs + " speed=" + sp + "x");
+                + " vsongs=" + vplan.size() + " totalMs=" + built.totalServoMs
+                + " speed=" + sp + "x syncAudioStart=" + waitForAudioStart);
         return true;
     }
 
-    /** 變速縮放：long 核心（配樂 bound/slot 用，不鉗）；int 版加鉗 [20,30000] 保胸協議。 */
+    /** 變速縮放：long 核心（配樂 bound/slot 用，不鉗）；clamped 版加鉗 [20,30000] 保胸協議。 */
     private static long scaleTime(long ms, float sp) {
         long v = Math.round(ms / (double) sp);
         return v < 0 ? 0 : v;
     }
 
-    private static int scaleTime(int ms, float sp) {
-        long v = scaleTime((long) ms, sp);
+    static int scaleTimeClamped(long ms, float sp) {
+        long v = scaleTime(ms, sp);
         if (v < MIN_TIME_MS) v = MIN_TIME_MS;
         if (v > MAX_TIME_MS) v = MAX_TIME_MS;
         return (int) v;
@@ -311,12 +475,31 @@ public final class UbxPlayer {
         return play(ubx, name, chest, null);
     }
 
-    private void loop(List<Slot> plan, DirectChestController chest, int gen) {
-        long monoStart = System.nanoTime() / 1000000L;
-        long elapsed = 0;
+    private void loop(List<Slot> plan, long totalServoMs, DirectChestController chest, int gen, SyncClock sync) {
         try {
+            DirectChestController.claimExternalMotion(AUDIO_PREPARE_TIMEOUT_MS + 1_500L);
+            long initialStart;
+            try {
+                initialStart = sync.awaitStart(AUDIO_PREPARE_TIMEOUT_MS);
+            } catch (InterruptedException e) {
+                return;
+            }
+            if (initialStart < 0L || gen != playbackGen || stopReq || Thread.currentThread().isInterrupted()) {
+                return;
+            }
             for (Slot s : plan) {
                 if (gen != playbackGen || stopReq || Thread.currentThread().isInterrupted()) break;
+                long wait = sync.startMonoMs() + s.startMs - nowMs();
+                if (wait > 0L) {
+                    try {
+                        Thread.sleep(wait);
+                    } catch (InterruptedException e) {
+                        break;
+                    }
+                }
+                if (gen != playbackGen || stopReq || Thread.currentThread().isInterrupted()) break;
+                // Keep external motion priority claimed across the full slot duration (incl. long pose holds)
+                DirectChestController.claimExternalMotion(Math.max(s.slotMs, (long) s.moveMs) + 1_500L);
                 int[] angles = new int[20];
                 for (int i = 0; i < 20; i++) angles[i] = s.sf.angles20[i] & 0xFF;
                 try {
@@ -327,48 +510,131 @@ public final class UbxPlayer {
                 } catch (Exception e) {
                     Log.w(TAG, "send failed: " + e.getMessage());
                 }
-                elapsed += s.slotMs; // 下一槽邊界（單調，不隨發送耗時漂移）
-                long wait = monoStart + elapsed - System.nanoTime() / 1000000L;
-                if (wait > 0) {
+            }
+            // Hold until the final frame's slot completes so isPlaying() stays true through the move.
+            if (gen == playbackGen && !stopReq && !Thread.currentThread().isInterrupted()) {
+                long tailWait = sync.startMonoMs() + totalServoMs - nowMs();
+                if (tailWait > 0L) {
                     try {
-                        Thread.sleep(wait);
-                    } catch (InterruptedException e) {
-                        break;
+                        Thread.sleep(tailWait);
+                    } catch (InterruptedException ignore) {
+                        // interrupted on stop
                     }
                 }
             }
             // 自然播完不加送任何額外位姿：停在 .ubx 尾格，播什麼就是什麼
-            //（曾試過補送 HOME 收尾，真機實證反而整出十字手，故整段不要；
-            // 要回站直就手動再播一次蹲下站起 / SERVO 全組回中）。
         } finally {
+            DirectChestController.claimExternalMotion(1_500L);
             Log.i(TAG, "play end " + currentName + " sent=" + framesSent + "/" + framesTotal);
         }
     }
 
-    private void voiceLoop(List<VSong> plan, float sp, int gen) {
-        long monoStart = System.nanoTime() / 1000000L;
+    private void voiceLoop(List<VSong> plan, float sp, int gen, final SyncClock sync) {
         try {
             for (int i = 0; i < plan.size(); i++) {
                 if (gen != playbackGen || voiceStopReq || Thread.currentThread().isInterrupted()) break;
                 VSong v = plan.get(i);
-                long wait = monoStart + v.startMs - System.nanoTime() / 1000000L;
-                if (wait > 0) {
-                    try {
-                        Thread.sleep(wait);
-                    } catch (InterruptedException e) {
-                        break;
-                    }
-                }
-                if (gen != playbackGen || voiceStopReq || Thread.currentThread().isInterrupted()) break;
+                final boolean isInitialSyncSong = (i == 0 && sync.waitsForAudio());
                 long nextStart = (i + 1 < plan.size()) ? plan.get(i + 1).startMs : Long.MAX_VALUE;
-                long playUntil = Math.min(v.startMs + v.boundMs, nextStart); // 自停或被下首打斷
-                Log.i(TAG, "voice plan " + v.name + " start=" + v.startMs
-                        + " bound=" + v.boundMs + " speed=" + sp + " gen=" + gen);
+                long rawEnd = (v.boundMs == Long.MAX_VALUE) ? Long.MAX_VALUE : (v.startMs + v.boundMs);
+                long playUntil = Math.min(rawEnd, nextStart); // 自停或被下首打斷
+                boolean isLastSong = (i + 1 == plan.size());
+
                 if (v.file == null || !v.file.isFile()) {
                     Log.w(TAG, "voice missing: " + v.name);
-                } else if (sp == 1.0f) {
-                    startVoiceLocked(v, gen);
+                    if (isInitialSyncSong) sync.releaseAt(nowMs());
+                    long waitMiss = sync.startMonoMs() + v.startMs - nowMs();
+                    if (waitMiss > 0L && !sleepInterruptibly(waitMiss)) break;
+                    continue;
+                }
+
+                if (sp == 1.0f) {
+                    // For delayed cues (startMs > 0), wake up early to pre-prepare MediaPlayer so
+                    // start() fires right on the exact beat with zero prepare() lag.
+                    if (!isInitialSyncSong) {
+                        long waitPre = sync.startMonoMs() + v.startMs - VOICE_PREPREPARE_LEAD_MS - nowMs();
+                        if (waitPre > 0L && !sleepInterruptibly(waitPre)) break;
+                        if (gen != playbackGen || voiceStopReq || Thread.currentThread().isInterrupted()) break;
+                    }
+
+                    long prepStartMs = nowMs();
+                    android.media.MediaPlayer prepared = prepareMediaPlayer(v, gen);
+                    if (prepared == null) {
+                        if (isInitialSyncSong) sync.releaseAt(nowMs());
+                        continue;
+                    }
+                    if (!isInitialSyncSong) {
+                        long waitExact = sync.startMonoMs() + v.startMs - nowMs();
+                        if (waitExact > 0L && !sleepInterruptibly(waitExact)) {
+                            releaseQuietly(prepared);
+                            break;
+                        }
+                        if (gen != playbackGen || voiceStopReq || Thread.currentThread().isInterrupted()) {
+                            releaseQuietly(prepared);
+                            break;
+                        }
+                    }
+
+                    Log.i(TAG, "voice plan " + v.name + " start=" + v.startMs
+                            + " bound=" + v.boundMs + " prepMs=" + (nowMs() - prepStartMs)
+                            + " speed=" + sp + " gen=" + gen);
+
+                    int startedSid = startPreparedMediaPlayer(prepared, v, gen);
+                    if (startedSid < 0) {
+                        if (isInitialSyncSong) sync.releaseAt(nowMs());
+                        continue;
+                    }
+
+                    if (isInitialSyncSong) {
+                        long audioZeroMs = waitForMediaPlayerAudible(prepared, gen);
+                        sync.releaseAt(audioZeroMs);
+                        Log.i(TAG, "dance-music sync locked " + v.name
+                                + " totalStartupMs=" + (nowMs() - prepStartMs));
+                    }
+                    // Attach optional Equalizer AFTER releasing servo barrier so Frame 0 is never delayed.
+                    notifySessionStart(startedSid);
+
+                    // One-shot DAC sync calibration ~250 ms in: cancels any residual AudioFlinger
+                    // hardware DMA latency on all remaining beats of the dance.
+                    if (isInitialSyncSong && !voiceStopReq && gen == playbackGen) {
+                        if (!sleepInterruptibly(250L)) break;
+                        calibrateSyncFromMediaPlayer(prepared, gen, sync);
+                    }
+
+                    // Determine effective end time: match VoiceStream's 90% full-song rule on the
+                    // final track so 1x dances never clip off the last fraction of a second.
+                    long effectiveEndMs = playUntil;
+                    if (isLastSong && effectiveEndMs != Long.MAX_VALUE) {
+                        int durMs = safeDurationMs(prepared);
+                        if (durMs > 0 && v.boundMs >= (long) (durMs * FULL_SONG_MIN_RATIO)) {
+                            long naturalEnd = v.startMs + (long) durMs + 800L;
+                            if (naturalEnd > effectiveEndMs) effectiveEndMs = naturalEnd;
+                        }
+                    }
+
+                    // Wait until scheduled end or natural completion.
+                    while (gen == playbackGen && !voiceStopReq && !Thread.currentThread().isInterrupted()) {
+                        synchronized (UbxPlayer.this) {
+                            if (voicePlayer != prepared) break; // already completed or replaced
+                        }
+                        if (effectiveEndMs != Long.MAX_VALUE) {
+                            long remain = sync.startMonoMs() + effectiveEndMs - nowMs();
+                            if (remain <= 0L) break;
+                            long step = Math.min(remain, 120L);
+                            if (!sleepInterruptibly(step)) break;
+                        } else {
+                            if (!sleepInterruptibly(120L)) break;
+                        }
+                    }
+                    stopVoiceAndNotify(gen);
                 } else {
+                    if (!isInitialSyncSong) {
+                        long wait = sync.startMonoMs() + v.startMs - nowMs();
+                        if (wait > 0L && !sleepInterruptibly(wait)) break;
+                        if (gen != playbackGen || voiceStopReq || Thread.currentThread().isInterrupted()) break;
+                    }
+                    Log.i(TAG, "voice plan " + v.name + " start=" + v.startMs
+                            + " bound=" + v.boundMs + " speed=" + sp + " gen=" + gen);
                     VoiceStream vs = new VoiceStream();
                     synchronized (UbxPlayer.this) {
                         if (gen != playbackGen) break;
@@ -376,8 +642,19 @@ public final class UbxPlayer {
                         voiceSong = v.name;
                     }
                     Log.i(TAG, "voice stream " + v.name + " " + sp + "x");
+                    long streamDeadline = (playUntil == Long.MAX_VALUE)
+                            ? Long.MAX_VALUE
+                            : (isInitialSyncSong
+                                    ? (nowMs() + Math.max(0L, playUntil - v.startMs))
+                                    : (sync.startMonoMs() + playUntil));
+                    VoiceStream.StartCallback startCb = isInitialSyncSong
+                            ? new VoiceStream.StartCallback() {
+                                @Override public void onAudioReady(long audioStartMonoMs) {
+                                    sync.releaseAt(audioStartMonoMs);
+                                }
+                            } : null;
                     try {
-                        vs.play(v.file, sp, monoStart + playUntil, new VoiceStream.StopFlag() {
+                        vs.play(v.file, sp, streamDeadline, new VoiceStream.StopFlag() {
                             @Override public boolean isStopped() {
                                 return gen != playbackGen || voiceStopReq
                                         || Thread.currentThread().isInterrupted();
@@ -400,29 +677,90 @@ public final class UbxPlayer {
                                 }
                                 notifySessionEnd(sid);
                             }
-                        });
+                        }, startCb);
                     } finally {
+                        if (isInitialSyncSong && !sync.isReleased()) {
+                            sync.releaseAt(nowMs());
+                        }
                         // 只清自己那條 stream；舊線程收尾不可以停新一輪播放。
                         synchronized (UbxPlayer.this) {
                             if (curStream == vs) curStream = null;
                             if (gen == playbackGen) voiceSong = "";
                         }
                     }
-                    continue; // 流播內已處理自停/打斷，直接下首
                 }
-                long wait2 = monoStart + playUntil - System.nanoTime() / 1000000L;
-                if (wait2 > 0) {
-                    try {
-                        Thread.sleep(wait2);
-                    } catch (InterruptedException e) {
-                        break;
-                    }
-                }
-                stopVoiceAndNotify(gen);
             }
         } finally {
+            if (sync.waitsForAudio() && !sync.isReleased()) {
+                sync.releaseAt(nowMs());
+            }
             stopVoiceAndNotify(gen);
             Log.i(TAG, "voice end " + currentName);
+        }
+    }
+
+    private static boolean sleepInterruptibly(long ms) {
+        if (ms <= 0L) return true;
+        try {
+            Thread.sleep(ms);
+            return true;
+        } catch (InterruptedException e) {
+            return false;
+        }
+    }
+
+    private static void releaseQuietly(android.media.MediaPlayer mp) {
+        if (mp == null) return;
+        try { mp.release(); } catch (Exception ignore) {}
+    }
+
+    private int safeDurationMs(android.media.MediaPlayer mp) {
+        synchronized (this) {
+            if (voicePlayer != mp) return -1;
+            try { return mp.getDuration(); } catch (Exception ignore) { return -1; }
+        }
+    }
+
+    /**
+     * Polls {@code mp.getCurrentPosition()} briefly right after {@code mp.start()} so servo
+     * Frame 0 waits out AudioFlinger's initial sink open/prime latency (~40–130 ms on Android 5.1).
+     */
+    private long waitForMediaPlayerAudible(android.media.MediaPlayer mp, int gen) {
+        long startCall = nowMs();
+        int lastPos = 0;
+        while (gen == playbackGen && !voiceStopReq && !Thread.currentThread().isInterrupted()
+                && (nowMs() - startCall) < AUDIO_PIPELINE_WAIT_CAP_MS) {
+            synchronized (this) {
+                if (voicePlayer != mp) return nowMs();
+                try {
+                    lastPos = mp.getCurrentPosition();
+                } catch (Exception ignore) {
+                    return nowMs();
+                }
+            }
+            if (lastPos > 0) {
+                return nowMs() - Math.min(lastPos, 100L);
+            }
+            if (!sleepInterruptibly(4L)) return nowMs();
+        }
+        return nowMs() - Math.min(Math.max(lastPos, 0), 100L);
+    }
+
+    /** One-shot DAC clock lock ~250 ms into playback to remove any residual pipeline offset. */
+    private void calibrateSyncFromMediaPlayer(android.media.MediaPlayer mp, int gen, SyncClock sync) {
+        if (gen != playbackGen || voiceStopReq) return;
+        int pos;
+        synchronized (this) {
+            if (voicePlayer != mp) return;
+            try {
+                if (!mp.isPlaying()) return;
+                pos = mp.getCurrentPosition();
+            } catch (Exception ignore) {
+                return;
+            }
+        }
+        if (pos > 50) {
+            sync.adjustStartMonoMs(nowMs() - pos);
         }
     }
 
@@ -434,36 +772,24 @@ public final class UbxPlayer {
         notifySessionEnd(endedSid);
     }
 
-    /** 起一首（打斷上一首；prepare 同步，無 looper 要求，與 o$a 一致）。 */
-    private void startVoiceLocked(VSong v, int gen) {
-        int prevSid = 0;
-        synchronized (this) {
-            if (gen != playbackGen) return;
-            prevSid = stopVoiceLocked(gen);
-            voiceSong = "";
-        }
-        notifySessionEnd(prevSid);
+    /** Prepares a MediaPlayer on STREAM_MUSIC ahead of the start barrier so start() is instant. */
+    private android.media.MediaPlayer prepareMediaPlayer(VSong v, int gen) {
         if (v.file == null || !v.file.isFile()) {
             Log.w(TAG, "voice missing: " + v.name);
-            return;
+            return null;
         }
         android.media.MediaPlayer mp = null;
-        int startedSid = 0;
         try {
             mp = new android.media.MediaPlayer();
+            mp.setAudioStreamType(AudioManager.STREAM_MUSIC);
             mp.setDataSource(v.file.getAbsolutePath());
             final android.media.MediaPlayer self = mp;
             mp.setOnCompletionListener(new android.media.MediaPlayer.OnCompletionListener() {
                 @Override public void onCompletion(android.media.MediaPlayer mpc) {
                     int endedSid = 0;
                     synchronized (UbxPlayer.this) {
-                        // 只 release 當前仍在用那個；舊歌已被 stopVoiceLocked
-                        // release 過就不再碰（防雙 release native crash），
-                        // 已被新歌取代就不要誤殺新 player。
                         if (voicePlayer == self) {
-                            try { self.release(); } catch (Exception ignore) {
-                                // 忽略
-                            }
+                            try { self.release(); } catch (Exception ignore) {}
                             voicePlayer = null;
                             voiceSong = "";
                             endedSid = activeVoiceSessionId;
@@ -474,28 +800,46 @@ public final class UbxPlayer {
                 }
             });
             mp.prepare();
-            synchronized (this) {
-                if (gen != playbackGen || voiceStopReq) {
-                    try { mp.release(); } catch (Exception ignore) {}
-                    return;
-                }
+            if (gen != playbackGen || voiceStopReq || Thread.currentThread().isInterrupted()) {
+                releaseQuietly(mp);
+                return null;
+            }
+            return mp;
+        } catch (Exception e) {
+            Log.w(TAG, "voice prepare failed " + v.name + ": " + e.getMessage());
+            releaseQuietly(mp);
+            return null;
+        }
+    }
+
+    /** Starts an already-prepared MediaPlayer; returns audioSessionId (>=0) on success or -1 on abort/fail. */
+    private int startPreparedMediaPlayer(android.media.MediaPlayer mp, VSong v, int gen) {
+        int prevSid = 0;
+        int startedSid = -1;
+        synchronized (this) {
+            if (gen != playbackGen || voiceStopReq) {
+                releaseQuietly(mp);
+                return -1;
+            }
+            prevSid = stopVoiceLocked(gen);
+            try {
                 mp.start();
                 startedSid = mp.getAudioSessionId();
                 voicePlayer = mp;
                 activeVoiceSessionId = startedSid;
-                mp = null; // 已交接，catch 不再 release
                 voiceSong = v.name;
-            }
-            notifySessionStart(startedSid);
-            Log.i(TAG, "voice start " + v.name);
-        } catch (Exception e) {
-            Log.w(TAG, "voice failed " + v.name + ": " + e.getMessage());
-            if (mp != null) {
-                try { mp.release(); } catch (Exception ignore) {
-                    // prepare/start 炸了不 release 會漏 native mediaplayer fd
-                }
+            } catch (Exception e) {
+                Log.w(TAG, "voice start failed " + v.name + ": " + e.getMessage());
+                releaseQuietly(mp);
+                voiceSong = "";
+                startedSid = -1;
             }
         }
+        notifySessionEnd(prevSid);
+        if (startedSid >= 0) {
+            Log.i(TAG, "voice start " + v.name);
+        }
+        return startedSid;
     }
 
     private synchronized int stopVoiceLocked(int gen) {
@@ -906,6 +1250,7 @@ public final class UbxPlayer {
             gen = playbackGen;
             stopReq = true;
             voiceStopReq = true;
+            if (activeSync != null) activeSync.abort();
             // 先 abort 流（AudioTrack.write 阻塞時 interrupt 叫不醒，須 track.stop 鬆綁），再 join。
             if (playThread != null) playThread.interrupt();
             if (voiceThread != null) voiceThread.interrupt();
@@ -933,6 +1278,9 @@ public final class UbxPlayer {
         synchronized (this) {
             gen = playbackGen;
             voiceStopReq = true;
+            if (activeSync != null && !activeSync.isReleased()) {
+                activeSync.releaseAt(nowMs());
+            }
             if (voiceThread != null) voiceThread.interrupt();
             ended1 = stopVoiceLocked(gen);
             vt = voiceThread;
