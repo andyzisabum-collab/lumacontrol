@@ -32,14 +32,31 @@
     const p = phase || "IDLE";
     const en = isEn();
     if (p === "AWAKENING") return en ? "Waking up and looking around" : "剛醒來，正在看看四周";
-    if (p === "ROAMING" || p === "WALKING" || p === "EXPLORING") return en ? "Roaming & detecting walls/objects" : "正在漫遊並偵測牆壁與物品";
+    if (p === "AUTONOMOUS_LIFE" || p === "ROAMING" || p === "WALKING" || p === "EXPLORING") {
+      return en ? "Autonomous Life — exploring & glancing around" : "自主生命 — 自然漫步並環顧四周";
+    }
+    if (p === "SITTING_DOWN") return en ? "Lowering smoothly into a balanced sit" : "正平穩地坐下休息";
+    if (p === "SEATED_LIFE") return en ? "Seated — breathing & watching the room" : "正坐著輕輕呼吸並觀察四周";
+    if (p === "SEATED_WATCHING") return en ? "Seated — tracking your face & waving!" : "正坐著注視你的臉龐並揮手打招呼！";
+    if (p === "STANDING_UP") return en ? "Rising smoothly back to standing" : "正平穩地站起身來";
+    if (p === "EXAMINING_OBJECT") return en ? "Bending down to examine an object closely" : "正彎腰仔細檢視地面的物品";
+    if (p === "SEARCHING_ROOM") return en ? "Looking around for familiar people & objects" : "正流暢環顧四周尋找熟人與物體";
+    if (p === "TRACKING_FACE") {
+      const who = state && state.lastRecognizedPersonName ? state.lastRecognizedPersonName : "";
+      if (who) return en ? ("Keeping eye contact with " + who) : ("正專注注視並跟隨 " + who);
+      return en ? "Keeping eye contact & following your face" : "正保持眼神接觸並流暢跟隨你的臉";
+    }
+    if (p === "STRETCHING") return en ? "Taking a smooth stretch!" : "正在舒服地伸懶腰！";
+    if (p === "PONDERING") return en ? "Pausing thoughtfully to ponder" : "正托腮若有所思中";
+    if (p === "DELIGHTED") return en ? "Happy bounce!" : "開心地輕輕彈跳！";
+    if (p === "FALL_RECOVERING") return en ? "Yielding to Fall Recovery..." : "配合防摔起身中...";
     if (p === "THINKING") return en ? "Inspecting environment in place" : "原地仔細觀察周圍環境中";
-    if (p === "KICKING") return en ? "Kicking a floor item!" : "正在平衡踢開地面物品！";
+    if (p === "KICKING") return en ? "Kicking a floor item straight forward!" : "正在平衡向前踢開地面物品！";
     if (p === "BACKING_UP") return en ? "Stepping back gently" : "輕輕後退騰出空間";
-    if (p === "AVOIDING_WALL") return en ? "Stepping around a wall" : "繞開前方的牆壁";
+    if (p === "AVOIDING_WALL") return en ? "Stepping around an obstacle" : "繞開前方的障礙物";
     if (p === "LOOKING_UP") return en ? "Looking up to see you" : "抬頭看看你是誰";
     if (p === "INSPECTING_ITEM") return en ? "Inspecting surroundings closely" : "正仔細觀察眼前的事物";
-    if (p === "GREETING_HUMAN") return en ? "Saying hello" : "正在親切打招呼";
+    if (p === "GREETING_HUMAN") return en ? "Waving hello warmly" : "正在親切揮手打招呼";
     if (p === "REFLECTING") return en ? "Reflecting on the room" : "正在整理剛才的觀察想法";
     if (p === "FOLLOWING") return en ? "Following along with you" : "正在跟在你的身邊";
     if (p === "BORED_RESTING") return en ? "Feeling bored — crouching down to rest" : "有點無聊了，正慢慢蹲下放鬆";
@@ -53,7 +70,7 @@
     }
     if (state && state.headTiltedUp) return en ? "Looking up to see you" : "正抬頭看著你";
     if (state && state.followHuman) return en ? "Following along with you" : "正在跟在你的身邊";
-    if (state && state.roamingMode) return en ? "Roaming & detecting walls/objects" : "正在漫遊並偵測牆壁與物品";
+    if (state && state.roamingMode) return en ? "Autonomous Life — exploring & glancing around" : "自主生命 — 自然漫步並環顧四周";
     if (state && state.thinkingMode) return en ? "Inspecting environment in place" : "原地仔細觀察周圍環境中";
     if (state && state.livingIdleActive) {
       return state.consciousnessThought

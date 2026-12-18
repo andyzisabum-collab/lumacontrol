@@ -17,6 +17,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 TEST_JAVA = r"""
 import com.open.alpha2.ApiValidator;
+import com.open.alpha2.AutonomousLifeChoreographer;
 import com.open.alpha2.ConsciousnessEngine;
 import com.open.alpha2.ForwardKickPlanner;
 import com.open.alpha2.LivingIdleController;
@@ -32,9 +33,10 @@ public final class LivingEngineTest {
     public static void main(String[] args) {
         testImprovedGaitWalker();
         testForwardKickPlanner();
+        testAutonomousLifeChoreographer();
         testConsciousnessEngine();
         testLivingIdlePoseSynthesizer();
-        System.out.println("ALL LIVING ENGINE, FORWARD KICK & BIOMECHANICAL GAIT TESTS PASSED");
+        System.out.println("ALL LIVING ENGINE, AUTONOMOUS LIFE, FORWARD KICK & BIOMECHANICAL GAIT TESTS PASSED");
     }
 
     private static void verifyCycle(String label, int[][] frames, boolean isSlow, int periodMs,
@@ -754,6 +756,199 @@ public final class LivingEngineTest {
 
         System.out.println("  [OK] ForwardKickPlanner item-to-leg detection (straight + head-pan-compensated L/R/center)");
     }
+
+    private static void verifyLifeSequence(String name, int[] startPose,
+            AutonomousLifeChoreographer.Stage[] stages, boolean requireBootEnd,
+            double maxAllowedTorsoDeg, int minRequiredLegMargin) {
+        check(stages != null && stages.length > 0, name + " must have stages");
+        int[] prev = startPose.clone();
+        int minLegM = 999;
+        double minComX = 999, maxComX = -999, maxAbsComY = 0;
+        double maxAbsTorso = 0;
+        double maxVel = 0;
+        double minZ = 999;
+
+        for (int idx = 0; idx < stages.length; idx++) {
+            AutonomousLifeChoreographer.Stage st = stages[idx];
+            int[] p = st.pose;
+            check(p != null && p.length == 20, name + " stage " + st.label + " length 20");
+            check(st.moveMs >= 250 && st.pauseMs >= st.moveMs, name + " stage " + st.label + " timing");
+
+            for (int i = 0; i < 20; i++) {
+                int lo = ApiValidator.servoCalMin(i + 1);
+                int hi = ApiValidator.servoCalMax(i + 1);
+                check(p[i] >= lo && p[i] <= hi,
+                        name + " " + st.label + " axis " + (i + 1) + " OOB: " + p[i]);
+                if (i >= 6 && i <= 15) {
+                    int m = Math.min(p[i] - lo, hi - p[i]);
+                    if (m < minLegM) minLegM = m;
+                }
+                double vel = (Math.abs(p[i] - prev[i]) * 1000.0) / st.moveMs;
+                if (vel > maxVel) maxVel = vel;
+            }
+
+            // 10x sub-frame URDF balance & torso tilt check across every transition!
+            for (int sub = 0; sub <= 10; sub++) {
+                double a = sub / 10.0;
+                double[] rJ = new double[5];
+                double[] lJ = new double[5];
+                for (int j = 0; j < 5; j++) {
+                    rJ[j] = prev[6 + j] * (1.0 - a) + p[6 + j] * a;
+                    lJ[j] = prev[11 + j] * (1.0 - a) + p[11 + j] * a;
+                }
+                double[] fkR = ImprovedGaitWalker.soleFk(rJ, true);
+                double[] fkL = ImprovedGaitWalker.soleFk(lJ, false);
+                if (fkR[2] < minZ) minZ = fkR[2];
+                check(Math.abs(fkR[2] - fkL[2]) <= 0.008,
+                        name + " " + st.label + " L/R sole height mismatch: " + Math.abs(fkR[2] - fkL[2]));
+
+                double[] cR = ImprovedGaitWalker.soleComInGround(rJ, true, 0.0, 0.14);
+                double[] cL = ImprovedGaitWalker.soleComInGround(lJ, false, 0.0, 0.14);
+                double comX = 0.5 * (cR[0] + cL[0]) * 1000.0;
+                double comY = 0.5 * (cR[1] + cL[1]) * 1000.0;
+                if (comX < minComX) minComX = comX;
+                if (comX > maxComX) maxComX = comX;
+                if (Math.abs(comY) > maxAbsComY) maxAbsComY = Math.abs(comY);
+
+                double tf = ImprovedGaitWalker.torsoForwardPitchDeg(rJ, true);
+                if (Math.abs(tf) > maxAbsTorso) maxAbsTorso = Math.abs(tf);
+            }
+            prev = p;
+        }
+
+        // Strict hardware safety assertions:
+        check(minLegM >= minRequiredLegMargin,
+                name + " leg calibration margin too tight: " + minLegM + " (< " + minRequiredLegMargin + ")");
+        check(minComX >= 4.0 && maxComX <= 36.0,
+                name + " static COMx out of safe sole center (+4..+36mm): " + minComX + ".." + maxComX);
+        check(maxAbsComY <= 18.0,
+                name + " lateral COMy too large: " + maxAbsComY + "mm");
+        // CRITICAL: Torso tilt MUST stay well below FallRecoveryDetector's 55 deg threshold!
+        check(maxAbsTorso <= maxAllowedTorsoDeg && maxAbsTorso <= 22.0,
+                name + " torso tilt too large (risks FallRecovery interference): " + maxAbsTorso + " deg");
+        check(maxVel <= 180.0,
+                name + " servo angular velocity too fast: " + maxVel + " deg/s");
+
+        if (requireBootEnd) {
+            int[] last = stages[stages.length - 1].pose;
+            for (int i = 6; i <= 15; i++) {
+                check(last[i] == ImprovedGaitWalker.BOOT_POSE[i],
+                        name + " must return legs cleanly to BOOT_POSE at axis " + (i + 1));
+            }
+        }
+        System.out.println(String.format(
+                "  [OK] Life %-14s (%d stages): legM>=%ddeg, COMx=+%.1f..+%.1fmm, |COMy|<=%.1fmm, |torso|<=%.1fdeg, maxVel=%.0fdeg/s",
+                name, stages.length, minLegM, minComX, maxComX, maxAbsComY, maxAbsTorso, maxVel));
+    }
+
+    private static void testAutonomousLifeChoreographer() {
+        int[] boot = ImprovedGaitWalker.BOOT_POSE;
+        // 1) Verify Sit Down -> Seated Life (25s with face-following & seated wave) -> Stand Up!
+        AutonomousLifeChoreographer.Stage[] sitDown = AutonomousLifeChoreographer.buildSitDownStages(120, 114);
+        verifyLifeSequence("SitDown", boot, sitDown, false, 10.0, 12);
+        int[] seatedStart = sitDown[sitDown.length - 1].pose;
+
+        // Verify SeatedLifeSynthesizer over 65 frames (~25s): breathing, glancing, face-lock, seated wave!
+        AutonomousLifeChoreographer.SeatedLifeSynthesizer synth =
+                new AutonomousLifeChoreographer.SeatedLifeSynthesizer(42L);
+        synth.reset(120, 114);
+        int[] prevSeated = seatedStart.clone();
+        int minSeatedLegM = 999;
+        double maxSeatedTorso = 0;
+        int minSeatedPan = 999, maxSeatedPan = -999;
+        int maxSeatedWaveArmDelta = 0;
+        long tMs = 10_000L;
+        for (int step = 0; step < 65; step++) {
+            tMs += 380L;
+            boolean faceOn = (step >= 20 && step <= 38);
+            if (step == 22) synth.triggerSeatedWave();
+            float fx = faceOn ? (0.30f + 0.02f * (step - 20)) : -1f;
+            float fy = faceOn ? 0.36f : -1f;
+            int[] sp = synth.nextPose(tMs, 0.38, faceOn, fx, fy);
+            for (int i = 0; i < 20; i++) {
+                int lo = ApiValidator.servoCalMin(i + 1);
+                int hi = ApiValidator.servoCalMax(i + 1);
+                check(sp[i] >= lo && sp[i] <= hi, "SeatedLife OOB axis " + (i + 1));
+                if (i >= 6 && i <= 15) {
+                    int m = Math.min(sp[i] - lo, hi - sp[i]);
+                    if (m < minSeatedLegM) minSeatedLegM = m;
+                }
+                if (i >= 6 && i <= 15) {
+                    check(Math.abs(sp[i] - prevSeated[i]) <= 6, "SeatedLife leg slew too fast");
+                }
+            }
+            if (sp[18] < minSeatedPan) minSeatedPan = sp[18];
+            if (sp[18] > maxSeatedPan) maxSeatedPan = sp[18];
+            int armLift = Math.abs(sp[0] - seatedStart[0]);
+            if (armLift > maxSeatedWaveArmDelta) maxSeatedWaveArmDelta = armLift;
+            double[] rJ = {sp[6], sp[7], sp[8], sp[9], sp[10]};
+            double[] lJ = {sp[11], sp[12], sp[13], sp[14], sp[15]};
+            double[] cR = ImprovedGaitWalker.soleComInGround(rJ, true, 0.0, 0.14);
+            double[] cL = ImprovedGaitWalker.soleComInGround(lJ, false, 0.0, 0.14);
+            double comX = 0.5 * (cR[0] + cL[0]) * 1000.0;
+            check(comX >= 10.0 && comX <= 34.0, "SeatedLife COMx out of balance: " + comX);
+            double tf = Math.abs(ImprovedGaitWalker.torsoForwardPitchDeg(rJ, true));
+            if (tf > maxSeatedTorso) maxSeatedTorso = tf;
+            prevSeated = sp;
+        }
+        check(minSeatedLegM >= 10, "SeatedLife leg margin >= 10, got " + minSeatedLegM);
+        check(maxSeatedTorso <= 10.0, "SeatedLife torso tilt must stay <= 10 deg, got " + maxSeatedTorso);
+        check(maxSeatedPan - minSeatedPan >= 12, "SeatedLife must actively look around & track face");
+        check(maxSeatedWaveArmDelta >= 25, "SeatedLife seated wave must clearly raise right arm");
+        System.out.println(String.format(
+                "  [OK] Life SeatedSynth   (65 ticks): legM>=%ddeg, |torso|<=%.1fdeg, pan=%d..%d, waveLift=%ddeg",
+                minSeatedLegM, maxSeatedTorso, minSeatedPan, maxSeatedPan, maxSeatedWaveArmDelta));
+
+        AutonomousLifeChoreographer.Stage[] standUp =
+                AutonomousLifeChoreographer.buildStandUpFromSitStages(synth.currentPan(), synth.currentTilt());
+        verifyLifeSequence("StandUp", prevSeated, standUp, true, 10.0, 12);
+
+        // 2) Verify Bend Down to Examine, Morning Stretch, Thoughtful Ponder, Delight Bounce & Warm Wave!
+        verifyLifeSequence("BendExamine", boot, AutonomousLifeChoreographer.buildBendExamineStages(126), true, 16.0, 12);
+        verifyLifeSequence("Stretch", boot, AutonomousLifeChoreographer.buildStretchStages(), true, 10.0, 14);
+        verifyLifeSequence("PonderL", boot, AutonomousLifeChoreographer.buildPonderStages(true), true, 10.0, 14);
+        verifyLifeSequence("PonderR", boot, AutonomousLifeChoreographer.buildPonderStages(false), true, 10.0, 14);
+        verifyLifeSequence("DelightBounce", boot, AutonomousLifeChoreographer.buildDelightBounceStages(118), true, 10.0, 14);
+        verifyLifeSequence("WarmWave", boot, AutonomousLifeChoreographer.buildWarmWaveStages(132, 112), true, 10.0, 14);
+
+        // 3) Verify LifeDecisionEngine human priorities (face > legs > examine/kick > wall > sit/scan/stretch/ponder)
+        AutonomousLifeChoreographer.SensoryInput in = new AutonomousLifeChoreographer.SensoryInput();
+        in.faceVisible = true;
+        in.timeSinceLastGreetMs = 15_000L;
+        check(AutonomousLifeChoreographer.LifeDecisionEngine.choose(in)
+                == AutonomousLifeChoreographer.LifeAction.TRACK_AND_GREET_FACE,
+                "Visible face must trigger TRACK_AND_GREET_FACE");
+
+        in.faceVisible = false;
+        in.kickableItemVisible = true;
+        in.kickObjectsEnabled = true;
+        in.timeSinceLastExamineMs = 20_000L;
+        check(AutonomousLifeChoreographer.LifeDecisionEngine.choose(in)
+                == AutonomousLifeChoreographer.LifeAction.EXAMINE_THEN_KICK_ITEM,
+                "Floor item should trigger EXAMINE_THEN_KICK_ITEM first");
+
+        in.kickableItemVisible = false;
+        in.walkBurstMs = 16_000L;
+        in.timeSinceLastSitMs = 50_000L;
+        in.energy = 0.40f;
+        check(AutonomousLifeChoreographer.LifeDecisionEngine.choose(in)
+                == AutonomousLifeChoreographer.LifeAction.SIT_DOWN_TO_REST,
+                "Low energy after walk burst must trigger SIT_DOWN_TO_REST");
+
+        in.isSeated = true;
+        in.seatedDurationMs = 4_000L;
+        in.knownPersonVisible = false;
+        check(AutonomousLifeChoreographer.LifeDecisionEngine.choose(in)
+                == AutonomousLifeChoreographer.LifeAction.SEATED_STAY_ALIVE,
+                "Freshly seated robot should stay alive seated");
+
+        in.seatedDurationMs = 6_000L;
+        in.knownPersonVisible = true;
+        check(AutonomousLifeChoreographer.LifeDecisionEngine.choose(in)
+                == AutonomousLifeChoreographer.LifeAction.STAND_UP_FROM_SIT,
+                "Known person spotted while seated should prompt STAND_UP_FROM_SIT");
+        System.out.println("  [OK] LifeDecisionEngine priority transitions (face, examine->kick, sit->rest->stand)");
+    }
 }
 """
 
@@ -857,6 +1052,7 @@ def main() -> int:
             sdk_hw / "ubx" / "ImprovedGaitWalker.java",
             app_pkg / "ApiValidator.java",
             app_pkg / "ForwardKickPlanner.java",
+            app_pkg / "AutonomousLifeChoreographer.java",
             app_pkg / "ConsciousnessEngine.java",
             app_pkg / "LivingIdleController.java",
         ]

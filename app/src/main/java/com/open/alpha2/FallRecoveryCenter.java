@@ -144,6 +144,12 @@ public final class FallRecoveryCenter implements FallMonitor {
     /** 行路跟臨時要求開住的計數（acquire／release）；sessionEnabled＝這個開關係因為行路跟先開。 */
     private int sessionHolds;
     private boolean sessionEnabled;
+    /**
+     * Auto-expiring lease while Autonomous Life performs an intentional vertical crouch/sit/bend
+     * (torso <= 15 deg): suppresses transient downward-acceleration freefall false alarms without
+     * ever disarming real fall detection (>= 55 deg) or self stand-up!
+     */
+    private volatile long intentionalPostureUntilMs = 0L;
 
     public FallRecoveryCenter(Context context, DeviceStatus deviceStatus, UbxPlayer ubxPlayer,
                               ActionDirect actionDirect, PolicyCenter policyCenter, UbxApi ubxApi) {
@@ -257,6 +263,28 @@ public final class FallRecoveryCenter implements FallMonitor {
             q.put("on", on ? "true" : "false");
             deviceStatus.accelerometerSet(q);
         }
+    }
+
+    /**
+     * Marks an intentional low/seated/bending posture (e.g. Autonomous Life sit-down or examine)
+     * with a 45s auto-expiring lease so brief vertical deceleration never false-triggers early
+     * freefall slackening, while keeping real tilt fall recovery (>= 55 deg) 100% armed.
+     */
+    public void setIntentionalPostureGuard(boolean active) {
+        intentionalPostureUntilMs = active ? (SystemClock.elapsedRealtime() + 45_000L) : 0L;
+    }
+
+    private boolean isIntentionalPostureGuarded(long nowMs) {
+        long until = intentionalPostureUntilMs;
+        return until > 0L && nowMs < until;
+    }
+
+    /** Returns true while a fall, early-relax episode, or automatic/manual get-up is in progress. */
+    public boolean isFallOrRecoveryActive() {
+        FallRecoveryDetector.State st = detector.state();
+        return fallEpisode || manualRecovery || relaxed
+                || st == FallRecoveryDetector.State.FALLEN
+                || st == FallRecoveryDetector.State.RECOVERING;
     }
 
     /** Result of {@link #powerBackOnWithOrientationCheck()}. */
@@ -874,9 +902,13 @@ public final class FallRecoveryCenter implements FallMonitor {
                 }
                 // 早期放鬆：detector 還 ARMED（站直武裝過、沒有起身／policy／豁免動作）才會試。
                 // 兩個條件任何一個撐夠時間就卸力：絕對傾角、失重。
+                // Intentional sit/bend guard keeps tilt protection active (>= 65 deg) while suppressing
+                // transient vertical deceleration freefall false alarms during controlled crouching.
                 if (ds == FallRecoveryDetector.State.ARMED && !relaxed) {
-                    boolean byTilt = !Double.isNaN(fastTilt) && fastTilt >= EARLY_RELAX_TILT_DEG;
-                    boolean byFree = !Double.isNaN(fastMag) && fastMag < EARLY_FREEFALL_MS2;
+                    boolean postureGuarded = isIntentionalPostureGuarded(now);
+                    double effEarlyTiltDeg = postureGuarded ? Math.max(EARLY_RELAX_TILT_DEG, 65.0) : EARLY_RELAX_TILT_DEG;
+                    boolean byTilt = !Double.isNaN(fastTilt) && fastTilt >= effEarlyTiltDeg;
+                    boolean byFree = !postureGuarded && !Double.isNaN(fastMag) && fastMag < EARLY_FREEFALL_MS2;
                     earlyTiltSinceMs = byTilt ? (earlyTiltSinceMs < 0 ? now : earlyTiltSinceMs) : -1;
                     earlyFreefallSinceMs = byFree ? (earlyFreefallSinceMs < 0 ? now : earlyFreefallSinceMs) : -1;
                     String why = null;
