@@ -1200,6 +1200,22 @@ public final class LivingEngineTest {
             check(!wrong.found, col.id + " ball must not falsely trigger " + other.id);
         }
 
+        // 1b) Neon/hot pink ball matching user's real photo (H~340 deg, S~0.86, V~1.0) MUST be detected!
+        {
+            int[] neonPx = new int[w * h];
+            Arrays.fill(neonPx, 0xFF665D51); // Photo 1 beige tile floor
+            for (int y = 0; y < h; y++) {
+                for (int x = 0; x < w; x++) {
+                    int dx = x - 80, dy = y - 62;
+                    if (dx * dx + dy * dy <= 10 * 10) neonPx[y * w + x] = 0xFFFF246E;
+                }
+            }
+            SoccerBallLogic.BallDetection neonDet = SoccerBallLogic.detectBall(
+                    neonPx, w, h, SoccerBallLogic.BallColor.PINK, -1f, -1f, false, mask, scratch);
+            check(neonDet.found && neonDet.pixels >= 250,
+                    "Must reliably detect bright neon-pink ball (H~340 deg), got found=" + neonDet.found + " px=" + neonDet.pixels);
+        }
+
         // 2) Reject giant wall/floor blob (>55% area) and thin horizontal line artifact
         int[] giantBlue = new int[w * h];
         Arrays.fill(giantBlue, 0xFF2266EE);
@@ -1214,7 +1230,7 @@ public final class LivingEngineTest {
         check(!SoccerBallLogic.detectBall(thinStripe, w, h, SoccerBallLogic.BallColor.RED,
                 -1f, -1f, false, mask, scratch).found, "Thin non-ball stripe must be rejected");
 
-        // 3) Autonomous search -> stop/steer -> chase -> left/right kick state machine
+        // 3) Upright state machine: search -> steer -> chase -> BEND_CHECK_FEET (NEVER blind upright kick!)
         check(SoccerBallLogic.decideAction(SoccerBallLogic.BallDetection.none(), 90, true, true)
                 == SoccerBallLogic.SoccerAction.SEARCH_TURN_LEFT, "Unseen ball + lastSeenLeft -> SEARCH_TURN_LEFT");
         check(SoccerBallLogic.decideAction(SoccerBallLogic.BallDetection.none(), 90, false, true)
@@ -1235,50 +1251,142 @@ public final class LivingEngineTest {
         check(SoccerBallLogic.SOCCER_LOOK_DOWN_TILT == 155,
                 "Soccer must lock head tilt ALL THE WAY DOWN (155 deg), got " + SoccerBallLogic.SOCCER_LOOK_DOWN_TILT);
 
-        // Ball ~1 foot away (mid-lower frame, large blob, sonar=28cm) MUST chase closer — NEVER false-kick empty air!
-        SoccerBallLogic.BallDetection oneFootAway = new SoccerBallLogic.BallDetection(true, 0.50f, 0.70f, 0.22f, 0.22f, 0.85f, 0.12f, 2300);
-        check(SoccerBallLogic.decideAction(oneFootAway, 28, true, true)
-                == SoccerBallLogic.SoccerAction.CHASE_FORWARD,
-                "Ball 1 foot away MUST chase closer (NOT kick empty air!)");
+        // Ball mid-distance (fy=0.65, bottomY=0.78) still chases forward smoothly
+        SoccerBallLogic.BallDetection midAhead = new SoccerBallLogic.BallDetection(true, 0.50f, 0.65f, 0.16f, 0.16f, 0.78f, 0.04f, 750);
+        check(SoccerBallLogic.decideAction(midAhead, 40, true, true)
+                == SoccerBallLogic.SoccerAction.CHASE_FORWARD, "Mid-range ball chases forward");
 
-        // Ball right at robot's toes (bottom edge of 155-deg downward camera) -> KICK with matching leg!
-        SoccerBallLogic.BallDetection closeLeft = new SoccerBallLogic.BallDetection(true, 0.34f, 0.84f, 0.20f, 0.22f, 0.96f, 0.09f, 1720);
-        check(SoccerBallLogic.decideAction(closeLeft, 12, true, false)
-                == SoccerBallLogic.SoccerAction.KICK_LEFT, "Ball at left toes -> KICK_LEFT");
+        // Ball entering bottom of upright camera MUST trigger BEND_CHECK_FEET (NEVER blind upright kick!)
+        SoccerBallLogic.BallDetection closeApproach = new SoccerBallLogic.BallDetection(true, 0.48f, 0.84f, 0.20f, 0.22f, 0.96f, 0.09f, 1720);
+        check(SoccerBallLogic.decideAction(closeApproach, 14, true, false)
+                == SoccerBallLogic.SoccerAction.BEND_CHECK_FEET,
+                "Upright close ball MUST bend down deeply to verify white feet distance — NEVER blind kick!");
 
-        SoccerBallLogic.BallDetection closeRight = new SoccerBallLogic.BallDetection(true, 0.66f, 0.84f, 0.20f, 0.22f, 0.96f, 0.09f, 1720);
-        check(SoccerBallLogic.decideAction(closeRight, 12, false, true)
-                == SoccerBallLogic.SoccerAction.KICK_RIGHT, "Ball at right toes -> KICK_RIGHT");
+        // 4) White rounded-rectangle feet detector + centimeter kick-range gating (Photo 1 tile & Photo 2 cardboard!)
+        boolean[] feetMask = new boolean[w * h];
+        int[][] floorPresets = {
+                { 0xFF665D51, 0xFFB5A996 }, // Photo 1 beige tile floor + warm white feet
+                { 0xFFB08454, 0xFFDFD5C5 }, // Photo 2 cardboard floor + warm white feet
+        };
+        for (int fi = 0; fi < floorPresets.length; fi++) {
+            int floorRgb = floorPresets[fi][0];
+            int footRgb = floorPresets[fi][1];
 
-        SoccerBallLogic.BallDetection closeCenter = new SoccerBallLogic.BallDetection(true, 0.50f, 0.85f, 0.20f, 0.22f, 0.97f, 0.095f, 1820);
-        check(SoccerBallLogic.decideAction(closeCenter, 11, true, true)
-                == SoccerBallLogic.SoccerAction.KICK_LEFT, "Dead-center ball at toes honors preferLeftOnCenter=true");
-        check(SoccerBallLogic.decideAction(closeCenter, 11, true, false)
-                == SoccerBallLogic.SoccerAction.KICK_RIGHT, "Dead-center ball at toes honors preferLeftOnCenter=false");
+            // Scenario A: Pink ball 15 cm ahead of white toes (like Photo 1!) -> MUST NOT KICK, MUST CHASE_FORWARD!
+            int[] frame15cm = new int[w * h];
+            Arrays.fill(frame15cm, floorRgb);
+            // Draw two white rounded-rectangle feet at bottom: left x=36..62 (w=26px ~ 6.5cm -> 4.0 px/cm),
+            // right x=98..124 (center spacing 62px -> ~4.6 px/cm avg ~4.3 px/cm), y=92..119 (toeLineY=92/120=0.767)
+            for (int y = 92; y < h; y++) {
+                for (int x = 36; x < 62; x++) frame15cm[y * w + x] = footRgb;
+                for (int x = 98; x < 124; x++) frame15cm[y * w + x] = footRgb;
+            }
+            // Ball 15 cm ahead -> ~65 px above toeLineY (y=92 - 65 = 27 -> ball bottom at y=27, center at y=19, rad=8)
+            for (int y = 0; y < h; y++) {
+                for (int x = 0; x < w; x++) {
+                    int dx = x - 80, dy = y - 19;
+                    if (dx * dx + dy * dy <= 8 * 8) frame15cm[y * w + x] = 0xFFFF246E;
+                }
+            }
+            SoccerBallLogic.BallDetection det15 = SoccerBallLogic.detectBall(
+                    frame15cm, w, h, SoccerBallLogic.BallColor.PINK, -1f, -1f, false, mask, scratch);
+            SoccerBallLogic.FeetDetection feet15 = SoccerBallLogic.detectWhiteFeet(
+                    frame15cm, w, h, mask, feetMask, scratch);
+            check(det15.found, "Floor " + fi + " must detect pink ball at 15 cm");
+            check(feet15.foundLeft && feet15.foundRight,
+                    "Floor " + fi + " must detect BOTH white rounded-rectangle feet!");
+            check(Math.abs(feet15.toeLineY - (92f / h)) < 0.03f,
+                    "Floor " + fi + " toeLineY mismatch: " + feet15.toeLineY);
 
-        // 4) Bent-down foot-check decision logic (when chased ball dropped out of upright FOV)
+            SoccerBallLogic.BentDownDecision dec15 = SoccerBallLogic.decideBentDownAction(
+                    det15, feet15, 120, w, h, true);
+            check(dec15.action == SoccerBallLogic.SoccerAction.CHASE_FORWARD,
+                    "Ball 15 cm from white feet MUST NOT kick empty air! Got " + dec15.action + " gap=" + dec15.gapCm);
+            check(dec15.usedWhiteFeet && dec15.gapCm > 10.0f && dec15.gapCm < 22.0f,
+                    "Expected ~13..18 cm gap for 15 cm test, got " + dec15.gapCm);
+            long walkMs15 = SoccerBallLogic.computeCloseInWalkMs(dec15.gapCm);
+            check(walkMs15 >= 1100L && walkMs15 <= 1850L,
+                    "Close-in walk duration for ~15 cm should be 1100..1850 ms, got " + walkMs15);
+
+            // Scenario B: Pink ball 3 cm right in front of LEFT white foot -> MUST KICK_LEFT!
+            int[] frame3cmL = new int[w * h];
+            Arrays.fill(frame3cmL, floorRgb);
+            for (int y = 92; y < h; y++) {
+                for (int x = 36; x < 62; x++) frame3cmL[y * w + x] = footRgb;
+                for (int x = 98; x < 124; x++) frame3cmL[y * w + x] = footRgb;
+            }
+            // Ball bottom at y=80 (~12 px = ~2.7 cm in front of left toes at y=92), x=50 (aligned with left foot!)
+            for (int y = 0; y < h; y++) {
+                for (int x = 0; x < w; x++) {
+                    int dx = x - 50, dy = y - 70;
+                    if (dx * dx + dy * dy <= 10 * 10) frame3cmL[y * w + x] = 0xFFFF246E;
+                }
+            }
+            SoccerBallLogic.BallDetection det3L = SoccerBallLogic.detectBall(
+                    frame3cmL, w, h, SoccerBallLogic.BallColor.PINK, -1f, -1f, false, mask, scratch);
+            SoccerBallLogic.FeetDetection feet3L = SoccerBallLogic.detectWhiteFeet(
+                    frame3cmL, w, h, mask, feetMask, scratch);
+            SoccerBallLogic.BentDownDecision dec3L = SoccerBallLogic.decideBentDownAction(
+                    det3L, feet3L, 120, w, h, false);
+            check(dec3L.action == SoccerBallLogic.SoccerAction.KICK_LEFT,
+                    "Ball 3 cm in front of LEFT white foot MUST KICK_LEFT! Got " + dec3L.action + " gap=" + dec3L.gapCm);
+            check(dec3L.usedWhiteFeet && dec3L.gapCm <= SoccerBallLogic.MAX_KICK_GAP_CM,
+                    "3 cm ball must satisfy gapCm <= MAX_KICK_GAP_CM, got " + dec3L.gapCm);
+
+            // Scenario C: Pink ball 3 cm right in front of RIGHT white foot -> MUST KICK_RIGHT!
+            int[] frame3cmR = new int[w * h];
+            Arrays.fill(frame3cmR, floorRgb);
+            for (int y = 92; y < h; y++) {
+                for (int x = 36; x < 62; x++) frame3cmR[y * w + x] = footRgb;
+                for (int x = 98; x < 124; x++) frame3cmR[y * w + x] = footRgb;
+            }
+            for (int y = 0; y < h; y++) {
+                for (int x = 0; x < w; x++) {
+                    int dx = x - 110, dy = y - 70;
+                    if (dx * dx + dy * dy <= 10 * 10) frame3cmR[y * w + x] = 0xFFFF246E;
+                }
+            }
+            SoccerBallLogic.BallDetection det3R = SoccerBallLogic.detectBall(
+                    frame3cmR, w, h, SoccerBallLogic.BallColor.PINK, -1f, -1f, false, mask, scratch);
+            SoccerBallLogic.FeetDetection feet3R = SoccerBallLogic.detectWhiteFeet(
+                    frame3cmR, w, h, mask, feetMask, scratch);
+            SoccerBallLogic.BentDownDecision dec3R = SoccerBallLogic.decideBentDownAction(
+                    det3R, feet3R, 120, w, h, true);
+            check(dec3R.action == SoccerBallLogic.SoccerAction.KICK_RIGHT,
+                    "Ball 3 cm in front of RIGHT white foot MUST KICK_RIGHT! Got " + dec3R.action + " gap=" + dec3R.gapCm);
+        }
+
+        // Fallback bent-down checks (when standing on pure white floor where feet blend in)
         check(SoccerBallLogic.decideBentDownAction(SoccerBallLogic.BallDetection.none(), 120, true) == null,
                 "Bent-down miss must return null");
-        SoccerBallLogic.BallDetection bentFeetLeft = new SoccerBallLogic.BallDetection(true, 0.35f, 0.60f, 0.22f, 0.22f, 0.72f, 0.08f, 1500);
+        SoccerBallLogic.BallDetection bentFeetLeft = new SoccerBallLogic.BallDetection(true, 0.35f, 0.65f, 0.22f, 0.22f, 0.76f, 0.08f, 1500);
         check(SoccerBallLogic.decideBentDownAction(bentFeetLeft, 120, false) == SoccerBallLogic.SoccerAction.KICK_LEFT,
-                "Bent-down ball at left foot -> KICK_LEFT");
-        SoccerBallLogic.BallDetection bentFeetRight = new SoccerBallLogic.BallDetection(true, 0.65f, 0.60f, 0.22f, 0.22f, 0.72f, 0.08f, 1500);
+                "Fallback bent-down ball ~4cm from left foot -> KICK_LEFT");
+        SoccerBallLogic.BallDetection bentFeetRight = new SoccerBallLogic.BallDetection(true, 0.65f, 0.65f, 0.22f, 0.22f, 0.76f, 0.08f, 1500);
         check(SoccerBallLogic.decideBentDownAction(bentFeetRight, 120, true) == SoccerBallLogic.SoccerAction.KICK_RIGHT,
-                "Bent-down ball at right foot -> KICK_RIGHT");
+                "Fallback bent-down ball ~4cm from right foot -> KICK_RIGHT");
         SoccerBallLogic.BallDetection bentAhead = new SoccerBallLogic.BallDetection(true, 0.50f, 0.28f, 0.14f, 0.14f, 0.38f, 0.03f, 560);
         check(SoccerBallLogic.decideBentDownAction(bentAhead, 120, true) == SoccerBallLogic.SoccerAction.CHASE_FORWARD,
-                "Bent-down ball still ahead in upper floor view -> CHASE_FORWARD");
-        SoccerBallLogic.BallDetection bentFarSide = new SoccerBallLogic.BallDetection(true, 0.15f, 0.62f, 0.18f, 0.18f, 0.74f, 0.05f, 950);
+                "Fallback bent-down ball >15cm ahead -> CHASE_FORWARD");
+        SoccerBallLogic.BallDetection bentFarSide = new SoccerBallLogic.BallDetection(true, 0.15f, 0.66f, 0.18f, 0.18f, 0.76f, 0.05f, 950);
         check(SoccerBallLogic.decideBentDownAction(bentFarSide, 100, true) == SoccerBallLogic.SoccerAction.STEER_LEFT,
-                "Bent-down ball far left of feet -> STEER_LEFT");
+                "Fallback bent-down ball far left of feet -> STEER_LEFT");
 
-        // Verify Soccer bend-down poses stay within calibration limits & keep tilt at 155 deg
+        // Verify deep +40 deg Soccer bend-down poses stay within calibration limits, hold tilt=155, & use deep bend!
         for (int s = 0; s <= 2; s++) {
             int[] bp = AutonomousLifeChoreographer.buildSoccerFootBendPose(s, s == 1 ? 100 : 120);
             check(bp.length == 20 && bp[19] == 155, "Soccer bend pose " + s + " must hold tilt=155");
             for (int a = 0; a < 20; a++) {
                 check(bp[a] >= ApiValidator.servoCalMin(a + 1) && bp[a] <= ApiValidator.servoCalMax(a + 1),
                         "Soccer bend pose " + s + " axis #" + (a + 1) + " OOB: " + bp[a]);
+            }
+            if (s == 1) {
+                check(bp[7] == 22 && bp[8] == 182 && bp[9] == 90,
+                        "Deep soccer bend stage 1 must use URDF-verified +40 deg right leg (22,182,90)");
+                check(bp[12] == 218 && bp[13] == 58 && bp[14] == 150,
+                        "Deep soccer bend stage 1 must use URDF-verified +40 deg left leg (218,58,150)");
+                check(bp[0] >= 195 && bp[3] <= 45,
+                        "Deep soccer bend stage 1 must pull both arms back as counterweight!");
             }
         }
 
@@ -1290,7 +1398,7 @@ public final class LivingEngineTest {
         check(SoccerBallLogic.resolveFastStatic("cycle", true, 0.35f, 0.015f), "Cycle uses fast static when ball is far");
         check(!SoccerBallLogic.resolveFastStatic("cycle", true, 0.70f, 0.060f), "Cycle switches to slow accel when closing in on ball");
 
-        System.out.println("  [OK] SoccerBallLogic: 155-deg look-down, no 1ft false-kicks, toe-range L+R kicks, bent-down foot re-acquisition & isolated gait");
+        System.out.println("  [OK] SoccerBallLogic: neon-pink HSV, deep +40deg bend, white-feet cm ruler, zero blind kicks & isolated gait");
     }
 
     private static void testHeadLedPatterns() {

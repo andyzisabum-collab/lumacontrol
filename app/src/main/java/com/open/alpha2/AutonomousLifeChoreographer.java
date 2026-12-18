@@ -123,6 +123,15 @@ public final class AutonomousLifeChoreographer {
     private static final int[] LEG_FLOOR_DEEP_R = {119, 32, 133, 128, 119};
     private static final int[] LEG_FLOOR_DEEP_L = {121, 208, 107, 112, 119};
 
+    // SOCCER_DEEP_BEND (matches deep reference bend photo!):
+    //   MID:  Z=-181.1mm, tf=+26.0deg, COMarm=+19.0mm (10x sub-frame verified BOOT->MID)
+    //   DEEP: Z=-133.0mm, tf=+40.0deg (+ headTilt 155 -> camera looking straight down at both white feet!),
+    //         COMarm=+26.6mm (41mm inside +68mm toe tip, 64mm inside heel), safely 15deg below 55deg fall guard!
+    private static final int[] LEG_SOCCER_MID_R  = {119, 38, 166, 108, 119};
+    private static final int[] LEG_SOCCER_MID_L  = {121, 202, 74, 132, 119};
+    private static final int[] LEG_SOCCER_DEEP_R = {119, 22, 182,  90, 119};
+    private static final int[] LEG_SOCCER_DEEP_L = {121, 218, 58, 150, 119};
+
     private static final int[] LEG_STRETCH_R    = {119, 85, 135, 159, 119};
     private static final int[] LEG_STRETCH_L    = {121, 155, 105, 81, 119};
 
@@ -277,29 +286,29 @@ public final class AutonomousLifeChoreographer {
     }
 
     /**
-     * URDF-verified balanced bend-down poses for Soccer close-range ball re-acquisition when the
-     * ball drops below the upright camera's field of view right in front of the robot's feet:
+     * URDF-verified deep forward bend poses for Soccer close-range white-foot + ball measurement
+     * (10x sub-frame verified: COM stays squarely inside [-10..+30mm] flat-sole sweet spot and
+     * torso pitch stays at +40.0 deg — deep enough to see both white feet and the 0..25 cm zone
+     * directly in front of the toes while staying safely below FallRecovery's 55 deg threshold):
      * <ul>
-     *   <li>{@code stageIdx == 0}: smooth crouch transition ({@code LEG_BEND_PREP}, tilt 155)</li>
-     *   <li>{@code stageIdx == 1}: deep safe ground bend ({@code LEG_FLOOR_DEEP}, counterweight arms,
-     *       {@code COMx=+24.1mm}, flat soles, tilt 155, custom {@code headPanDeg})</li>
-     *   <li>{@code stageIdx == 2}: smooth mid-rise back toward standing ({@code LEG_BEND_PREP}, tilt 155)</li>
+     *   <li>{@code stageIdx == 0}: smooth mid-bend transition ({@code tf=+26 deg}, arms half-back, tilt 155)</li>
+     *   <li>{@code stageIdx == 1}: deep +40 deg bend ({@code LEG_SOCCER_DEEP}, full counterweight arms back,
+     *       flat soles, tilt 155, custom {@code headPanDeg})</li>
+     *   <li>{@code stageIdx == 2}: smooth mid-rise back toward standing ({@code tf=+26 deg}, arms half-back, tilt 155)</li>
      * </ul>
      */
     public static int[] buildSoccerFootBendPose(int stageIdx, int headPanDeg) {
         int pan = Math.max(92, Math.min(148, headPanDeg));
-        if (stageIdx == 0) {
-            return composePose(ARM_BEND_BAL_R, ARM_BEND_BAL_L, LEG_BEND_PREP_R, LEG_BEND_PREP_L,
+        int[] armMidR  = {168, 194, 118};
+        int[] armMidL  = {72,   46, 122};
+        if (stageIdx == 0 || stageIdx == 2) {
+            return composePose(armMidR, armMidL, LEG_SOCCER_MID_R, LEG_SOCCER_MID_L,
                     116, 116, 120, SoccerBallLogic.SOCCER_LOOK_DOWN_TILT);
         }
-        if (stageIdx == 1) {
-            int[] armCounterR = {148, 192, 114};
-            int[] armCounterL = {92,  48,  126};
-            return composePose(armCounterR, armCounterL, LEG_FLOOR_DEEP_R, LEG_FLOOR_DEEP_L,
-                    116, 116, pan, SoccerBallLogic.SOCCER_LOOK_DOWN_TILT);
-        }
-        return composePose(ARM_SIT_PREP_R, ARM_SIT_PREP_L, LEG_BEND_PREP_R, LEG_BEND_PREP_L,
-                118, 118, 120, SoccerBallLogic.SOCCER_LOOK_DOWN_TILT);
+        int[] armDeepR = {204, 198, 118};
+        int[] armDeepL = {36,   42, 122};
+        return composePose(armDeepR, armDeepL, LEG_SOCCER_DEEP_R, LEG_SOCCER_DEEP_L,
+                116, 116, pan, SoccerBallLogic.SOCCER_LOOK_DOWN_TILT);
     }
 
     /** 4-stage natural human morning stretch (arms smoothly overhead + slight proud chest lift). */
