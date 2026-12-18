@@ -123,14 +123,15 @@ public final class AutonomousLifeChoreographer {
     private static final int[] LEG_FLOOR_DEEP_R = {119, 32, 133, 128, 119};
     private static final int[] LEG_FLOOR_DEEP_L = {121, 208, 107, 112, 119};
 
-    // SOCCER_DEEP_BEND (matches deep reference bend photo!):
-    //   MID:  Z=-181.1mm, tf=+26.0deg, COMarm=+19.0mm (10x sub-frame verified BOOT->MID)
-    //   DEEP: Z=-133.0mm, tf=+40.0deg (+ headTilt 155 -> camera looking straight down at both white feet!),
-    //         COMarm=+26.6mm (41mm inside +68mm toe tip, 64mm inside heel), safely 15deg below 55deg fall guard!
-    private static final int[] LEG_SOCCER_MID_R  = {119, 38, 166, 108, 119};
-    private static final int[] LEG_SOCCER_MID_L  = {121, 202, 74, 132, 119};
-    private static final int[] LEG_SOCCER_DEEP_R = {119, 22, 182,  90, 119};
-    private static final int[] LEG_SOCCER_DEEP_L = {121, 218, 58, 150, 119};
+    // SOCCER_DEEP_BEND (+48 deg deepest balanced foot-gaze bend so camera sees BOTH white feet!):
+    //   MID:  tf=+32.0deg, armCOM=+24.1mm (10x sub-frame verified BOOT->MID)
+    //   DEEP: tf=+48.0deg (+ headTilt 155 -> 68 deg downward gaze straight onto both white feet!),
+    //         full counterweight arms back (shP=230/10) -> armCOM=+45.7mm (22mm safely inside +68mm toe tip!),
+    //         zero knee hyperextension (kn=190/50), safely below 55deg FallRecovery threshold!
+    private static final int[] LEG_SOCCER_MID_R  = {119, 34, 174, 102, 119};
+    private static final int[] LEG_SOCCER_MID_L  = {121, 206, 66, 138, 119};
+    private static final int[] LEG_SOCCER_DEEP_R = {119, 20, 190,  88, 119};
+    private static final int[] LEG_SOCCER_DEEP_L = {121, 220, 50, 152, 119};
 
     private static final int[] LEG_STRETCH_R    = {119, 85, 135, 159, 119};
     private static final int[] LEG_STRETCH_L    = {121, 155, 105, 81, 119};
@@ -299,14 +300,14 @@ public final class AutonomousLifeChoreographer {
      */
     public static int[] buildSoccerFootBendPose(int stageIdx, int headPanDeg) {
         int pan = Math.max(92, Math.min(148, headPanDeg));
-        int[] armMidR  = {168, 194, 118};
-        int[] armMidL  = {72,   46, 122};
+        int[] armMidR  = {186, 195, 119};
+        int[] armMidL  = {54,   45, 121};
         if (stageIdx == 0 || stageIdx == 2) {
             return composePose(armMidR, armMidL, LEG_SOCCER_MID_R, LEG_SOCCER_MID_L,
                     116, 116, 120, SoccerBallLogic.SOCCER_LOOK_DOWN_TILT);
         }
-        int[] armDeepR = {204, 198, 118};
-        int[] armDeepL = {36,   42, 122};
+        int[] armDeepR = {230, 196, 120};
+        int[] armDeepL = {10,   44, 120};
         return composePose(armDeepR, armDeepL, LEG_SOCCER_DEEP_R, LEG_SOCCER_DEEP_L,
                 116, 116, pan, SoccerBallLogic.SOCCER_LOOK_DOWN_TILT);
     }

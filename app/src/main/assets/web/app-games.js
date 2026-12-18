@@ -27,11 +27,31 @@
     walkMode: "fast",
     fastStaticEffective: true,
     found: false,
+    x0: 0,
+    y0: 0,
+    x1: 0,
+    y1: 0,
     fx: -1,
     fy: -1,
     fw: 0,
     fh: 0,
+    bottomY: 0,
     coverage: 0,
+    pixels: 0,
+    feetFound: false,
+    footLeftFound: false,
+    footLeftX0: 0,
+    footLeftY0: 0,
+    footLeftX1: 0,
+    footLeftY1: 0,
+    footRightFound: false,
+    footRightX0: 0,
+    footRightY0: 0,
+    footRightX1: 0,
+    footRightY1: 0,
+    toeLineY: -1,
+    gapCm: -1,
+    kickReady: false,
     kickCount: 0,
     lastKickLeg: "none",
     lastEvent: "",
@@ -58,11 +78,13 @@
 
   function phaseLabel(phase) {
     const p = String(phase || "IDLE").toUpperCase();
-    if (p === "SEARCHING") return safeT("games_phase_searching", "Searching");
-    if (p === "ALIGNING")  return safeT("games_phase_aligning", "Aligning");
-    if (p === "CHASING")   return safeT("games_phase_chasing", "Chasing");
-    if (p === "KICKING")   return safeT("games_phase_kicking", "Kicking!");
-    if (p === "PAUSED")    return safeT("games_phase_paused", "Paused");
+    if (p === "SEARCHING")       return safeT("games_phase_searching", "Searching");
+    if (p === "ALIGNING")        return safeT("games_phase_aligning", "Aligning");
+    if (p === "CHASING")         return safeT("games_phase_chasing", "Walking to Ball");
+    if (p === "BENDING_TO_FIND") return safeT("games_phase_checking_feet", "Checking Feet");
+    if (p === "KICKING")         return safeT("games_phase_kicking", "Kicking!");
+    if (p === "FALL_RECOVERING") return safeT("games_phase_recovering", "Recovering");
+    if (p === "PAUSED")          return safeT("games_phase_paused", "Paused");
     return safeT("games_phase_idle", "Idle");
   }
 
@@ -159,6 +181,21 @@
     if (ctx) ctx.clearRect(0, 0, canvas.width, canvas.height);
   }
 
+  function traceRoundedRect(ctx, x, y, w, h, r) {
+    const rad = Math.max(0, Math.min(r, w * 0.5, h * 0.5));
+    ctx.beginPath();
+    ctx.moveTo(x + rad, y);
+    ctx.lineTo(x + w - rad, y);
+    ctx.quadraticCurveTo(x + w, y, x + w, y + rad);
+    ctx.lineTo(x + w, y + h - rad);
+    ctx.quadraticCurveTo(x + w, y + h, x + w - rad, y + h);
+    ctx.lineTo(x + rad, y + h);
+    ctx.quadraticCurveTo(x, y + h, x, y + h - rad);
+    ctx.lineTo(x, y + rad);
+    ctx.quadraticCurveTo(x, y, x + rad, y);
+    ctx.closePath();
+  }
+
   function drawSoccerOverlay() {
     const canvas = el("soccerOverlayCanvas");
     const shell = el("soccerFeedShell");
@@ -199,66 +236,260 @@
       }
     }
 
-    // Draw subtle kick-zone threshold guide (y = 0.62 matches SoccerBallLogic.KICK_TRIGGER_FY)
-    const kickY = ry + rh * 0.62;
     ctx.save();
-    ctx.strokeStyle = "rgba(148, 163, 184, 0.34)";
-    ctx.lineWidth = 1;
-    ctx.setLineDash([5, 5]);
-    ctx.beginPath();
-    ctx.moveTo(rx + 8, kickY);
-    ctx.lineTo(rx + rw - 8, kickY);
-    ctx.stroke();
+    ctx.font = "600 10px system-ui, -apple-system, sans-serif";
 
-    // Subtle center L/R divider in kick zone
+    const running = !!soccerState.running;
+    const hasBall = running && soccerState.found && soccerState.fx >= 0 && soccerState.fy >= 0;
+    const hasFeet = running && !!soccerState.feetFound;
+    const hasLeftFoot = hasFeet && !!soccerState.footLeftFound && soccerState.footLeftX1 > soccerState.footLeftX0;
+    const hasRightFoot = hasFeet && !!soccerState.footRightFound && soccerState.footRightX1 > soccerState.footRightX0;
+
+    // Determine nearest white foot if both ball & feet are visible
+    let nearestFootSide = "none";
+    let nearestFootToeY = hasFeet && soccerState.toeLineY >= 0 ? soccerState.toeLineY : -1;
+    let nearestFootCx = 0.5;
+    if (hasBall && (hasLeftFoot || hasRightFoot)) {
+      const lcx = (soccerState.footLeftX0 + soccerState.footLeftX1) * 0.5;
+      const rcx = (soccerState.footRightX0 + soccerState.footRightX1) * 0.5;
+      if (hasLeftFoot && hasRightFoot) {
+        if (Math.abs(soccerState.fx - lcx) <= Math.abs(soccerState.fx - rcx)) {
+          nearestFootSide = "left";
+          nearestFootToeY = soccerState.footLeftY0;
+          nearestFootCx = lcx;
+        } else {
+          nearestFootSide = "right";
+          nearestFootToeY = soccerState.footRightY0;
+          nearestFootCx = rcx;
+        }
+      } else if (hasLeftFoot) {
+        nearestFootSide = "left";
+        nearestFootToeY = soccerState.footLeftY0;
+        nearestFootCx = lcx;
+      } else {
+        nearestFootSide = "right";
+        nearestFootToeY = soccerState.footRightY0;
+        nearestFootCx = rcx;
+      }
+    }
+    const alignedWithFoot = nearestFootSide !== "none" && Math.abs(soccerState.fx - nearestFootCx) <= 0.24;
+    const liveKickReady = !!soccerState.kickReady && alignedWithFoot;
+
+    // Subtle center L/R tick near bottom edge (no misleading mid-frame kick line!)
     const midX = rx + rw * 0.5;
+    ctx.strokeStyle = "rgba(148, 163, 184, 0.28)";
+    ctx.lineWidth = 1;
+    ctx.setLineDash([4, 4]);
     ctx.beginPath();
-    ctx.moveTo(midX, kickY);
+    ctx.moveTo(midX, ry + rh * 0.80);
     ctx.lineTo(midX, ry + rh - 6);
     ctx.stroke();
     ctx.setLineDash([]);
 
-    ctx.font = "600 10px system-ui, -apple-system, sans-serif";
-    ctx.fillStyle = "rgba(226, 232, 240, 0.55)";
-    ctx.fillText("L KICK", rx + 12, ry + rh - 10);
-    ctx.textAlign = "right";
-    ctx.fillText("R KICK", rx + rw - 12, ry + rh - 10);
-    ctx.textAlign = "left";
+    // 1) Draw detected WHITE ROUNDED-RECTANGLE FEET & toe-line guide
+    if (hasFeet && soccerState.toeLineY >= 0) {
+      const toePx = ry + soccerState.toeLineY * rh;
+      ctx.strokeStyle = liveKickReady ? "rgba(52, 211, 153, 0.72)" : "rgba(56, 189, 248, 0.60)";
+      ctx.lineWidth = 1.25;
+      ctx.setLineDash([6, 4]);
+      ctx.beginPath();
+      ctx.moveTo(rx + 6, toePx);
+      ctx.lineTo(rx + rw - 6, toePx);
+      ctx.stroke();
+      ctx.setLineDash([]);
 
-    // Draw detected ball bounding box & reticle if ball is locked
-    if (soccerState.running && soccerState.found && soccerState.fx >= 0 && soccerState.fy >= 0) {
+      const toeTag = "TOES";
+      const ttw = ctx.measureText(toeTag).width + 10;
+      ctx.fillStyle = "rgba(9, 12, 20, 0.78)";
+      ctx.fillRect(rx + rw - ttw - 6, Math.max(ry + 4, toePx - 14), ttw, 13);
+      ctx.fillStyle = liveKickReady ? "#6EE7B7" : "#7DD3FC";
+      ctx.fillText(toeTag, rx + rw - ttw - 1, Math.max(ry + 14, toePx - 4));
+    }
+
+    function drawFootBox(x0, y0, x1, y1, label, isTarget) {
+      const fx0 = rx + x0 * rw;
+      const fy0 = ry + y0 * rh;
+      const fw = Math.max(16, (x1 - x0) * rw);
+      const fh = Math.max(14, (y1 - y0) * rh);
+      const stroke = isTarget && liveKickReady
+        ? "#34D399"
+        : (isTarget ? "#38BDF8" : "rgba(226, 232, 240, 0.82)");
+      const fill = isTarget && liveKickReady
+        ? "rgba(16, 185, 129, 0.22)"
+        : "rgba(56, 189, 248, 0.14)";
+
+      traceRoundedRect(ctx, fx0, fy0, fw, fh, Math.min(10, fw * 0.25, fh * 0.25));
+      ctx.fillStyle = fill;
+      ctx.fill();
+      ctx.strokeStyle = stroke;
+      ctx.lineWidth = isTarget ? 2.2 : 1.6;
+      ctx.stroke();
+
+      const tw = ctx.measureText(label).width + 10;
+      const lx = Math.max(rx + 4, Math.min(rx + rw - tw - 4, fx0 + (fw - tw) * 0.5));
+      const ly = Math.max(ry + 16, fy0 - 4);
+      ctx.fillStyle = "rgba(9, 12, 20, 0.82)";
+      ctx.fillRect(lx, ly - 13, tw, 14);
+      ctx.fillStyle = stroke;
+      ctx.fillText(label, lx + 5, ly - 3);
+    }
+
+    if (hasLeftFoot) {
+      drawFootBox(
+        soccerState.footLeftX0, soccerState.footLeftY0,
+        soccerState.footLeftX1, soccerState.footLeftY1,
+        nearestFootSide === "left" ? "L FOOT · TARGET" : "L FOOT",
+        nearestFootSide === "left"
+      );
+    }
+    if (hasRightFoot) {
+      drawFootBox(
+        soccerState.footRightX0, soccerState.footRightY0,
+        soccerState.footRightX1, soccerState.footRightY1,
+        nearestFootSide === "right" ? "R FOOT · TARGET" : "R FOOT",
+        nearestFootSide === "right"
+      );
+    }
+
+    // 2) Draw pixel-exact BALL bounding box, tactical corner brackets, crosshair reticle & cm ruler
+    if (hasBall) {
+      const hasExactBox = soccerState.x1 > soccerState.x0 && soccerState.y1 > soccerState.y0;
+      const bx0 = hasExactBox
+        ? rx + soccerState.x0 * rw
+        : rx + (soccerState.fx - (soccerState.fw || 0.12) * 0.5) * rw;
+      const by0 = hasExactBox
+        ? ry + soccerState.y0 * rh
+        : ry + (soccerState.fy - (soccerState.fh || 0.12) * 0.5) * rh;
+      const bx1 = hasExactBox
+        ? rx + soccerState.x1 * rw
+        : rx + (soccerState.fx + (soccerState.fw || 0.12) * 0.5) * rw;
+      const by1 = hasExactBox
+        ? ry + soccerState.y1 * rh
+        : ry + (soccerState.fy + (soccerState.fh || 0.12) * 0.5) * rh;
+
+      const clampedX0 = Math.max(rx + 2, bx0);
+      const clampedY0 = Math.max(ry + 2, by0);
+      const clampedX1 = Math.min(rx + rw - 2, Math.max(clampedX0 + 14, bx1));
+      const clampedY1 = Math.min(ry + rh - 2, Math.max(clampedY0 + 14, by1));
+      const bw = clampedX1 - clampedX0;
+      const bh = clampedY1 - clampedY0;
       const cx = rx + soccerState.fx * rw;
       const cy = ry + soccerState.fy * rh;
-      const bw = Math.max(22, (soccerState.fw || 0.14) * rw);
-      const bh = Math.max(22, (soccerState.fh || 0.14) * rh);
-      const bx = Math.max(rx + 2, cx - bw * 0.5);
-      const by = Math.max(ry + 2, cy - bh * 0.5);
 
-      const accent = soccerState.color === "black" ? "#38BDF8" : (soccerState.colorHex || "#38BDF8");
+      const baseAccent = soccerState.color === "black" ? "#38BDF8" : (soccerState.colorHex || "#38BDF8");
+      const boxAccent = liveKickReady ? "#10B981" : baseAccent;
 
-      // Outer glow box
-      ctx.strokeStyle = accent;
-      ctx.lineWidth = 2.5;
-      ctx.shadowColor = accent;
-      ctx.shadowBlur = 12;
-      ctx.strokeRect(bx, by, Math.min(bw, rx + rw - bx - 2), Math.min(bh, ry + rh - by - 2));
+      // Subtle translucent lock fill + crisp fine frame
+      ctx.fillStyle = liveKickReady ? "rgba(16, 185, 129, 0.14)" : "rgba(255, 255, 255, 0.06)";
+      ctx.fillRect(clampedX0, clampedY0, bw, bh);
+      ctx.strokeStyle = boxAccent;
+      ctx.lineWidth = 1.25;
+      ctx.strokeRect(clampedX0, clampedY0, bw, bh);
+
+      // Tactical corner brackets for razor-sharp visual lock
+      const corner = Math.max(6, Math.min(14, Math.min(bw, bh) * 0.34));
+      ctx.strokeStyle = boxAccent;
+      ctx.lineWidth = 2.8;
+      ctx.shadowColor = boxAccent;
+      ctx.shadowBlur = 10;
+      ctx.beginPath();
+      // Top-left
+      ctx.moveTo(clampedX0, clampedY0 + corner);
+      ctx.lineTo(clampedX0, clampedY0);
+      ctx.lineTo(clampedX0 + corner, clampedY0);
+      // Top-right
+      ctx.moveTo(clampedX1 - corner, clampedY0);
+      ctx.lineTo(clampedX1, clampedY0);
+      ctx.lineTo(clampedX1, clampedY0 + corner);
+      // Bottom-right
+      ctx.moveTo(clampedX1, clampedY1 - corner);
+      ctx.lineTo(clampedX1, clampedY1);
+      ctx.lineTo(clampedX1 - corner, clampedY1);
+      // Bottom-left
+      ctx.moveTo(clampedX0 + corner, clampedY1);
+      ctx.lineTo(clampedX0, clampedY1);
+      ctx.lineTo(clampedX0, clampedY1 - corner);
+      ctx.stroke();
       ctx.shadowBlur = 0;
 
-      // Center target dot
-      ctx.fillStyle = "#FFFFFF";
+      // Circular crosshair reticle on exact centroid (fx, fy)
+      const retR = Math.max(5, Math.min(12, Math.min(bw, bh) * 0.24));
+      ctx.strokeStyle = "#FFFFFF";
+      ctx.lineWidth = 1.5;
       ctx.beginPath();
-      ctx.arc(cx, cy, 3.5, 0, Math.PI * 2);
+      ctx.arc(cx, cy, retR, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(cx - retR - 4, cy);
+      ctx.lineTo(cx - retR + 2, cy);
+      ctx.moveTo(cx + retR - 2, cy);
+      ctx.lineTo(cx + retR + 4, cy);
+      ctx.moveTo(cx, cy - retR - 4);
+      ctx.lineTo(cx, cy - retR + 2);
+      ctx.moveTo(cx, cy + retR - 2);
+      ctx.lineTo(cx, cy + retR + 4);
+      ctx.stroke();
+      ctx.fillStyle = boxAccent;
+      ctx.beginPath();
+      ctx.arc(cx, cy, 2.3, 0, Math.PI * 2);
       ctx.fill();
 
-      // Label pill above box
-      const tag = (soccerState.colorLabel || soccerState.color || "Ball").toUpperCase()
-        + " " + Math.round((soccerState.coverage || 0) * 100) + "%";
+      // Live vertical distance ruler between ball bottom & nearest white foot toe edge
+      if (hasFeet && nearestFootToeY >= 0 && typeof soccerState.gapCm === "number" && soccerState.gapCm >= 0) {
+        const ballBottomPx = ry + (soccerState.bottomY > 0 ? soccerState.bottomY : (clampedY1 - ry) / rh) * rh;
+        const toeTargetPx = ry + nearestFootToeY * rh;
+        if (toeTargetPx > ballBottomPx + 2) {
+          const rulerColor = liveKickReady ? "#34D399" : "#FBBF24";
+          ctx.strokeStyle = rulerColor;
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(cx, ballBottomPx);
+          ctx.lineTo(cx, toeTargetPx);
+          // End caps
+          ctx.moveTo(cx - 5, ballBottomPx);
+          ctx.lineTo(cx + 5, ballBottomPx);
+          ctx.moveTo(cx - 5, toeTargetPx);
+          ctx.lineTo(cx + 5, toeTargetPx);
+          ctx.stroke();
+
+          const cmLabel = soccerState.gapCm.toFixed(1) + " cm";
+          const cmW = ctx.measureText(cmLabel).width + 10;
+          const midRulerY = (ballBottomPx + toeTargetPx) * 0.5;
+          const cmX = Math.min(rx + rw - cmW - 4, cx + 8);
+          ctx.fillStyle = "rgba(9, 12, 20, 0.86)";
+          ctx.fillRect(cmX, midRulerY - 8, cmW, 15);
+          ctx.fillStyle = rulerColor;
+          ctx.fillText(cmLabel, cmX + 5, midRulerY + 3);
+        }
+      }
+
+      // Status pill above ball box
+      const colorTag = (soccerState.colorLabel || soccerState.color || "BALL").toUpperCase();
+      let statusSuffix = "WALK TO BALL";
+      let badgeColor = "#F8FAFC";
+      if (hasFeet && typeof soccerState.gapCm === "number" && soccerState.gapCm >= 0) {
+        if (liveKickReady) {
+          statusSuffix = soccerState.gapCm.toFixed(1) + " cm · KICK READY!";
+          badgeColor = "#6EE7B7";
+        } else {
+          statusSuffix = soccerState.gapCm.toFixed(1) + " cm · WALK CLOSER";
+          badgeColor = "#FCD34D";
+        }
+      } else if (String(soccerState.phase || "").toUpperCase() === "BENDING_TO_FIND") {
+        statusSuffix = "CHECKING FEET";
+        badgeColor = "#7DD3FC";
+      }
+      const tag = colorTag + " · " + statusSuffix;
       const tw = ctx.measureText(tag).width + 12;
-      const ly = Math.max(ry + 18, by - 6);
-      ctx.fillStyle = "rgba(9, 12, 20, 0.82)";
-      ctx.fillRect(bx, ly - 15, tw, 17);
-      ctx.fillStyle = "#F8FAFC";
-      ctx.fillText(tag, bx + 6, ly - 3);
+      const lx = Math.max(rx + 4, Math.min(rx + rw - tw - 4, clampedX0));
+      const ly = clampedY0 > ry + 22 ? clampedY0 - 5 : Math.min(ry + rh - 4, clampedY1 + 18);
+      ctx.fillStyle = "rgba(9, 12, 20, 0.86)";
+      ctx.fillRect(lx, ly - 15, tw, 17);
+      ctx.strokeStyle = liveKickReady ? "#10B981" : boxAccent;
+      ctx.lineWidth = 1;
+      ctx.strokeRect(lx, ly - 15, tw, 17);
+      ctx.fillStyle = badgeColor;
+      ctx.fillText(tag, lx + 6, ly - 3);
     }
     ctx.restore();
   }
@@ -298,8 +529,13 @@
       if (!running) {
         statBall.textContent = "—";
       } else if (soccerState.found) {
-        statBall.textContent = safeT("games_ball_locked", "Locked")
-          + " (" + Math.round((soccerState.coverage || 0) * 100) + "%)";
+        if (soccerState.feetFound && typeof soccerState.gapCm === "number" && soccerState.gapCm >= 0) {
+          statBall.textContent = soccerState.gapCm.toFixed(1) + " cm"
+            + (soccerState.kickReady ? " · Kick Ready" : " · Walk Closer");
+        } else {
+          statBall.textContent = safeT("games_ball_locked", "Locked")
+            + " (" + Math.round((soccerState.coverage || 0) * 100) + "%)";
+        }
       } else {
         statBall.textContent = safeT("games_ball_scanning", "Scanning");
       }
@@ -344,7 +580,7 @@
       pollTimer = null;
     }
     if (!gamesTabVisible && !soccerState.running) return;
-    const delay = soccerState.running ? 320 : 1800;
+    const delay = soccerState.running ? 100 : 1800;
     pollTimer = setTimeout(function () {
       refreshSoccerStatus().finally(scheduleNextPoll);
     }, delay);

@@ -5,22 +5,21 @@ import java.util.Locale;
 /**
  * Pure-Java autonomous soccer ball &amp; white-feet vision + state-machine engine for Alpha2.
  *
- * <p>Key robotics design verified on real Alpha2 geometry &amp; photos:</p>
+ * <p>Core robotics guarantees:</p>
  * <ul>
- *   <li>Supports all 7 user-selectable ball colors ({@code red}, {@code yellow}, {@code blue},
- *       {@code green}, {@code pink}, {@code orange}, {@code black}), with {@code pink} widened to
- *       {@code 290..350 deg} to capture bright neon/hot-pink balls reliably under indoor lighting.</li>
- *   <li>Standing upright even at maximum downward head tilt ({@code 155 deg}), Alpha2's forehead
- *       camera cannot see the 0..30 cm toe zone — so upright mode <b>never blindly kicks</b>; once
- *       the ball enters close approach or drops out of view, the robot stops and executes a deep
- *       {@code +40 deg} URDF-balanced forward bend ({@link AutonomousLifeChoreographer#buildSoccerFootBendPose}).</li>
- *   <li>While bent down looking straight at its feet, {@link #detectWhiteFeet} recognizes Alpha2's
- *       own two white rounded-rectangle feet (6.5 cm wide, 8.8 cm spacing) as a live metric ruler,
- *       measuring the exact gap in centimeters from the front toe edge to the ball.</li>
- *   <li>{@link #decideBentDownAction} ONLY triggers a left/right forward kick when the ball is
- *       confirmed within {@link #MAX_KICK_GAP_CM} ({@code <= 7.5 cm}, just a few centimeters in
- *       front of the toes!); otherwise it computes the exact proportional close-in walk duration
- *       and bends down again to verify before kicking.</li>
+ *   <li><b>High-accuracy ball tracking</b>: 3x3 morphological despeckle + multi-candidate circularity,
+ *       solidity, chroma saturation, and temporal-lock scoring returning exact normalized bounding
+ *       boxes {@code (x0, y0, x1, y1)} for razor-sharp tracking.</li>
+ *   <li><b>Walk-first upright chasing</b>: whenever the ball is in the top, middle, or upper-bottom
+ *       of the upright screen ({@code fy < 0.84 && bottomY < 0.95}), Alpha2 aligns and WALKS TO IT —
+ *       never kicking blindly upright and never letting noisy floor sonar abort the walk early.</li>
+ *   <li><b>White rounded-rectangle feet detector</b>: recognizes Alpha2's own two white rounded-rectangle
+ *       feet (6.5 cm wide, 8.8 cm spacing) with exact bounding boxes {@code (leftX0..Y1, rightX0..Y1)}
+ *       as a live centimeter ruler.</li>
+ *   <li><b>Strict few-centimeter kick gate</b>: ONLY triggers {@code KICK_LEFT}/{@code KICK_RIGHT}
+ *       (with whichever white foot is nearest) when the ball is confirmed {@code <= 5.5 cm} directly
+ *       in front of the white toes. Otherwise it stands up, walks proportionally closer, and bends
+ *       down again to verify — NEVER kicking a foot away!</li>
  * </ul>
  *
  * <p>Zero Android framework imports so the entire engine is directly JVM unit-testable.</p>
@@ -33,30 +32,30 @@ public final class SoccerBallLogic {
     public static final int SOCCER_LOOK_DOWN_TILT = 155;
     /** Gaze tilt offset passed to ImprovedGaitWalker (+20 deg max; UbxPlayer forcedHeadTiltDeg holds 155 deg). */
     public static final double SOCCER_GAZE_TILT_OFFSET_DEG = 20.0;
-    /** Minimum connected pixels on 160x120 frame (~0.2% area) to spot a ball across the room. */
-    public static final int DEFAULT_MIN_PIXELS = 40;
+    /** Minimum connected pixels on 160x120 frame to spot a ball across the room. */
+    public static final int DEFAULT_MIN_PIXELS = 32;
     /** Maximum blob coverage before rejecting as giant background wall/floor. */
-    public static final float MAX_BALL_COVERAGE = 0.55f;
+    public static final float MAX_BALL_COVERAGE = 0.50f;
 
-    /** Real physical Alpha2 white foot dimensions (meters -> cm) used as live metric ruler. */
+    /** Real physical Alpha2 white foot dimensions (cm) used as live metric ruler. */
     public static final float ALPHA2_FOOT_WIDTH_CM = 6.5f;
     public static final float ALPHA2_FEET_SPACING_CM = 8.8f;
-    /** Maximum gap (cm) from front of white toes to ball edge to allow a kick (ForwardKickPlanner reaches +10.4 cm). */
-    public static final float MAX_KICK_GAP_CM = 7.5f;
+    /** Strict maximum gap (cm) from front of white toes to ball edge to allow a kick (a few cm!). */
+    public static final float MAX_KICK_GAP_CM = 5.5f;
     /** Fallback toe-line Y (normalized 0..1) if robot stands on pure white floor where feet blend in. */
-    public static final float FALLBACK_BENT_TOE_LINE_Y = 0.88f;
-    /** Fallback pixel-per-cm scale at 160px width during +40 deg deep bend (~35 cm camera height). */
-    public static final float FALLBACK_BENT_PX_PER_CM_160 = 3.8f;
+    public static final float FALLBACK_BENT_TOE_LINE_Y = 0.96f;
+    /** Fallback pixel-per-cm scale at 160px width during +48 deg deep bend. */
+    public static final float FALLBACK_BENT_PX_PER_CM_160 = 4.2f;
 
-    /** Supported soccer ball colors with calibrated indoor HSV ranges. */
+    /** Supported soccer ball colors with crisp calibrated indoor HSV ranges (rejects dull background/skin). */
     public enum BallColor {
-        RED("red", "Red", "#ef4444",       342f,  14f, 0.42f, 1.00f, 0.22f, 1.00f),
-        YELLOW("yellow", "Yellow", "#eab308", 40f, 72f, 0.42f, 1.00f, 0.35f, 1.00f),
-        BLUE("blue", "Blue", "#3b82f6",    190f, 258f, 0.38f, 1.00f, 0.20f, 1.00f),
-        GREEN("green", "Green", "#22c55e",  78f, 165f, 0.32f, 1.00f, 0.20f, 1.00f),
-        PINK("pink", "Pink", "#ec4899",    290f, 350f, 0.28f, 1.00f, 0.32f, 1.00f),
-        ORANGE("orange", "Orange", "#f97316", 15f, 38f, 0.50f, 1.00f, 0.30f, 1.00f),
-        BLACK("black", "Black", "#1e293b",   0f, 360f, 0.00f, 0.45f, 0.00f, 0.20f);
+        RED("red", "Red", "#ef4444",          344f,  13f, 0.50f, 1.00f, 0.25f, 1.00f),
+        YELLOW("yellow", "Yellow", "#eab308",  42f,  70f, 0.48f, 1.00f, 0.42f, 1.00f),
+        BLUE("blue", "Blue", "#3b82f6",       194f, 255f, 0.44f, 1.00f, 0.22f, 1.00f),
+        GREEN("green", "Green", "#22c55e",     82f, 162f, 0.38f, 1.00f, 0.24f, 1.00f),
+        PINK("pink", "Pink", "#ec4899",       294f, 350f, 0.42f, 1.00f, 0.42f, 1.00f),
+        ORANGE("orange", "Orange", "#f97316",  14f,  36f, 0.56f, 1.00f, 0.36f, 1.00f),
+        BLACK("black", "Black", "#1e293b",      0f, 360f, 0.00f, 0.40f, 0.00f, 0.18f);
 
         public final String id;
         public final String label;
@@ -91,9 +90,13 @@ public final class SoccerBallLogic {
         }
     }
 
-    /** Normalized soccer ball detection result for one camera frame. */
+    /** Normalized soccer ball detection result with exact bounding box for one camera frame. */
     public static final class BallDetection {
         public final boolean found;
+        public final float x0;       // 0..1 exact left edge
+        public final float y0;       // 0..1 exact top edge
+        public final float x1;       // 0..1 exact right edge
+        public final float y1;       // 0..1 exact bottom edge (= bottomY)
         public final float fx;       // 0..1 centroid X (left -> right)
         public final float fy;       // 0..1 centroid Y (top -> bottom)
         public final float fw;       // 0..1 bbox width
@@ -102,9 +105,14 @@ public final class SoccerBallLogic {
         public final float coverage; // 0..1 blob pixels / frame pixels
         public final int pixels;
 
-        public BallDetection(boolean found, float fx, float fy, float fw, float fh,
+        public BallDetection(boolean found, float x0, float y0, float x1, float y1,
+                float fx, float fy, float fw, float fh,
                 float bottomY, float coverage, int pixels) {
             this.found = found;
+            this.x0 = x0;
+            this.y0 = y0;
+            this.x1 = x1;
+            this.y1 = y1;
             this.fx = fx;
             this.fy = fy;
             this.fw = fw;
@@ -114,19 +122,32 @@ public final class SoccerBallLogic {
             this.pixels = pixels;
         }
 
+        /** Backwards-compatible 8-arg constructor computing x0..y1 from center/width/height. */
+        public BallDetection(boolean found, float fx, float fy, float fw, float fh,
+                float bottomY, float coverage, int pixels) {
+            this(found,
+                    found ? clamp(fx - fw * 0.5f, 0f, 1f) : 0f,
+                    found ? clamp(bottomY - fh, 0f, 1f) : 0f,
+                    found ? clamp(fx + fw * 0.5f, 0f, 1f) : 0f,
+                    found ? clamp(bottomY, 0f, 1f) : 0f,
+                    fx, fy, fw, fh, bottomY, coverage, pixels);
+        }
+
         public static BallDetection none() {
-            return new BallDetection(false, -1f, -1f, 0f, 0f, 0f, 0f, 0);
+            return new BallDetection(false, 0f, 0f, 0f, 0f, -1f, -1f, 0f, 0f, 0f, 0f, 0);
         }
     }
 
-    /** Detection of Alpha2's own two white rounded-rectangle feet at the bottom of a bent-down frame. */
+    /** Detection of Alpha2's own two white rounded-rectangle feet at the bottom of a camera frame. */
     public static final class FeetDetection {
         public final boolean foundLeft;
         public final boolean foundRight;
         public final boolean foundAny;
+        public final float leftX0, leftY0, leftX1, leftY1;
         public final float leftCenterX;   // 0..1
         public final float leftToeY;      // 0..1 topmost (front) toe edge of left white foot
         public final float leftWidth;     // 0..1
+        public final float rightX0, rightY0, rightX1, rightY1;
         public final float rightCenterX;  // 0..1
         public final float rightToeY;     // 0..1 topmost (front) toe edge of right white foot
         public final float rightWidth;    // 0..1
@@ -134,15 +155,25 @@ public final class SoccerBallLogic {
         public final float pixelsPerCm;   // calibrated live metric scale (pixels per cm on floor)
 
         public FeetDetection(boolean foundLeft, boolean foundRight,
+                float leftX0, float leftY0, float leftX1, float leftY1,
                 float leftCenterX, float leftToeY, float leftWidth,
+                float rightX0, float rightY0, float rightX1, float rightY1,
                 float rightCenterX, float rightToeY, float rightWidth,
                 float toeLineY, float pixelsPerCm) {
             this.foundLeft = foundLeft;
             this.foundRight = foundRight;
             this.foundAny = foundLeft || foundRight;
+            this.leftX0 = leftX0;
+            this.leftY0 = leftY0;
+            this.leftX1 = leftX1;
+            this.leftY1 = leftY1;
             this.leftCenterX = leftCenterX;
             this.leftToeY = leftToeY;
             this.leftWidth = leftWidth;
+            this.rightX0 = rightX0;
+            this.rightY0 = rightY0;
+            this.rightX1 = rightX1;
+            this.rightY1 = rightY1;
             this.rightCenterX = rightCenterX;
             this.rightToeY = rightToeY;
             this.rightWidth = rightWidth;
@@ -153,8 +184,8 @@ public final class SoccerBallLogic {
         public static FeetDetection fallback(int frameW) {
             float scale = Math.max(0.5f, frameW / 160.0f);
             return new FeetDetection(false, false,
-                    0.34f, FALLBACK_BENT_TOE_LINE_Y, 0.16f,
-                    0.66f, FALLBACK_BENT_TOE_LINE_Y, 0.16f,
+                    0f, 0f, 0f, 0f, 0.34f, FALLBACK_BENT_TOE_LINE_Y, 0.16f,
+                    0f, 0f, 0f, 0f, 0.66f, FALLBACK_BENT_TOE_LINE_Y, 0.16f,
                     FALLBACK_BENT_TOE_LINE_Y, FALLBACK_BENT_PX_PER_CM_160 * scale);
         }
     }
@@ -201,80 +232,201 @@ public final class SoccerBallLogic {
         if ("fast".equals(mode)) return true;
         if ("slow".equals(mode)) return false;
         // Cycle mode: fast sprint while ball is far, smooth slow accel as we close in for a clean kick!
-        return !(ballFound && (fy >= 0.56f || coverage >= 0.045f));
+        return !(ballFound && (fy >= 0.62f || coverage >= 0.055f));
     }
 
     /**
      * Computes how many milliseconds Alpha2 should walk forward after bending down and seeing the
-     * ball {@code gapCm} cm away from its white toes (leaving ~2.5 cm buffer so it stops right in
+     * ball {@code gapCm} cm away from its white toes (leaving ~2.0 cm buffer so it stops right in
      * front of the ball instead of stepping over it!).
      */
     public static long computeCloseInWalkMs(float gapCm) {
-        if (gapCm <= 0f) return 550L;
-        float travelCm = Math.max(3.0f, gapCm - 2.5f);
+        if (gapCm <= 0f) return 600L;
+        float travelCm = Math.max(3.5f, gapCm - 2.0f);
         long ms = Math.round(travelCm * 145.0f);
-        if (ms < 550L) return 550L;
-        if (ms > 1850L) return 1850L;
+        if (ms < 600L) return 600L;
+        if (ms > 2100L) return 2100L;
         return ms;
     }
 
     /**
-     * Detects the chosen colored soccer ball in an ARGB pixel buffer using HSV matching +
-     * 4-connected flood-fill blob extraction with ball-like compactness &amp; background rejection.
+     * High-accuracy circular ball detector:
+     * <ol>
+     *   <li>HSV color match into {@code maskBuf}</li>
+     *   <li>3x3 morphological majority despeckle (nukes single-pixel noise &amp; fills specular pinholes)</li>
+     *   <li>Multi-candidate 4-connected flood-fill scored by <b>roundness (aspect ~1.0)</b>,
+     *       <b>circular solidity (fill ratio)</b>, <b>mean saturation</b>, <b>size</b>, and
+     *       <b>temporal continuity</b> to previous lock — returning exact normalized {@code (x0, y0, x1, y1)}!</li>
+     * </ol>
      */
     public static BallDetection detectBall(int[] px, int w, int h, BallColor color,
             float prevFx, float prevFy, boolean hasPrev,
             boolean[] maskBuf, ColorTrackLogic.Scratch scratch) {
-        if (px == null || color == null || w <= 0 || h <= 0) return BallDetection.none();
+        if (px == null || color == null || w <= 4 || h <= 4) return BallDetection.none();
         int total = w * h;
         if (px.length < total) return BallDetection.none();
         boolean[] mask = (maskBuf != null && maskBuf.length >= total) ? maskBuf : new boolean[total];
         ColorTrackLogic.Scratch sc = (scratch != null) ? scratch : new ColorTrackLogic.Scratch();
 
-        int matches = ColorTrackLogic.matchMask(px, total, mask,
+        int rawMatches = ColorTrackLogic.matchMask(px, total, mask,
                 color.hMin, color.hMax, color.sMin, color.sMax, color.vMin, color.vMax);
-        int minPx = Math.max(24, (int) Math.round(DEFAULT_MIN_PIXELS * (total / (160.0 * 120.0))));
-        if (matches < minPx) return BallDetection.none();
+        int minPx = Math.max(20, (int) Math.round(DEFAULT_MIN_PIXELS * (total / (160.0 * 120.0))));
+        if (rawMatches < minPx) return BallDetection.none();
 
-        ColorTrackLogic.Blob best = ColorTrackLogic.pickBlob(mask, w, h, minPx, sc, prevFx, prevFy, hasPrev);
-        if (best == null) return BallDetection.none();
+        // 3x3 morphological majority despeckle using sc.visited as temporary clean buffer:
+        // - removes isolated 1-2px sensor noise specks
+        // - closes 1-pixel white specular highlight dots inside a glossy ball!
+        sc.ensure(total);
+        boolean[] clean = sc.visited;
+        System.arraycopy(mask, 0, clean, 0, total);
+        for (int y = 1; y < h - 1; y++) {
+            int row = y * w;
+            for (int x = 1; x < w - 1; x++) {
+                int idx = row + x;
+                int nb = (mask[idx - w - 1] ? 1 : 0) + (mask[idx - w] ? 1 : 0) + (mask[idx - w + 1] ? 1 : 0)
+                        + (mask[idx - 1] ? 1 : 0) + (mask[idx + 1] ? 1 : 0)
+                        + (mask[idx + w - 1] ? 1 : 0) + (mask[idx + w] ? 1 : 0) + (mask[idx + w + 1] ? 1 : 0);
+                if (mask[idx]) {
+                    clean[idx] = (nb >= 2);
+                } else {
+                    clean[idx] = (nb >= 5);
+                }
+            }
+        }
+        System.arraycopy(clean, 0, mask, 0, total);
 
-        float coverage = best.count / (float) total;
-        if (coverage > MAX_BALL_COVERAGE) {
-            return BallDetection.none();
-        }
-        int bw = (best.x1 - best.x0) + 1;
-        int bh = (best.y1 - best.y0) + 1;
-        float aspect = bw / (float) Math.max(1, bh);
-        boolean clippedBottom = best.y1 >= h - 3;
-        // Reject extreme thin stripes/shadows unless the ball is partially clipped at the bottom edge by the feet
-        if (!clippedBottom && (aspect > 3.6f || aspect < 0.28f)) {
-            return BallDetection.none();
-        }
-        // For black balls specifically, require decent solidity so sparse dark floor noise doesn't fool it
-        if (color == BallColor.BLACK) {
-            float fillRatio = best.count / (float) Math.max(1, bw * bh);
-            if (fillRatio < 0.32f) {
-                return BallDetection.none();
+        // Multi-candidate flood fill scored by circular ball-likeness + chroma + temporal continuity!
+        boolean[] vis = sc.visited;
+        int[] st = sc.stack;
+        java.util.Arrays.fill(vis, 0, total, false);
+
+        float bestScore = -1f;
+        int bestCount = 0;
+        int bestX0 = 0, bestY0 = 0, bestX1 = 0, bestY1 = 0;
+        float bestFx = -1f, bestFy = -1f;
+
+        for (int i = 0; i < total; i++) {
+            if (!mask[i] || vis[i]) continue;
+            int sp = 0;
+            st[sp++] = i;
+            vis[i] = true;
+            int count = 0;
+            long sumX = 0, sumY = 0;
+            float sumSat = 0f;
+            int bx0 = w, by0 = h, bx1 = -1, by1 = -1;
+
+            while (sp > 0) {
+                int cur = st[--sp];
+                int cy = cur / w;
+                int cx = cur - cy * w;
+                count++;
+                sumX += cx;
+                sumY += cy;
+                if (cx < bx0) bx0 = cx;
+                if (cx > bx1) bx1 = cx;
+                if (cy < by0) by0 = cy;
+                if (cy > by1) by1 = cy;
+
+                if (color != BallColor.BLACK) {
+                    int rgb = px[cur];
+                    int r = (rgb >> 16) & 0xFF;
+                    int g = (rgb >> 8) & 0xFF;
+                    int b = rgb & 0xFF;
+                    int mx = Math.max(r, Math.max(g, b));
+                    int mn = Math.min(r, Math.min(g, b));
+                    if (mx > 0) sumSat += (mx - mn) / (float) mx;
+                }
+
+                if (cx > 0) {
+                    int nb = cur - 1;
+                    if (mask[nb] && !vis[nb]) { vis[nb] = true; st[sp++] = nb; }
+                }
+                if (cx + 1 < w) {
+                    int nb = cur + 1;
+                    if (mask[nb] && !vis[nb]) { vis[nb] = true; st[sp++] = nb; }
+                }
+                if (cy > 0) {
+                    int nb = cur - w;
+                    if (mask[nb] && !vis[nb]) { vis[nb] = true; st[sp++] = nb; }
+                }
+                if (cy + 1 < h) {
+                    int nb = cur + w;
+                    if (mask[nb] && !vis[nb]) { vis[nb] = true; st[sp++] = nb; }
+                }
+            }
+
+            if (count < minPx) continue;
+            float coverage = count / (float) total;
+            if (coverage > MAX_BALL_COVERAGE) continue;
+
+            int bw = (bx1 - bx0) + 1;
+            int bh = (by1 - by0) + 1;
+            float aspect = bw / (float) Math.max(1, bh);
+            float fillRatio = count / (float) Math.max(1, bw * bh);
+            boolean clippedEdge = (bx0 <= 1 || bx1 >= w - 2 || by0 <= 1 || by1 >= h - 2);
+
+            // Strict ball-shape rejection: reject stripes, shelves, skinny reflections, sparse scattered noise
+            if (!clippedEdge) {
+                if (aspect > 2.35f || aspect < 0.42f) continue;
+                if (fillRatio < 0.38f) continue;
+            } else {
+                if (aspect > 3.2f || aspect < 0.30f) continue;
+                if (fillRatio < 0.30f) continue;
+            }
+            if (color == BallColor.BLACK && fillRatio < 0.42f) continue;
+
+            float fx = ((sumX / (float) count) + 0.5f) / (float) w;
+            float fy = ((sumY / (float) count) + 0.5f) / (float) h;
+
+            // Ball-likeness score: roundness (~1.0 aspect) * circular solidity (~0.785) * vivid chroma * area^0.65
+            float roundness = 1.0f / (1.0f + 1.5f * Math.abs(aspect - 1.0f));
+            float solidity = clamp(fillRatio / 0.72f, 0.35f, 1.15f);
+            float avgSat = (color == BallColor.BLACK) ? 0.75f : (sumSat / (float) count);
+            float chromaWeight = 0.55f + avgSat;
+            float sizeWeight = (float) Math.pow(count, 0.65);
+
+            float temporalBoost = 1.0f;
+            if (hasPrev && prevFx >= 0f && prevFy >= 0f) {
+                float dx = fx - prevFx;
+                float dy = fy - prevFy;
+                float d2 = dx * dx + dy * dy;
+                temporalBoost = 1.0f + 1.35f * (float) Math.exp(-d2 / 0.035);
+            }
+
+            float score = sizeWeight * roundness * solidity * chromaWeight * temporalBoost;
+            if (score > bestScore) {
+                bestScore = score;
+                bestCount = count;
+                bestX0 = bx0;
+                bestY0 = by0;
+                bestX1 = bx1;
+                bestY1 = by1;
+                bestFx = fx;
+                bestFy = fy;
             }
         }
 
-        float fx = (best.sumX / (float) best.count) / (float) w;
-        float fy = (best.sumY / (float) best.count) / (float) h;
-        float fw = bw / (float) w;
-        float fh = bh / (float) h;
-        float bottomY = (best.y1 + 1) / (float) h;
-        return new BallDetection(true, fx, fy, fw, fh, bottomY, coverage, best.count);
+        if (bestScore < 0f) return BallDetection.none();
+
+        float nx0 = bestX0 / (float) w;
+        float ny0 = bestY0 / (float) h;
+        float nx1 = (bestX1 + 1) / (float) w;
+        float ny1 = (bestY1 + 1) / (float) h;
+        float fw = nx1 - nx0;
+        float fh = ny1 - ny0;
+        float coverage = bestCount / (float) total;
+        return new BallDetection(true, nx0, ny0, nx1, ny1, bestFx, bestFy, fw, fh, ny1, coverage, bestCount);
     }
 
     /**
-     * Detects Alpha2's own two white rounded-rectangle feet at the bottom of a bent-down camera frame.
+     * Detects Alpha2's own two white rounded-rectangle feet at the bottom of a camera frame.
      *
      * <p>Empirically calibrated against Alpha2's real white matte plastic feet under warm indoor
-     * lighting (tile, wood, cardboard, carpet): estimates background floor brightness &amp; saturation
-     * from the upper-mid floor band, segments low-saturation bright white foot regions in the lower
-     * half (excluding {@code ballMask}), and extracts compact rounded-rectangle left &amp; right foot
-     * blobs touching/near the bottom edge to build a real-time centimeter ruler.</p>
+     * lighting (beige tile, cardboard, wood, carpet): estimates background floor brightness &amp;
+     * saturation from the upper-mid floor band, segments low-saturation bright white foot regions
+     * in the lower half (excluding {@code ballMask}), bridges Alpha2's thin blue toe trim stripe
+     * via 3x3 closing, and extracts compact rounded-rectangle left &amp; right foot bounding boxes
+     * to build a live centimeter ruler.</p>
      */
     public static FeetDetection detectWhiteFeet(int[] px, int w, int h,
             boolean[] ballMask, boolean[] workMask, ColorTrackLogic.Scratch scratch) {
@@ -283,7 +435,7 @@ public final class SoccerBallLogic {
         }
         int total = w * h;
         boolean[] footMask = (workMask != null && workMask.length >= total) ? workMask : new boolean[total];
-        java.util.Arrays.fill(footMask, false);
+        java.util.Arrays.fill(footMask, 0, total, false);
         ColorTrackLogic.Scratch sc = (scratch != null) ? scratch : new ColorTrackLogic.Scratch();
 
         // 1) Estimate median floor brightness & saturation from upper-mid floor band (y in 12%..42%)
@@ -315,14 +467,12 @@ public final class SoccerBallLogic {
         float floorV = histogramMedian(vHist, floorCount) / 63f;
         float floorS = histogramMedian(sHist, floorCount) / 63f;
 
-        // 2) Segment bright white rounded-rectangle feet in lower half (y >= 44%)
-        // On colored floors (cardboard, wood, colored rug: floorS > 0.28), white feet pop by LOW saturation!
-        // On gray/beige tile (floorS <= 0.28), white feet pop by HIGHER brightness (V >= floorV + 0.08)!
+        // 2) Segment bright white rounded-rectangle feet in lower half (y >= 46%)
         boolean coloredFloor = floorS > 0.28f;
         float maxFootS = coloredFloor ? Math.min(0.32f, Math.max(0.22f, floorS - 0.10f)) : 0.30f;
-        float minFootV = coloredFloor ? 0.52f : Math.max(0.54f, floorV + 0.08f);
+        float minFootV = coloredFloor ? 0.50f : Math.max(0.52f, floorV + 0.07f);
 
-        int yStart = (int) (h * 0.44f);
+        int yStart = (int) (h * 0.46f);
         for (int y = yStart; y < h; y++) {
             int row = y * w;
             for (int x = 0; x < w; x++) {
@@ -343,14 +493,31 @@ public final class SoccerBallLogic {
             }
         }
 
-        // 3) Extract compact rounded-rectangle foot blobs in left half and right half separately
+        // Light 3x3 closing in lower half to bridge Alpha2's thin blue trim stripe on each white toe
+        sc.ensure(total);
+        boolean[] tmp = sc.visited;
+        System.arraycopy(footMask, 0, tmp, 0, total);
+        for (int y = Math.max(1, yStart); y < h - 1; y++) {
+            int row = y * w;
+            for (int x = 1; x < w - 1; x++) {
+                int idx = row + x;
+                if (!footMask[idx] && (ballMask == null || idx >= ballMask.length || !ballMask[idx])) {
+                    if ((footMask[idx - w] && footMask[idx + w]) || (footMask[idx - 1] && footMask[idx + 1])) {
+                        tmp[idx] = true;
+                    }
+                }
+            }
+        }
+        System.arraycopy(tmp, 0, footMask, 0, total);
+
+        // 3) Extract compact white rounded-rectangle foot blobs in left half and right half separately
         int minFootPx = Math.max(40, (int) Math.round(total * 0.010));
-        int bottomReqY = (int) (h * 0.68f);
+        int bottomReqY = (int) (h * 0.72f);
         int midX = w / 2;
 
-        FootCandidate left = findBestFootInZone(footMask, w, h, 0, midX + Math.max(2, w / 20),
+        FootCandidate left = findBestFootInZone(footMask, w, h, 0, midX + Math.max(2, w / 22),
                 yStart, bottomReqY, minFootPx, sc);
-        FootCandidate right = findBestFootInZone(footMask, w, h, midX - Math.max(2, w / 20), w,
+        FootCandidate right = findBestFootInZone(footMask, w, h, midX - Math.max(2, w / 22), w,
                 yStart, bottomReqY, minFootPx, sc);
 
         // Guard against one giant merged bright blob being counted as BOTH left and right feet
@@ -370,32 +537,37 @@ public final class SoccerBallLogic {
             pxPerCm = clamp(pxPerCm, minPxPerCm, maxPxPerCm);
             float toeLineY = (left.toeY + right.toeY) * 0.5f;
             return new FeetDetection(true, true,
-                    left.cx, left.toeY, left.fw,
-                    right.cx, right.toeY, right.fw,
+                    left.x0, left.y0, left.x1, left.y1, left.cx, left.toeY, left.fw,
+                    right.x0, right.y0, right.x1, right.y1, right.cx, right.toeY, right.fw,
                     toeLineY, pxPerCm);
         } else if (left != null) {
             float pxPerCm = clamp((left.fw * w) / ALPHA2_FOOT_WIDTH_CM, minPxPerCm, maxPxPerCm);
             return new FeetDetection(true, false,
-                    left.cx, left.toeY, left.fw,
-                    0.66f, left.toeY, left.fw,
+                    left.x0, left.y0, left.x1, left.y1, left.cx, left.toeY, left.fw,
+                    0f, 0f, 0f, 0f, 0.66f, left.toeY, left.fw,
                     left.toeY, pxPerCm);
         } else if (right != null) {
             float pxPerCm = clamp((right.fw * w) / ALPHA2_FOOT_WIDTH_CM, minPxPerCm, maxPxPerCm);
             return new FeetDetection(false, true,
-                    0.34f, right.toeY, right.fw,
-                    right.cx, right.toeY, right.fw,
+                    0f, 0f, 0f, 0f, 0.34f, right.toeY, right.fw,
+                    right.x0, right.y0, right.x1, right.y1, right.cx, right.toeY, right.fw,
                     right.toeY, pxPerCm);
         }
         return FeetDetection.fallback(w);
     }
 
     private static final class FootCandidate {
+        final float x0, y0, x1, y1;
         final float cx;
         final float toeY;
         final float fw;
         final int count;
 
-        FootCandidate(float cx, float toeY, float fw, int count) {
+        FootCandidate(float x0, float y0, float x1, float y1, float cx, float toeY, float fw, int count) {
+            this.x0 = x0;
+            this.y0 = y0;
+            this.x1 = x1;
+            this.y1 = y1;
             this.cx = cx;
             this.toeY = toeY;
             this.fw = fw;
@@ -450,20 +622,23 @@ public final class SoccerBallLogic {
                 float fw = bw / (float) w;
                 float fh = bh / (float) h;
                 // Rounded rectangle geometry: compact, solid, not full-width floor and not tiny glare
-                if (fw < 0.08f || fw > 0.48f || fh < 0.06f || fh > 0.56f) continue;
+                if (fw < 0.08f || fw > 0.46f || fh < 0.06f || fh > 0.52f) continue;
                 float fillRatio = count / (float) Math.max(1, bw * bh);
-                if (fillRatio < 0.45f) continue;
+                if (fillRatio < 0.46f) continue;
                 float aspect = bw / (float) Math.max(1, bh);
-                if (aspect < 0.35f || aspect > 3.2f) continue;
+                if (aspect < 0.38f || aspect > 3.0f) continue;
 
                 // Prefer compact, solid rounded rectangles anchored closest to the bottom edge
-                float bottomBonus = (by1 >= h - 4) ? 1.35f : 1.0f;
+                float bottomBonus = (by1 >= h - 4) ? 1.40f : 1.0f;
                 float score = count * fillRatio * bottomBonus;
                 if (score > bestScore) {
                     bestScore = score;
-                    float fcx = (sumX / (float) count) / (float) w;
-                    float fToeY = by0 / (float) h;
-                    best = new FootCandidate(fcx, fToeY, fw, count);
+                    float fcx = ((sumX / (float) count) + 0.5f) / (float) w;
+                    float nx0 = bx0 / (float) w;
+                    float ny0 = by0 / (float) h;
+                    float nx1 = (bx1 + 1) / (float) w;
+                    float ny1 = (by1 + 1) / (float) h;
+                    best = new FootCandidate(nx0, ny0, nx1, ny1, fcx, ny0, fw, count);
                 }
             }
         }
@@ -486,14 +661,14 @@ public final class SoccerBallLogic {
     }
 
     /**
-     * Decides the next upright soccer action given live ball detection, sonar distance (or -1),
-     * and last-seen side memory.
+     * Decides the next upright soccer action given live ball detection and last-seen side memory.
      *
-     * <p><b>CRITICAL:</b> Standing upright even at 155 deg head tilt, Alpha2's camera cannot see
-     * the 0..30 cm zone in front of its toes! Therefore upright mode <b>NEVER blindly kicks</b> —
-     * as soon as the ball enters close range near the bottom of the frame, it returns
-     * {@link SoccerAction#BEND_CHECK_FEET} so the robot bends down deeply (+40 deg), detects its
-     * two white feet, measures the exact centimeter gap, and ONLY kicks when within a few cm!</p>
+     * <p><b>STRICT WALK-FIRST LAW:</b> Whenever the ball is in the <b>top, middle, or upper-bottom</b>
+     * of the upright camera ({@code fy < 0.84 && bottomY < 0.95}), Alpha2 aligns and <b>WALKS TO IT</b>
+     * ({@link SoccerAction#CHASE_FORWARD})! No noisy floor sonar early-bend hijacks, and NEVER blind
+     * upright kicking. Only once the ball reaches the very bottom edge of the upright camera does
+     * Alpha2 stop and execute {@link SoccerAction#BEND_CHECK_FEET} (+48 deg deep bend) to inspect
+     * its two white rounded-rectangle feet!</p>
      */
     public static SoccerAction decideAction(BallDetection det, int sonarCm,
             boolean lastSeenLeft, boolean preferLeftOnCenter) {
@@ -504,24 +679,22 @@ public final class SoccerBallLogic {
         float dx = det.fx - 0.50f;
         float absDx = Math.abs(dx);
 
-        // Ball is entering the close approach zone at the bottom of the upright 155-deg camera
-        // -> bend down deeply (+40 deg) to inspect white feet and exact cm distance!
-        boolean enterCloseVerify = det.fy >= 0.72f
-                || det.bottomY >= 0.88f
-                || (sonarCm > 0 && sonarCm <= 26 && det.fy >= 0.52f);
+        // ONLY bend down to inspect white feet once the ball reaches the VERY BOTTOM EDGE of the
+        // upright 155-deg camera! Top, middle, and upper-bottom MUST walk forward to the ball!
+        boolean atVeryBottomEdge = det.fy >= 0.84f || det.bottomY >= 0.95f;
 
-        if (enterCloseVerify) {
-            if (absDx > 0.26f) {
+        if (atVeryBottomEdge) {
+            if (absDx > 0.28f) {
                 return dx < 0f ? SoccerAction.STEER_LEFT : SoccerAction.STEER_RIGHT;
             }
             return SoccerAction.BEND_CHECK_FEET;
         }
 
-        // Far/mid-range approach: align then walk smoothly toward the ball
-        if (dx < -0.20f) {
+        // Top, middle, or upper-bottom of screen -> steer if off-center, otherwise WALK TO THE BALL!
+        if (dx < -0.22f) {
             return SoccerAction.STEER_LEFT;
         }
-        if (dx > 0.20f) {
+        if (dx > 0.22f) {
             return SoccerAction.STEER_RIGHT;
         }
 
@@ -529,16 +702,20 @@ public final class SoccerBallLogic {
     }
 
     /**
-     * Decides the next action while bent down deeply (+40 deg torso + 155 deg head tilt), using
+     * Decides the next action while bent down deeply (+48 deg torso + 155 deg head tilt), using
      * Alpha2's detected two white rounded-rectangle feet to measure the exact centimeter gap from
-     * the front of the toes to the ball!
+     * the front of the white toes to the ball!
      *
+     * <p><b>IRONCLAD NO-AIR-KICK LAW:</b></p>
      * <ul>
-     *   <li>If {@code gapCm <= MAX_KICK_GAP_CM (7.5 cm)} and lined up in front of left/right foot:
-     *       returns {@link SoccerAction#KICK_LEFT} or {@link SoccerAction#KICK_RIGHT}!</li>
-     *   <li>If {@code gapCm > 7.5 cm} (still too far, e.g. 15 cm away!): returns
-     *       {@link SoccerAction#CHASE_FORWARD} (or {@code STEER_LEFT}/{@code STEER_RIGHT}) with
-     *       the measured {@code gapCm} so the robot walks closer and bends down again to confirm!</li>
+     *   <li>When white feet ARE detected ({@code feet.foundAny == true}): ONLY kicks with whichever
+     *       white foot is nearest when {@code gapCm <= MAX_KICK_GAP_CM (5.5 cm)} AND the ball is
+     *       laterally directly in front of that white foot! If {@code gapCm > 5.5 cm}, returns
+     *       {@code CHASE_FORWARD} (or {@code STEER_*}) so the robot WALKS CLOSER!</li>
+     *   <li>When white feet are NOT detected ({@code feet.foundAny == false}): NEVER kicks a foot
+     *       away! Only kicks if the ball is literally jammed at the very bottom edge
+     *       ({@code ball.bottomY >= 0.94 && ball.fy >= 0.80}) and centered; otherwise returns
+     *       {@code CHASE_FORWARD} so the robot WALKS CLOSER!</li>
      * </ul>
      */
     public static BentDownDecision decideBentDownAction(BallDetection ball, FeetDetection feet,
@@ -549,61 +726,97 @@ public final class SoccerBallLogic {
         FeetDetection effFeet = (feet != null) ? feet : FeetDetection.fallback(Math.max(160, frameW));
         int fh = Math.max(60, frameH);
 
-        // Pick the front toe line of the foot closest laterally to the ball (or combined toe line)
-        float refToeY = effFeet.toeLineY;
-        if (effFeet.foundLeft && effFeet.foundRight) {
-            refToeY = (Math.abs(ball.fx - effFeet.leftCenterX) <= Math.abs(ball.fx - effFeet.rightCenterX))
-                    ? effFeet.leftToeY : effFeet.rightToeY;
-        } else if (effFeet.foundLeft) {
-            refToeY = effFeet.leftToeY;
-        } else if (effFeet.foundRight) {
-            refToeY = effFeet.rightToeY;
-        }
-
-        // Exact centimeter distance from the front of the white toes to the closest edge of the ball
-        float gapPx = (refToeY - ball.bottomY) * fh;
-        float gapCm = Math.max(0f, gapPx / Math.max(1.0f, effFeet.pixelsPerCm));
-
         ForwardKickPlanner.ItemLegEstimate est = ForwardKickPlanner.detectItemLeg(
                 true, ball.fx, ball.fy, headPanDeg, -1);
 
-        if (gapCm <= MAX_KICK_GAP_CM) {
-            // Ball is confirmed within just a few centimeters of the white toes!
-            if (Math.abs(est.bearingDeg) <= 26.0) {
-                boolean useLeft;
-                if (effFeet.foundLeft && effFeet.foundRight && headPanDeg == ForwardKickPlanner.HEAD_PAN_HOME) {
-                    float dLeft = Math.abs(ball.fx - effFeet.leftCenterX);
-                    float dRight = Math.abs(ball.fx - effFeet.rightCenterX);
-                    if (Math.abs(dLeft - dRight) < 0.05f) {
-                        useLeft = preferLeftOnCenter;
-                    } else {
-                        useLeft = (dLeft < dRight);
-                    }
-                } else if ("center".equals(est.legZone)) {
-                    useLeft = preferLeftOnCenter;
-                } else if ("left".equals(est.recommendedLeg)) {
-                    useLeft = true;
+        // --- Case 1: White rounded-rectangle feet ARE recognized in the bent-down frame! ---
+        if (effFeet.foundAny) {
+            // Choose whichever white foot is nearest laterally to the ball
+            boolean nearestLeft;
+            float refToeY;
+            float refFootCenterX;
+            float refFootHalfW;
+
+            if (effFeet.foundLeft && effFeet.foundRight) {
+                float dLeft = Math.abs(ball.fx - effFeet.leftCenterX);
+                float dRight = Math.abs(ball.fx - effFeet.rightCenterX);
+                if (Math.abs(dLeft - dRight) < 0.04f) {
+                    nearestLeft = preferLeftOnCenter;
                 } else {
-                    useLeft = false;
+                    nearestLeft = (dLeft < dRight);
                 }
-                return new BentDownDecision(
-                        useLeft ? SoccerAction.KICK_LEFT : SoccerAction.KICK_RIGHT,
-                        gapCm, effFeet.foundAny);
+                refToeY = nearestLeft ? effFeet.leftToeY : effFeet.rightToeY;
+                refFootCenterX = nearestLeft ? effFeet.leftCenterX : effFeet.rightCenterX;
+                refFootHalfW = (nearestLeft ? effFeet.leftWidth : effFeet.rightWidth) * 0.5f;
+            } else if (effFeet.foundLeft) {
+                nearestLeft = true;
+                refToeY = effFeet.leftToeY;
+                refFootCenterX = effFeet.leftCenterX;
+                refFootHalfW = effFeet.leftWidth * 0.5f;
+            } else {
+                nearestLeft = false;
+                refToeY = effFeet.rightToeY;
+                refFootCenterX = effFeet.rightCenterX;
+                refFootHalfW = effFeet.rightWidth * 0.5f;
             }
-            // Right beside the feet, off to the side -> pivot cleanly to put a foot behind it!
-            return new BentDownDecision(
-                    est.bearingDeg < 0.0 ? SoccerAction.STEER_LEFT : SoccerAction.STEER_RIGHT,
-                    gapCm, effFeet.foundAny);
+
+            // Exact centimeter distance from the front white toes to the closest edge of the ball
+            float gapPx = (refToeY - ball.bottomY) * fh;
+            float gapCm = Math.max(0f, gapPx / Math.max(1.0f, effFeet.pixelsPerCm));
+
+            if (gapCm <= MAX_KICK_GAP_CM) {
+                // Verify the ball is DIRECTLY in front of the nearest white foot (not way off to the side!)
+                boolean laterallyInFront = (headPanDeg == ForwardKickPlanner.HEAD_PAN_HOME)
+                        ? (Math.abs(ball.fx - refFootCenterX) <= Math.max(0.14f, refFootHalfW + 0.10f))
+                        : (Math.abs(est.bearingDeg) <= 22.0);
+                if (laterallyInFront) {
+                    return new BentDownDecision(
+                            nearestLeft ? SoccerAction.KICK_LEFT : SoccerAction.KICK_RIGHT,
+                            gapCm, true);
+                }
+                // Close in Y, but off to the side of the feet -> micro-align so a foot is directly behind it!
+                return new BentDownDecision(
+                        est.bearingDeg < 0.0 ? SoccerAction.STEER_LEFT : SoccerAction.STEER_RIGHT,
+                        gapCm, true);
+            }
+
+            // Ball is STILL > 5.5 cm from the white toes -> DO NOT KICK! Align or WALK CLOSER!
+            if (est.bearingDeg < -14.0) {
+                return new BentDownDecision(SoccerAction.STEER_LEFT, gapCm, true);
+            }
+            if (est.bearingDeg > 14.0) {
+                return new BentDownDecision(SoccerAction.STEER_RIGHT, gapCm, true);
+            }
+            return new BentDownDecision(SoccerAction.CHASE_FORWARD, gapCm, true);
         }
 
-        // Ball is STILL too far from the toes (> 7.5 cm) -> NEVER kick empty air! Align or step closer!
+        // --- Case 2: White feet NOT visible (e.g. pure white floor or feet clipped off bottom) ---
+        // NEVER kick a foot away! Only allow kick if ball is literally jammed into the absolute bottom
+        // edge (bottomY >= 0.94 && fy >= 0.80) AND dead-centered! Otherwise WALK CLOSER!
+        float fallbackGapPx = (FALLBACK_BENT_TOE_LINE_Y - ball.bottomY) * fh;
+        float estGapCm = Math.max(0f, fallbackGapPx / Math.max(1.0f, effFeet.pixelsPerCm));
+
+        if (ball.bottomY >= 0.94f && ball.fy >= 0.80f && Math.abs(est.bearingDeg) <= 20.0) {
+            boolean useLeft;
+            if ("center".equals(est.legZone)) {
+                useLeft = preferLeftOnCenter;
+            } else {
+                useLeft = "left".equals(est.recommendedLeg);
+            }
+            return new BentDownDecision(
+                    useLeft ? SoccerAction.KICK_LEFT : SoccerAction.KICK_RIGHT,
+                    Math.min(estGapCm, 3.5f), false);
+        }
+
+        // Not directly at the bottom edge -> force WALK CLOSER (minimum 10 cm step so it moves forward!)
+        float walkGapCm = Math.max(10.0f, estGapCm + 6.0f);
         if (est.bearingDeg < -14.0) {
-            return new BentDownDecision(SoccerAction.STEER_LEFT, gapCm, effFeet.foundAny);
+            return new BentDownDecision(SoccerAction.STEER_LEFT, walkGapCm, false);
         }
         if (est.bearingDeg > 14.0) {
-            return new BentDownDecision(SoccerAction.STEER_RIGHT, gapCm, effFeet.foundAny);
+            return new BentDownDecision(SoccerAction.STEER_RIGHT, walkGapCm, false);
         }
-        return new BentDownDecision(SoccerAction.CHASE_FORWARD, gapCm, effFeet.foundAny);
+        return new BentDownDecision(SoccerAction.CHASE_FORWARD, walkGapCm, false);
     }
 
     /** Backwards-compatible overload using fallback foot geometry. */
