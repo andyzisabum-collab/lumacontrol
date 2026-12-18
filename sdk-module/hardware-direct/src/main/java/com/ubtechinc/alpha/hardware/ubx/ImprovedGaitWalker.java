@@ -112,11 +112,11 @@ public final class ImprovedGaitWalker implements WalkSession {
     // minimal hip sway, clean ankle flick, + backward-leaning accelerometer pitch stabilization.
     private static final double SLOW_X_NEUTRAL_M = -0.023;
     private static final double SLOW_FOOT_PITCH_DEG = +1.5;       // positive fp => torso leans 1.5 deg BACKWARD!
-    private static final double SLOW_ROLL_HIP_DEG = 5.8;          // minimal hip sway
-    private static final double SLOW_ROLL_ANKLE_DEG = 7.6;
+    private static final double SLOW_ROLL_HIP_DEG = 4.4;          // minimal hip sway (8 deg total span, down from 12 deg)
+    private static final double SLOW_ROLL_ANKLE_DEG = 6.6;        // clean stance transfer keeping CoM well inside sole
     private static final double SLOW_FLICK_FWD_DEG = 12.5;
     private static final double SLOW_FLICK_BACK_DEG = 11.5;
-    private static final double SLOW_OUT_ROLL_DEG = 2.0;
+    private static final double SLOW_OUT_ROLL_DEG = 1.5;
     private static final double SLOW_STRIDE_HALF_FWD_M = 0.0110;
     private static final double SLOW_STRIDE_HALF_BACK_M = 0.0100;
     private static final double SLOW_LIFT_PEAK_M = 0.0120;
@@ -776,16 +776,9 @@ public final class ImprovedGaitWalker implements WalkSession {
         }
         lastPitchTrimDeg = pitchTrimDeg;
 
-        double rollErr = (rollDeg - baselineRollDeg) - (ACCEL_EXPECTED_SWAY_ROLL_DEG * expectedRollNorm);
-        if (Math.abs(rollErr) > ACCEL_ROLL_DEADBAND_DEG) {
-            double excess = rollErr - Math.signum(rollErr) * ACCEL_ROLL_DEADBAND_DEG;
-            double desiredRoll = clampDouble(-excess * 0.16, -ACCEL_ROLL_TRIM_MAX_DEG, ACCEL_ROLL_TRIM_MAX_DEG);
-            rollTrimDeg += clampDouble(desiredRoll - rollTrimDeg, -0.6, 0.6);
-            corrected = true;
-        } else {
-            rollTrimDeg *= 0.72;
-            if (Math.abs(rollTrimDeg) < 0.1) rollTrimDeg = 0.0;
-        }
+        // Keep lateral roll open-loop and restrained during Slow Walk so accel phase lag
+        // never pumps extra hip sway; accel stabilizes backward pitch and guards falls only.
+        rollTrimDeg = 0.0;
 
         if (corrected) {
             accelCorrections++;

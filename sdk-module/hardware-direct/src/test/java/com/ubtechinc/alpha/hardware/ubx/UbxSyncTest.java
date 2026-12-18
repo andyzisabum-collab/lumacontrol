@@ -293,6 +293,16 @@ public final class UbxSyncTest {
         }
     }
 
+    /** 7. SyncClock.resetStartMonoMs re-anchors t=0 cleanly after Living Presence drain. */
+    private static void testSyncClockResetAfterIdleDrain() {
+        UbxPlayer.SyncClock sync = new UbxPlayer.SyncClock(false);
+        sync.resetStartMonoMs(50_000L);
+        checkEq(sync.startMonoMs(), 50_000L, "resetStartMonoMs shifts non-audio-wait t=0 cleanly");
+        sync.abort();
+        sync.resetStartMonoMs(60_000L);
+        checkEq(sync.startMonoMs(), 50_000L, "resetStartMonoMs ignored once aborted");
+    }
+
     public static void main(String[] args) throws Exception {
         testSyncClockBarrier();
         testSyncClockAdjust();
@@ -300,6 +310,7 @@ public final class UbxSyncTest {
         testMultiBlockTimelineAlignment();
         testSilentVoiceLeadInNotDuplicated();
         testMoveMsClampAndZeroBoundFallback();
+        testSyncClockResetAfterIdleDrain();
         System.out.println("UbxSyncTest: " + passed + " checks passed.");
     }
 }

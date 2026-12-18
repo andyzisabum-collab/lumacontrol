@@ -147,6 +147,7 @@ package com.ubtechinc.alpha.hardware;
 public class DirectChestController {
     public static void claimExternalMotion(long durationMs) {}
     public static boolean isExternalMotionActive() { return false; }
+    public static long remainingIdleSettleMs() { return 0L; }
     public boolean isAvailable() { return true; }
     public boolean playAllServos(int[] angles, short timeMs) { return true; }
     public void setQuietTx(boolean q) {}

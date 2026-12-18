@@ -49,8 +49,14 @@
     if (p === "STRETCHING") return en ? "Taking a smooth stretch!" : "正在舒服地伸懶腰！";
     if (p === "PONDERING") return en ? "Pausing thoughtfully to ponder" : "正托腮若有所思中";
     if (p === "DELIGHTED") return en ? "Happy bounce!" : "開心地輕輕彈跳！";
+    if (p === "SWEEPING_FEET") return en ? "Bending low — sweeping eyes across floor & feet for objects!" : "正安全彎腰俯視雙腳周圍，搜尋地面可踢物品！";
+    if (p === "EUREKA") return en ? "Eureka! Breakthrough insight!" : "靈光一閃！想通了！";
+    if (p.indexOf("ACT_") === 0) {
+      const pretty = p.slice(4).toLowerCase().replace(/_/g, " ");
+      return en ? ("Autonomous Life · " + pretty) : ("自主生命 · " + pretty);
+    }
     if (p === "FALL_RECOVERING") return en ? "Yielding to Fall Recovery..." : "配合防摔起身中...";
-    if (p === "THINKING") return en ? "Inspecting environment in place" : "原地仔細觀察周圍環境中";
+    if (p === "THINKING") return en ? "Neural Cortex active — mapping & reasoning in place" : "神經中樞深度思考中 — 即時掃描與推理環境";
     if (p === "KICKING") return en ? "Kicking a floor item straight forward!" : "正在平衡向前踢開地面物品！";
     if (p === "BACKING_UP") return en ? "Stepping back gently" : "輕輕後退騰出空間";
     if (p === "AVOIDING_WALL") return en ? "Stepping around an obstacle" : "繞開前方的障礙物";
@@ -557,6 +563,389 @@
         visionEmpty.style.display = "flex";
       }
     }
+
+    renderThinkingCortex(s);
+  }
+
+  // ── Neural Cortex · Live Mind Radar + Brainwave Renderer ──────────────
+  const cortexAnim = {
+    rafId: 0,
+    displayPan: 120,
+    targetPan: 120,
+    activeSector: 3,
+    thinking: false,
+    sweeping: false,
+    focus: 65,
+    curiosity: 72,
+    creativity: 58,
+    sectors: [
+      { i: 0, pan: 86, label: "Far Left", sonarCm: -1, interest: 50, tag: "unscanned", scans: 0 },
+      { i: 1, pan: 98, label: "Left", sonarCm: -1, interest: 55, tag: "unscanned", scans: 0 },
+      { i: 2, pan: 109, label: "Front-Left", sonarCm: -1, interest: 60, tag: "unscanned", scans: 0 },
+      { i: 3, pan: 120, label: "Center", sonarCm: -1, interest: 65, tag: "unscanned", scans: 0 },
+      { i: 4, pan: 131, label: "Front-Right", sonarCm: -1, interest: 60, tag: "unscanned", scans: 0 },
+      { i: 5, pan: 142, label: "Right", sonarCm: -1, interest: 55, tag: "unscanned", scans: 0 },
+      { i: 6, pan: 154, label: "Far Right", sonarCm: -1, interest: 50, tag: "unscanned", scans: 0 }
+    ],
+    lastHeadline: "",
+    typeTimer: 0
+  };
+
+  function typewriteHeadline(node, text) {
+    if (!node) return;
+    if (cortexAnim.lastHeadline === text) return;
+    cortexAnim.lastHeadline = text;
+    if (cortexAnim.typeTimer) {
+      clearInterval(cortexAnim.typeTimer);
+      cortexAnim.typeTimer = 0;
+    }
+    if (!text) {
+      node.textContent = "";
+      return;
+    }
+    let idx = 0;
+    const step = Math.max(1, Math.ceil(text.length / 32));
+    node.textContent = "";
+    cortexAnim.typeTimer = setInterval(function () {
+      idx += step;
+      if (idx >= text.length) {
+        node.textContent = text;
+        clearInterval(cortexAnim.typeTimer);
+        cortexAnim.typeTimer = 0;
+      } else {
+        node.textContent = text.slice(0, idx);
+      }
+    }, 22);
+  }
+
+  function sectorTagColor(tag, alpha) {
+    const a = alpha == null ? 1 : alpha;
+    if (tag === "person") return "rgba(52, 211, 153, " + a + ")";
+    if (tag === "floor") return "rgba(251, 191, 36, " + a + ")";
+    if (tag === "object") return "rgba(167, 139, 250, " + a + ")";
+    if (tag === "wall") return "rgba(251, 113, 133, " + a + ")";
+    if (tag === "clear") return "rgba(56, 189, 248, " + a + ")";
+    return "rgba(148, 163, 184, " + (a * 0.45) + ")";
+  }
+
+  function drawCortexRadar(nowMs) {
+    const canvas = el("thinkingRadarCanvas");
+    if (!canvas) {
+      cortexAnim.rafId = 0;
+      return;
+    }
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    const w = canvas.width;
+    const h = canvas.height;
+    ctx.clearRect(0, 0, w, h);
+
+    const cx = w * 0.5;
+    const cy = h * 0.67;
+    const maxR = Math.min(w * 0.44, h * 0.57);
+    const t = nowMs * 0.001;
+
+    // Smoothly lerp live beam toward real headPanDeg
+    const panDiff = cortexAnim.targetPan - cortexAnim.displayPan;
+    cortexAnim.displayPan += panDiff * 0.14;
+    const idleWobble = cortexAnim.thinking ? Math.sin(t * 2.2) * 1.4 : Math.sin(t * 0.9) * 0.6;
+    const beamPan = cortexAnim.displayPan + idleWobble;
+
+    // Map panDeg [80..160] -> polar angle [-PI/2 - 58deg .. -PI/2 + 58deg]
+    function panToAngle(pan) {
+      const norm = (pan - 120) / 40; // -1..+1
+      return -Math.PI * 0.5 + norm * (Math.PI * 0.36);
+    }
+
+    // Concentric range rings (40cm, 100cm, 180cm)
+    ctx.save();
+    for (let rIdx = 1; rIdx <= 3; rIdx++) {
+      const rr = (maxR * rIdx) / 3;
+      ctx.beginPath();
+      ctx.arc(cx, cy, rr, panToAngle(79), panToAngle(161));
+      ctx.strokeStyle = rIdx === 3 ? "rgba(56, 189, 248, 0.24)" : "rgba(148, 163, 184, 0.14)";
+      ctx.lineWidth = rIdx === 3 ? 1.2 : 1;
+      ctx.stroke();
+    }
+
+    // 7 spatial radar wedges
+    const sectors = cortexAnim.sectors || [];
+    const halfSpan = (Math.PI * 0.36 * 2) / (Math.max(1, sectors.length) * 2);
+    for (let i = 0; i < sectors.length; i++) {
+      const sec = sectors[i];
+      const ang = panToAngle(sec.pan);
+      const a0 = ang - halfSpan * 0.92;
+      const a1 = ang + halfSpan * 0.92;
+      const isAct = (i === cortexAnim.activeSector);
+
+      const distNorm = (sec.sonarCm > 0)
+        ? Math.max(0.24, Math.min(1.0, sec.sonarCm / 180))
+        : (sec.scans > 0 ? 0.82 : 0.44);
+      const wedgeR = maxR * distNorm;
+
+      // Sector fill
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.arc(cx, cy, wedgeR, a0, a1);
+      ctx.closePath();
+      ctx.fillStyle = sectorTagColor(sec.tag, isAct ? 0.34 : (sec.scans > 0 ? 0.19 : 0.08));
+      ctx.fill();
+
+      // Outer arc highlight
+      ctx.beginPath();
+      ctx.arc(cx, cy, wedgeR, a0, a1);
+      ctx.strokeStyle = sectorTagColor(sec.tag, isAct ? 0.95 : 0.55);
+      ctx.lineWidth = isAct ? 2.6 : 1.5;
+      ctx.stroke();
+
+      // Target blip ping when person/floor/object detected
+      if (sec.tag === "person" || sec.tag === "floor" || sec.tag === "object") {
+        const bx = cx + Math.cos(ang) * (wedgeR * 0.82);
+        const by = cy + Math.sin(ang) * (wedgeR * 0.82);
+        const pulse = 3.2 + Math.sin(t * 4.5 + i) * 1.4;
+        ctx.beginPath();
+        ctx.arc(bx, by, pulse + 3, 0, Math.PI * 2);
+        ctx.strokeStyle = sectorTagColor(sec.tag, 0.38);
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(bx, by, 3.2, 0, Math.PI * 2);
+        ctx.fillStyle = sectorTagColor(sec.tag, 0.98);
+        ctx.fill();
+      }
+    }
+
+    // Live glowing head-pan gaze beam
+    const beamAng = panToAngle(beamPan);
+    const beamGrad = ctx.createRadialGradient(cx, cy, 4, cx, cy, maxR);
+    if (cortexAnim.sweeping) {
+      beamGrad.addColorStop(0, "rgba(251, 191, 36, 0.58)");
+      beamGrad.addColorStop(1, "rgba(251, 191, 36, 0.02)");
+    } else if (cortexAnim.thinking) {
+      beamGrad.addColorStop(0, "rgba(167, 139, 250, 0.52)");
+      beamGrad.addColorStop(1, "rgba(56, 189, 248, 0.03)");
+    } else {
+      beamGrad.addColorStop(0, "rgba(56, 189, 248, 0.34)");
+      beamGrad.addColorStop(1, "rgba(56, 189, 248, 0.02)");
+    }
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.arc(cx, cy, maxR * 1.02, beamAng - 0.14, beamAng + 0.14);
+    ctx.closePath();
+    ctx.fillStyle = beamGrad;
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(cx + Math.cos(beamAng) * maxR, cy + Math.sin(beamAng) * maxR);
+    ctx.strokeStyle = cortexAnim.sweeping ? "#fbbf24" : (cortexAnim.thinking ? "#c4b5fd" : "#38bdf8");
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    // Robot origin node
+    ctx.beginPath();
+    ctx.arc(cx, cy, 6, 0, Math.PI * 2);
+    ctx.fillStyle = cortexAnim.sweeping ? "#fbbf24" : (cortexAnim.thinking ? "#a78bfa" : "#38bdf8");
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(cx, cy, 10 + Math.sin(t * 3.4) * 2.5, 0, Math.PI * 2);
+    ctx.strokeStyle = cortexAnim.sweeping ? "rgba(251,191,36,0.45)" : "rgba(167,139,250,0.42)";
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+
+    // Bottom Neural Brainwave Oscilloscope driven by Focus / Curiosity / Creativity
+    const waveY = h * 0.86;
+    const amp = (cortexAnim.thinking ? 13 : 6.5) * (0.5 + (cortexAnim.creativity / 200));
+    const freq = 0.022 + (cortexAnim.focus / 4500);
+    const speed = cortexAnim.thinking ? 4.2 : 1.6;
+
+    // Subtle baseline
+    ctx.beginPath();
+    ctx.moveTo(14, waveY);
+    ctx.lineTo(w - 14, waveY);
+    ctx.strokeStyle = "rgba(148, 163, 184, 0.14)";
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    // Primary cyan/violet neural wave
+    ctx.beginPath();
+    for (let x = 14; x <= w - 14; x += 3) {
+      const env = Math.sin(((x - 14) / (w - 28)) * Math.PI);
+      const y = waveY
+        + Math.sin(x * freq + t * speed) * amp * env
+        + Math.sin(x * freq * 2.1 - t * speed * 1.45) * (amp * 0.42) * env;
+      if (x === 14) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    const waveGrad = ctx.createLinearGradient(14, 0, w - 14, 0);
+    waveGrad.addColorStop(0, "rgba(56, 189, 248, 0.78)");
+    waveGrad.addColorStop(0.5, "rgba(167, 139, 250, 0.95)");
+    waveGrad.addColorStop(1, "rgba(52, 211, 153, 0.78)");
+    ctx.strokeStyle = waveGrad;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    // Secondary amber curiosity harmonic
+    ctx.beginPath();
+    const curAmp = amp * (0.28 + cortexAnim.curiosity / 260);
+    for (let x = 14; x <= w - 14; x += 4) {
+      const env = Math.sin(((x - 14) / (w - 28)) * Math.PI);
+      const y = waveY + Math.cos(x * freq * 1.65 - t * speed * 1.15) * curAmp * env;
+      if (x === 14) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.strokeStyle = "rgba(251, 191, 36, 0.42)";
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+    ctx.restore();
+
+    if (!document.hidden) {
+      cortexAnim.rafId = requestAnimationFrame(drawCortexRadar);
+    } else {
+      cortexAnim.rafId = 0;
+    }
+  }
+
+  function ensureCortexAnimation() {
+    if (!cortexAnim.rafId && el("thinkingRadarCanvas") && !document.hidden) {
+      cortexAnim.rafId = requestAnimationFrame(drawCortexRadar);
+    }
+  }
+
+  document.addEventListener("visibilitychange", function () {
+    if (!document.hidden) ensureCortexAnimation();
+  });
+
+  function renderThinkingCortex(s) {
+    const card = el("thinkingCortexCard");
+    if (!card) return;
+    const cortex = (s && s.thinkingCortex && typeof s.thinkingCortex === "object") ? s.thinkingCortex : null;
+    const isThinking = !!s.thinkingMode;
+    const isSweeping = s.thinkingPhase === "SWEEPING_FEET";
+    card.classList.toggle("is-thinking", isThinking);
+    card.classList.toggle("is-sweeping", isSweeping);
+
+    cortexAnim.thinking = isThinking;
+    cortexAnim.sweeping = isSweeping;
+    if (typeof s.headPanDeg === "number") {
+      cortexAnim.targetPan = s.headPanDeg;
+    } else if (cortex && typeof cortex.activePanDeg === "number") {
+      cortexAnim.targetPan = cortex.activePanDeg;
+    }
+
+    const sweepsBadge = el("cortexFloorSweepsBadge");
+    if (sweepsBadge) {
+      const fc = s.floorSweepsCount || 0;
+      sweepsBadge.textContent = isEn()
+        ? ("Floor sweeps: " + fc)
+        : ("地面巡檢：" + fc + " 次");
+    }
+
+    if (cortex) {
+      if (Array.isArray(cortex.sectors) && cortex.sectors.length > 0) {
+        cortexAnim.sectors = cortex.sectors;
+      }
+      if (typeof cortex.activeSector === "number") {
+        cortexAnim.activeSector = cortex.activeSector;
+      }
+      cortexAnim.focus = typeof cortex.focus === "number" ? cortex.focus : 65;
+      cortexAnim.curiosity = typeof cortex.curiosity === "number" ? cortex.curiosity : 72;
+      cortexAnim.creativity = typeof cortex.creativity === "number" ? cortex.creativity : 58;
+      const mapCov = typeof cortex.mapCoverage === "number" ? cortex.mapCoverage : 0;
+
+      const postureBadge = el("cortexPostureBadge");
+      if (postureBadge) {
+        postureBadge.textContent = isSweeping
+          ? (isEn() ? "Ground Floor Sweep" : "低頭地面巡檢")
+          : (cortex.postureLabel || "Survey Poise");
+      }
+
+      const countBadge = el("cortexThoughtCount");
+      if (countBadge) {
+        const tc = cortex.thoughtCount || 0;
+        countBadge.textContent = isEn() ? (tc + " thoughts") : (tc + " 條思緒");
+      }
+
+      const stageIdx = typeof cortex.stageIndex === "number" ? cortex.stageIndex : 0;
+      const stageCode = cortex.stage || "PERCEIVE";
+      const stagePills = card.querySelectorAll("[data-cortex-stage]");
+      stagePills.forEach(function (pill, idx) {
+        const code = pill.getAttribute("data-cortex-stage");
+        pill.classList.toggle("is-active", code === stageCode);
+        pill.classList.toggle("is-done", idx < stageIdx);
+      });
+
+      const sectorReadout = el("cortexSectorReadout");
+      if (sectorReadout) {
+        const sec = cortexAnim.sectors[cortexAnim.activeSector];
+        const panShow = Math.round(cortexAnim.targetPan);
+        if (sec) {
+          const sonarBit = sec.sonarCm > 0 ? (" · " + sec.sonarCm + " cm") : "";
+          sectorReadout.textContent = sec.label + " · " + panShow + "°" + sonarBit
+            + (sec.detail ? (" · " + sec.detail) : "");
+        } else {
+          sectorReadout.textContent = panShow + "°";
+        }
+      }
+
+      const headlineText = isSweeping
+        ? (s.lastThought || "Bending down smoothly so my camera faces the ground, sweeping left and right around my feet for kickable objects!")
+        : (cortex.headline || s.lastThought || "");
+      typewriteHeadline(el("cortexHeadline"), headlineText);
+
+      const hypEl = el("cortexHypothesis");
+      if (hypEl && cortex.hypothesis) {
+        hypEl.textContent = cortex.hypothesis;
+      }
+
+      const setBar = function (valId, barId, pct) {
+        const vEl = el(valId);
+        const bEl = el(barId);
+        const clamped = Math.max(0, Math.min(100, Math.round(pct)));
+        if (vEl) vEl.textContent = clamped + "%";
+        if (bEl) bEl.style.width = clamped + "%";
+      };
+      setBar("cortexFocusVal", "cortexFocusBar", cortexAnim.focus);
+      setBar("cortexCuriosityVal", "cortexCuriosityBar", cortexAnim.curiosity);
+      setBar("cortexCreativityVal", "cortexCreativityBar", cortexAnim.creativity);
+      setBar("cortexMapVal", "cortexMapBar", mapCov);
+    }
+
+    // Live scrolling Mind Stream feed (latest 6 thoughts)
+    const feed = el("cortexLiveFeed");
+    if (feed) {
+      const entries = Array.isArray(s.thoughtLog) ? s.thoughtLog : [];
+      feed.innerHTML = "";
+      if (entries.length === 0) {
+        const empty = document.createElement("div");
+        empty.className = "cortex-feed-empty";
+        empty.textContent = isEn()
+          ? "Turn on Thinking Mode or tap a Neural Spark above to ignite the live Mind Stream."
+          : "開啟思維模式或點擊上方神經火花按鈕，即時觀看 Luma 的思考串流。";
+        feed.appendChild(empty);
+      } else {
+        entries.slice(0, 6).forEach(function (entry) {
+          const row = document.createElement("div");
+          row.className = "cortex-feed-row kind-" + (entry.kind || "action");
+          const tm = document.createElement("span");
+          tm.className = "cortex-feed-time";
+          tm.textContent = formatClock(entry.timeMs);
+          const tag = document.createElement("span");
+          tag.className = "cortex-feed-tag";
+          tag.textContent = (entry.kind || "mind");
+          const txt = document.createElement("span");
+          txt.className = "cortex-feed-text";
+          txt.textContent = entry.text || "";
+          row.appendChild(tm);
+          row.appendChild(tag);
+          row.appendChild(txt);
+          feed.appendChild(row);
+        });
+      }
+    }
+
+    ensureCortexAnimation();
   }
 
   function refreshAutonomyStatus() {
@@ -576,6 +965,24 @@
     Alpha2Api.autonomyThinkingSet({ enabled: String(!!enabled) }).then(function (res) {
       if (res && res.ok) renderAutonomyState(res);
     });
+  };
+
+  window.autonomyThinkSpark = function (spark) {
+    const type = String(spark || "scan");
+    const btn = document.querySelector('.cortex-spark-btn[data-spark="' + type + '"]');
+    if (btn) {
+      btn.classList.add("is-firing");
+      setTimeout(function () { btn.classList.remove("is-firing"); }, 650);
+    }
+    if (typeof api === "function") {
+      api("autonomy/think/spark", { spark: type }).then(function (res) {
+        if (res && res.ok) renderAutonomyState(res);
+        setTimeout(refreshAutonomyStatus, 450);
+        setTimeout(refreshAutonomyStatus, 1400);
+      }).catch(function () {
+        refreshAutonomyStatus();
+      });
+    }
   };
 
   window.autonomyToggleKickObjects = function (enabled) {

@@ -197,6 +197,13 @@ public final class UbxPlayer {
             }
         }
 
+        /** Re-anchors monotonic zero before Frame 0 after draining an in-flight idle move. */
+        void resetStartMonoMs(long newStartMonoMs) {
+            if (!aborted && newStartMonoMs > 0L) {
+                startMonoMs = newStartMonoMs;
+            }
+        }
+
         /** Aborts waiting immediately (called by stop() or fatal interruption). */
         void abort() {
             aborted = true;
@@ -487,6 +494,19 @@ public final class UbxPlayer {
             if (initialStart < 0L || gen != playbackGen || stopReq || Thread.currentThread().isInterrupted()) {
                 return;
             }
+            // When not gated on a t=0 audio track (silent actions or delayed music cues), wait out
+            // any in-flight Living Presence idle servo move before Frame 0 and re-anchor t=0 so both
+            // Frame 0 and any delayed music stay locked together.
+            if (!sync.waitsForAudio()) {
+                long idleRemMs = DirectChestController.remainingIdleSettleMs();
+                if (idleRemMs > 0L) {
+                    long drainMs = idleRemMs + 50L;
+                    DirectChestController.claimExternalMotion(drainMs + 2_000L);
+                    if (!sleepInterruptibly(drainMs)) return;
+                    if (gen != playbackGen || stopReq || Thread.currentThread().isInterrupted()) return;
+                    sync.resetStartMonoMs(nowMs());
+                }
+            }
             for (Slot s : plan) {
                 if (gen != playbackGen || stopReq || Thread.currentThread().isInterrupted()) break;
                 long wait = sync.startMonoMs() + s.startMs - nowMs();
@@ -563,7 +583,37 @@ public final class UbxPlayer {
                         if (isInitialSyncSong) sync.releaseAt(nowMs());
                         continue;
                     }
-                    if (!isInitialSyncSong) {
+                    if (isInitialSyncSong) {
+                        // Drain any in-flight Living Presence servo move AFTER MediaPlayer.prepare()
+                        // finishes (overlapping prepare with drain) so the chest MCU is 100% idle
+                        // the instant music starts and SyncClock releases Frame 0.
+                        long idleRemMs = DirectChestController.remainingIdleSettleMs();
+                        if (idleRemMs > 0L) {
+                            long drainMs = idleRemMs + 50L;
+                            Log.i(TAG, "waiting " + drainMs + "ms for Living Presence move to settle before music start");
+                            DirectChestController.claimExternalMotion(drainMs + AUDIO_PREPARE_TIMEOUT_MS);
+                            if (!sleepInterruptibly(drainMs)) {
+                                releaseQuietly(prepared);
+                                break;
+                            }
+                            if (gen != playbackGen || voiceStopReq || Thread.currentThread().isInterrupted()) {
+                                releaseQuietly(prepared);
+                                break;
+                            }
+                        }
+                    } else {
+                        long idleRemMs = DirectChestController.remainingIdleSettleMs();
+                        if (idleRemMs > 0L && v.startMs < 1_000L) {
+                            long drainMs = idleRemMs + 50L;
+                            if (!sleepInterruptibly(drainMs)) {
+                                releaseQuietly(prepared);
+                                break;
+                            }
+                            if (gen != playbackGen || voiceStopReq || Thread.currentThread().isInterrupted()) {
+                                releaseQuietly(prepared);
+                                break;
+                            }
+                        }
                         long waitExact = sync.startMonoMs() + v.startMs - nowMs();
                         if (waitExact > 0L && !sleepInterruptibly(waitExact)) {
                             releaseQuietly(prepared);
@@ -628,7 +678,16 @@ public final class UbxPlayer {
                     }
                     stopVoiceAndNotify(gen);
                 } else {
-                    if (!isInitialSyncSong) {
+                    if (isInitialSyncSong) {
+                        long idleRemMs = DirectChestController.remainingIdleSettleMs();
+                        if (idleRemMs > 0L) {
+                            long drainMs = idleRemMs + 50L;
+                            Log.i(TAG, "waiting " + drainMs + "ms for Living Presence move to settle before stream start");
+                            DirectChestController.claimExternalMotion(drainMs + AUDIO_PREPARE_TIMEOUT_MS);
+                            if (!sleepInterruptibly(drainMs)) break;
+                            if (gen != playbackGen || voiceStopReq || Thread.currentThread().isInterrupted()) break;
+                        }
+                    } else {
                         long wait = sync.startMonoMs() + v.startMs - nowMs();
                         if (wait > 0L && !sleepInterruptibly(wait)) break;
                         if (gen != playbackGen || voiceStopReq || Thread.currentThread().isInterrupted()) break;

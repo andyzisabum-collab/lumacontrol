@@ -53,6 +53,8 @@ public final class AutonomousLifeChoreographer {
         STRETCH,
         PONDER,
         SEARCH_ROOM_SCAN,
+        PERFORM_LIVELY_ACT,
+        FLOOR_SWEEP_FEET,
         WALK_EXPLORE
     }
 
@@ -68,6 +70,8 @@ public final class AutonomousLifeChoreographer {
         public long timeSinceLastPonderMs;
         public long timeSinceLastScanMs;
         public long timeSinceLastGreetMs;
+        public long timeSinceLastLivelyActMs;
+        public long timeSinceLastFloorSweepMs;
 
         public boolean wallBlocked;
         public boolean faceVisible;
@@ -111,6 +115,11 @@ public final class AutonomousLifeChoreographer {
 
     private static final int[] LEG_BEND_LOW_R   = {119, 34, 110, 148, 119};
     private static final int[] LEG_BEND_LOW_L   = {121, 206, 130, 92, 119};
+
+    // FLOOR_DEEP: Z=-191.3mm, tf=+19.0deg (+ headTilt 154 -> camera aimed straight at feet!),
+    // COMx=+24.1mm (squarely centered in flat sole), |COMy|=0.0mm, legM=12deg!
+    private static final int[] LEG_FLOOR_DEEP_R = {119, 32, 133, 128, 119};
+    private static final int[] LEG_FLOOR_DEEP_L = {121, 208, 107, 112, 119};
 
     private static final int[] LEG_STRETCH_R    = {119, 85, 135, 159, 119};
     private static final int[] LEG_STRETCH_L    = {121, 155, 105, 81, 119};
@@ -223,6 +232,45 @@ public final class AutonomousLifeChoreographer {
                 new Stage(s4, 560, 660, "BEND_PEEK_R"),
                 new Stage(s5, 500, 540, "BEND_RISE"),
                 new Stage(s6, 520, 560, "BEND_HOME")
+        };
+    }
+
+    /**
+     * 8-stage ultra-safe deep ground-look foot sweep (triggered every ~90s in Autonomous Life):
+     * bends forward smoothly to {@code LEG_FLOOR_DEEP} (+19 deg torso + headTilt 154 deg so the
+     * camera looks straight down at the floor around both feet) with arms counterbalanced back
+     * so static COM stays dead-center (+24 mm nominal, ~+16 mm with arms back), sweeps head
+     * smoothly across center -> left foot -> inner left -> right foot -> inner right to spot any
+     * kickable items, then rises smoothly back to {@code BOOT_POSE}.
+     */
+    public static Stage[] buildFloorFootSweepStages() {
+        int[] armCounterR = {148, 192, 114};
+        int[] armCounterL = {92,  48,  126};
+        int[] s1 = composePose(ARM_BEND_BAL_R, ARM_BEND_BAL_L, LEG_BEND_PREP_R, LEG_BEND_PREP_L,
+                116, 116, 120, 138);
+        int[] s2 = composePose(armCounterR, armCounterL, LEG_FLOOR_DEEP_R, LEG_FLOOR_DEEP_L,
+                116, 116, 120, 154);
+        int[] s3 = composePose(armCounterR, armCounterL, LEG_FLOOR_DEEP_R, LEG_FLOOR_DEEP_L,
+                116, 116, 94,  152);
+        int[] s4 = composePose(armCounterR, armCounterL, LEG_FLOOR_DEEP_R, LEG_FLOOR_DEEP_L,
+                116, 116, 108, 154);
+        int[] s5 = composePose(armCounterR, armCounterL, LEG_FLOOR_DEEP_R, LEG_FLOOR_DEEP_L,
+                116, 116, 146, 152);
+        int[] s6 = composePose(armCounterR, armCounterL, LEG_FLOOR_DEEP_R, LEG_FLOOR_DEEP_L,
+                116, 116, 132, 154);
+        int[] s7 = composePose(ARM_SIT_PREP_R, ARM_SIT_PREP_L, LEG_BEND_PREP_R, LEG_BEND_PREP_L,
+                118, 118, 120, 132);
+        int[] s8 = composePose(ARM_HOME_R, ARM_HOME_L, LEG_BOOT_R, LEG_BOOT_L,
+                120, 120, 120, 120);
+        return new Stage[] {
+                new Stage(s1, 560, 600, "FLOOR_PREP"),
+                new Stage(s2, 600, 820, "FLOOR_CENTER"),
+                new Stage(s3, 500, 820, "FLOOR_LEFT_FOOT"),
+                new Stage(s4, 420, 720, "FLOOR_LEFT_INNER"),
+                new Stage(s5, 620, 820, "FLOOR_RIGHT_FOOT"),
+                new Stage(s6, 420, 720, "FLOOR_RIGHT_INNER"),
+                new Stage(s7, 580, 620, "FLOOR_RISE_MID"),
+                new Stage(s8, 560, 600, "FLOOR_RISE_HOME")
         };
     }
 
@@ -572,9 +620,11 @@ public final class AutonomousLifeChoreographer {
         public static final long SIT_COOLDOWN_MS      = 42_000L;
         public static final long EXAMINE_COOLDOWN_MS  = 16_000L;
         public static final long KICK_COOLDOWN_MS     = 8_000L;
-        public static final long STRETCH_COOLDOWN_MS  = 50_000L;
-        public static final long PONDER_COOLDOWN_MS   = 38_000L;
-        public static final long SCAN_COOLDOWN_MS     = 20_000L;
+        public static final long STRETCH_COOLDOWN_MS     = 50_000L;
+        public static final long PONDER_COOLDOWN_MS      = 38_000L;
+        public static final long SCAN_COOLDOWN_MS        = 20_000L;
+        public static final long LIVELY_ACT_COOLDOWN_MS  = 10_000L;
+        public static final long FLOOR_SWEEP_COOLDOWN_MS = 90_000L; // ~1.5 minutes
 
         public static LifeAction choose(SensoryInput in) {
             if (in == null) return LifeAction.WALK_EXPLORE;
@@ -622,14 +672,30 @@ public final class AutonomousLifeChoreographer {
                 return LifeAction.AVOID_WALL;
             }
 
-            // 5) After a natural walking burst (~10-18s), express an organic human moment!
-            if (in.walkBurstMs >= 11_000L) {
+            // 4b) Every ~90 seconds (~1.5 minutes), bend straight down to inspect the floor around
+            //     both feet for kickable items!
+            if (in.timeSinceLastFloorSweepMs >= FLOOR_SWEEP_COOLDOWN_MS && in.walkBurstMs >= 3_000L) {
+                return LifeAction.FLOOR_SWEEP_FEET;
+            }
+
+            // 5) Lively personality repertoire & organic human moments after short walking bursts!
+            if (in.walkBurstMs >= 6_500L) {
                 // Sit down to rest & people-watch when energy dips or after exploring a while
-                boolean readyToSit = in.timeSinceLastSitMs >= SIT_COOLDOWN_MS
-                        && (in.energy <= 0.48f || (in.walkBurstMs >= 17_000L && in.randomPercent < 34));
-                if (readyToSit) {
-                    return LifeAction.SIT_DOWN_TO_REST;
+                if (in.walkBurstMs >= 11_000L) {
+                    boolean readyToSit = in.timeSinceLastSitMs >= SIT_COOLDOWN_MS
+                            && (in.energy <= 0.48f || (in.walkBurstMs >= 17_000L && in.randomPercent < 34));
+                    if (readyToSit) {
+                        return LifeAction.SIT_DOWN_TO_REST;
+                    }
                 }
+                // Perform one of 20 creative, lively behaviors frequently so he's super fun to watch!
+                if (in.timeSinceLastLivelyActMs >= LIVELY_ACT_COOLDOWN_MS
+                        && (in.walkBurstMs >= 9_000L || in.randomPercent < 55)) {
+                    return LifeAction.PERFORM_LIVELY_ACT;
+                }
+            }
+
+            if (in.walkBurstMs >= 11_000L) {
                 // Curious room scan looking for recognized people & objects
                 if (in.timeSinceLastScanMs >= SCAN_COOLDOWN_MS
                         && (in.curiosity >= 0.52f || in.randomPercent < 42)) {

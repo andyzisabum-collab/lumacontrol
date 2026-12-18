@@ -610,6 +610,11 @@ public final class LivingIdleController {
 
     /** Called when walk/action/track starts so living idle yields cleanly without fighting. */
     public void notifyExternalMotionYield() {
+        DirectChestController.claimExternalMotion(2_500L);
+        long pauseTarget = System.currentTimeMillis() + 2_500L;
+        if (pauseTarget > manualPauseUntilMs) {
+            manualPauseUntilMs = pauseTarget;
+        }
         activelyAnimating = false;
         synth.resetOnYield();
     }

@@ -229,17 +229,6 @@
       </span>
     </label>
 
-    <label class="card autonomy-switch-card accent-cyan" for="autonomyImprovedWalkToggle">
-      <div class="autonomy-sw-copy">
-        <div class="autonomy-sw-title" data-i18n="autonomy_sw_ikwalk_t">自然步行</div>
-        <div class="autonomy-sw-desc" data-i18n="autonomy_sw_ikwalk_d">更流暢穩定的雙足步態，套用於漫步、跟隨與小智行走</div>
-      </div>
-      <span class="cyber-switch">
-        <input id="autonomyImprovedWalkToggle" type="checkbox" checked onchange="walkImprovedToggleChange(this.checked)">
-        <span class="cyber-switch-track"></span>
-      </span>
-    </label>
-
     <label class="card autonomy-switch-card accent-cyan" for="autonomyAiMicToggle">
       <div class="autonomy-sw-copy">
         <div class="autonomy-sw-title" data-i18n="autonomy_sw_aimic_t">隨時聆聽</div>
@@ -279,6 +268,109 @@
         <button type="button" class="autonomy-sensor-pill" data-wall-sensor="pir" onclick="autonomySetWallSensor('pir')" data-i18n="autonomy_ws_pir">PIR + 相機</button>
         <button type="button" class="autonomy-sensor-pill" data-wall-sensor="both" onclick="autonomySetWallSensor('both')" data-i18n="autonomy_ws_both">兩者 + 相機</button>
         <button type="button" class="autonomy-sensor-pill" data-wall-sensor="camera" onclick="autonomySetWallSensor('camera')" data-i18n="autonomy_ws_camera">僅相機</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- Neural Cortex · Live Mind Studio (Thinking Mode & Ground Sweep HUD) -->
+  <section id="thinkingCortexCard" class="card thinking-cortex-card" aria-label="Neural Cortex Live Mind">
+    <div class="cortex-head">
+      <div class="cortex-title-wrap">
+        <span class="cortex-pulse-dot" aria-hidden="true"></span>
+        <div>
+          <h2 class="cortex-title">Neural Cortex · Live Mind</h2>
+          <div id="cortexSubline" class="cortex-subline">7-sector spatial radar · real-time cognitive stream</div>
+        </div>
+      </div>
+      <div class="cortex-badges">
+        <span id="cortexPostureBadge" class="telemetry-pill pill-violet">Survey Poise</span>
+        <span id="cortexFloorSweepsBadge" class="telemetry-pill pill-amber">Floor sweeps: 0</span>
+        <span id="cortexThoughtCount" class="telemetry-pill pill-cyan">0 thoughts</span>
+      </div>
+    </div>
+
+    <div class="cortex-pipeline" role="list" aria-label="Cognitive pipeline">
+      <div class="cortex-stage-pill is-active" data-cortex-stage="PERCEIVE" role="listitem">
+        <span class="cortex-stage-num">01</span><span>Perceive</span>
+      </div>
+      <div class="cortex-stage-pill" data-cortex-stage="QUESTION" role="listitem">
+        <span class="cortex-stage-num">02</span><span>Question</span>
+      </div>
+      <div class="cortex-stage-pill" data-cortex-stage="HYPOTHESIZE" role="listitem">
+        <span class="cortex-stage-num">03</span><span>Hypothesize</span>
+      </div>
+      <div class="cortex-stage-pill" data-cortex-stage="SYNTHESIZE" role="listitem">
+        <span class="cortex-stage-num">04</span><span>Synthesize</span>
+      </div>
+      <div class="cortex-stage-pill" data-cortex-stage="EUREKA" role="listitem">
+        <span class="cortex-stage-num">05</span><span>Eureka</span>
+      </div>
+      <div class="cortex-stage-pill" data-cortex-stage="MEMORY" role="listitem">
+        <span class="cortex-stage-num">06</span><span>Memory</span>
+      </div>
+    </div>
+
+    <div class="cortex-body-grid">
+      <div class="cortex-radar-panel">
+        <div class="cortex-radar-frame">
+          <canvas id="thinkingRadarCanvas" width="380" height="252" aria-label="7-sector spatial attention radar and brainwave monitor"></canvas>
+        </div>
+        <div class="cortex-radar-footer">
+          <span id="cortexSectorReadout" class="cortex-sector-readout">Center · 120°</span>
+          <div class="cortex-legend" aria-hidden="true">
+            <span class="leg-dot leg-person"></span><span>Person</span>
+            <span class="leg-dot leg-floor"></span><span>Floor</span>
+            <span class="leg-dot leg-object"></span><span>Object</span>
+            <span class="leg-dot leg-wall"></span><span>Wall</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="cortex-mind-panel">
+        <div class="cortex-monologue-box">
+          <div class="cortex-monologue-kicker">INNER MONOLOGUE</div>
+          <div class="cortex-headline-line">
+            <span id="cortexHeadline">Turn on Thinking Mode or trigger a Neural Spark to watch Alpha2 map and reason about the room live.</span>
+            <span class="cortex-caret" aria-hidden="true"></span>
+          </div>
+          <div id="cortexHypothesis" class="cortex-hypothesis">Spatial radar ready · 7 sectors standing by.</div>
+        </div>
+
+        <div class="cortex-metrics-grid">
+          <div class="cortex-metric">
+            <div class="cortex-metric-top"><span>Focus</span><strong id="cortexFocusVal">65%</strong></div>
+            <div class="cortex-bar-track"><div id="cortexFocusBar" class="cortex-bar-fill bar-cyan" style="width:65%"></div></div>
+          </div>
+          <div class="cortex-metric">
+            <div class="cortex-metric-top"><span>Curiosity</span><strong id="cortexCuriosityVal">72%</strong></div>
+            <div class="cortex-bar-track"><div id="cortexCuriosityBar" class="cortex-bar-fill bar-amber" style="width:72%"></div></div>
+          </div>
+          <div class="cortex-metric">
+            <div class="cortex-metric-top"><span>Creativity</span><strong id="cortexCreativityVal">58%</strong></div>
+            <div class="cortex-bar-track"><div id="cortexCreativityBar" class="cortex-bar-fill bar-violet" style="width:58%"></div></div>
+          </div>
+          <div class="cortex-metric">
+            <div class="cortex-metric-top"><span>Room Map</span><strong id="cortexMapVal">0%</strong></div>
+            <div class="cortex-bar-track"><div id="cortexMapBar" class="cortex-bar-fill bar-emerald" style="width:0%"></div></div>
+          </div>
+        </div>
+
+        <div class="cortex-spark-row" role="group" aria-label="Neural Sparks">
+          <button type="button" class="cortex-spark-btn spark-cyan" data-spark="scan" onclick="autonomyThinkSpark('scan')">Deep Scan</button>
+          <button type="button" class="cortex-spark-btn spark-violet" data-spark="ponder" onclick="autonomyThinkSpark('ponder')">Ponder</button>
+          <button type="button" class="cortex-spark-btn spark-amber" data-spark="eureka" onclick="autonomyThinkSpark('eureka')">Spark Eureka</button>
+          <button type="button" class="cortex-spark-btn spark-emerald" data-spark="floor" onclick="autonomyThinkSpark('floor')">Check Feet</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="cortex-stream-wrap">
+      <div class="cortex-stream-head">
+        <span>LIVE MIND STREAM</span>
+        <span id="cortexStreamMeta" class="autonomy-subtle-meta">Synced to sensors &amp; vision</span>
+      </div>
+      <div id="cortexLiveFeed" class="cortex-live-feed">
+        <div class="cortex-feed-empty">Waiting for the next thought impulse…</div>
       </div>
     </div>
   </section>
@@ -570,13 +662,6 @@
         <label><span data-i18n="walk_card_speed">速度</span>
           <input type="range" id="walkSpeed" min="1" max="2" step="0.1" value="1" style="vertical-align:middle">
           <span id="walkSpeedVal">1.0x</span></label>
-        <label class="switch-label" data-i18n-title="walk_improved_desc">
-          <span data-i18n="walk_improved_label">Improved Walking</span>
-          <span class="toggle-switch">
-            <input type="checkbox" id="walkImprovedCardToggle" onchange="walkImprovedToggleChange(this.checked)">
-            <span class="toggle-track"></span>
-          </span>
-        </label>
       </div>
     </section>
   </div>

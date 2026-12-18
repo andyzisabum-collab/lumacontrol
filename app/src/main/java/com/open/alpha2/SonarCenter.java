@@ -180,28 +180,7 @@ public final class SonarCenter {
             return; // 狀態沒變, 不重複推播 (和 sonar 的 dedup pattern 一致)
         }
         lastPirTriggeredState = newState;
-        // 用戶要求「不是叫一次做一次, 而是只要 PIR 開了, 每次
-        // broadcast 回報有不同都要有反應」- 也就是要事件驅動、主動告訴小智知道,
-        // 不是只給 LLM 隨時查詢。這段一定要包在獨立 thread 裡才可以做
-        // (xiaozhiSendDetectTextSafely() 裡面有 Thread.sleep + 阻塞式 WebSocket
-        // send), 保持 onReceive() 本身
-        // 立刻返回, 不會阻擋這個 broadcast dispatch。
-        new Thread(new Runnable() {
-            @Override
-            public void run() {
-                final XiaozhiBridge up = uplink; // volatile 一次讀快照，未 setUplink 跳過
-                if (up == null || !up.isConnected()) {
-                    return;
-                }
-                String text = triggered
-                        ? "[系統事件] PIR 人體感應器偵測到有人在附近。"
-                        : "[系統事件] PIR 人體感應器偵測不到人在附近了。";
-                String err = up.sendDetectText(text);
-                if (err != null) {
-                    android.util.Log.w("XiaozhiPir", "failed to push PIR event to XiaoZhi: " + err);
-                }
-            }
-        }, "XiaozhiPirEventPush").start();
+        // Local PIR state tracking only — do not push unsolicited PIR events to Xiaozhi.
     }
 
     /** 解析原始胸板串口接收幀，尋找 CHES_SEND_OBSTACLE（指令

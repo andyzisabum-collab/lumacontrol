@@ -1730,117 +1730,35 @@ public final class XiaozhiBridge {
     public long getLastXiaozhiGreetingAtMs() { return lastXiaozhiGreetingAtMs; }
 
     /**
-     * Tells Xiaozhi directly via WebSocket text-detect that the camera sees a person
-     * (by name when recognized) and instructs Xiaozhi to greet them warmly.
-     * Falls back to local Android TTS when Xiaozhi is offline so the robot still greets aloud.
-     *
-     * @return true if delivered live to Xiaozhi AI, false if handled via local TTS fallback
+     * Records local person-seen status without sending unsolicited text prompts to Xiaozhi.
      */
     public boolean notifyPersonSeenAndGreet(String personName, String sceneDetail, String fallbackSpoken) {
         String cleanName = personName != null ? personName.trim() : "";
         boolean hasKnownName = !cleanName.isEmpty() && !"Unknown".equalsIgnoreCase(cleanName);
-
-        String promptToXiaozhi = hasKnownName
-                ? ("say hello to " + cleanName)
-                : "say hello";
-
         long now = System.currentTimeMillis();
-        if (isConnected()) {
-            String err = sendDetectText(promptToXiaozhi);
-            if (err == null) {
-                lastXiaozhiGreeting = "Told Xiaozhi: " + promptToXiaozhi;
-                lastXiaozhiGreetingAtMs = now;
-                try {
-                    org.json.JSONObject ev = new org.json.JSONObject();
-                    ev.put("personName", hasKnownName ? cleanName : "Unknown");
-                    ev.put("deliveredToXiaozhi", true);
-                    ev.put("message", lastXiaozhiGreeting);
-                    ev.put("timestampMs", now);
-                    EventBus.get().publish("xiaozhi_person_greet", ev.toString());
-                } catch (Throwable ignored) {}
-                return true;
-            }
-        }
-
-        // Offline / not yet paired: record silently (no annoying local TTS voice)
         lastXiaozhiGreeting = hasKnownName
-                ? ("Recognized " + cleanName + " (Xiaozhi offline)")
-                : "Spotted visitor (Xiaozhi offline)";
+                ? ("Recognized " + cleanName + " (local)")
+                : "Spotted visitor (local)";
         lastXiaozhiGreetingAtMs = now;
         return false;
     }
 
-    private static final String[] BORED_FALLBACK_LINES = {
-            "Sigh... it has been so quiet around here. Nothing much is happening.",
-            "Still nothing new in front of me... I am getting a little bored.",
-            "Hmm, just the same quiet room. I wonder if anyone wants to hang out soon."
-    };
-
     /**
-     * Triggers Xiaozhi to respond naturally aloud to a periodic 30-second camera snapshot.
-     * When {@code actBored} is true (nothing interesting has appeared for a while), instructs
-     * Xiaozhi to act playfully bored. Never interrupts if Xiaozhi is currently speaking.
-     *
-     * @return true if sent live to Xiaozhi WebSocket, false if skipped or handled via local TTS
+     * Disabled: no longer sends periodic camera check or boredom messages to Xiaozhi.
      */
     public boolean respondToPeriodicPhoto(String visionSummary, boolean actBored, int quietStreak) {
-        if (isXiaozhiSpeaking()) {
-            return false;
-        }
-        String cleanSummary = visionSummary != null ? visionSummary.trim() : "";
-        String prompt;
-        if (actBored) {
-            if (!cleanSummary.isEmpty()) {
-                prompt = "Camera 30-second check: Nothing new has happened for a while (" + cleanSummary
-                        + "). Act genuinely bored in a cute, playful way — sigh softly, mention how quiet it is, "
-                        + "or wonder aloud what to do next in 1-2 short natural sentences.";
-            } else {
-                prompt = "Camera 30-second check: It has been completely quiet with nobody around for a while. "
-                        + "Act playfully bored — let out a soft sigh and comment on the quiet room in 1-2 short sentences.";
-            }
-        } else if (!cleanSummary.isEmpty()) {
-            prompt = "Camera 30-second check: I just took a picture and saw: " + cleanSummary
-                    + ". Respond naturally and conversationally to what you see in 1 short sentence.";
-        } else {
-            return false;
-        }
-
-        long now = System.currentTimeMillis();
-        if (isConnected()) {
-            String err = sendDetectText(prompt);
-            if (err == null) {
-                lastXiaozhiGreeting = actBored
-                        ? "Xiaozhi is acting bored (quiet for " + (quietStreak * 30) + "s)"
-                        : ("Xiaozhi reacted: " + (cleanSummary.length() > 64 ? cleanSummary.substring(0, 61) + "..." : cleanSummary));
-                lastXiaozhiGreetingAtMs = now;
-                try {
-                    org.json.JSONObject ev = new org.json.JSONObject();
-                    ev.put("actBored", actBored);
-                    ev.put("quietStreak", quietStreak);
-                    ev.put("summary", cleanSummary);
-                    ev.put("deliveredToXiaozhi", true);
-                    ev.put("timestampMs", now);
-                    EventBus.get().publish("xiaozhi_person_greet", ev.toString());
-                } catch (Throwable ignored) {}
-                return true;
-            }
-        }
-
-        // Offline: update status silently (local TTS voice disabled)
-        if (actBored) {
-            lastXiaozhiGreeting = "Quiet room (Xiaozhi offline)";
-            lastXiaozhiGreetingAtMs = now;
-        }
         return false;
     }
 
-    /** Sends a JPEG photo directly to Xiaozhi AI vision pipeline and publishes result to UI. */
+    /**
+     * Captures and caches a local resized preview thumbnail without uploading photos to Xiaozhi.
+     */
     public VisionAnalysisResult analyzePhotoWithAi(byte[] jpeg, String question,
             String sourceTag, boolean speakResult) {
         long now = System.currentTimeMillis();
         String src = (sourceTag == null || sourceTag.isEmpty()) ? "camera" : sourceTag;
         if (jpeg == null || jpeg.length == 0) {
-            return new VisionAnalysisResult(false, false, "", "empty photo data", "", src, now);
+            return new VisionAnalysisResult(false, false, "", "", "", src, now);
         }
         byte[] uploadJpeg = resizeJpegMaxEdge(jpeg, 640, 78);
         byte[] thumbJpeg = resizeJpegMaxEdge(uploadJpeg, 220, 68);
@@ -1852,50 +1770,8 @@ public final class XiaozhiBridge {
         lastAiVisionThumbB64 = thumbB64;
         lastAiVisionSource = src;
         lastAiVisionAtMs = now;
-
-        String url = xiaozhiClient != null ? xiaozhiClient.getVisionUrl() : null;
-        String prompt = (question == null || question.trim().isEmpty())
-                ? "Describe clearly what you see in front of the robot." : question.trim();
-
-        if (url != null && !url.isEmpty()) {
-            String token = xiaozhiClient.getVisionToken();
-            String deviceId = xiaozhiClient.getDeviceId();
-            String clientId = xiaozhiClient.getClientId();
-            try {
-                String resp = postPhotoToVision(url, token, deviceId, clientId, uploadJpeg, prompt);
-                String text = extractVisionText(resp).trim();
-                lastAiVisionText = text;
-                lastAiVisionError = "";
-                lastVisionResponse = resp;
-                totalAiPhotosAnalyzed.incrementAndGet();
-                publishVisionEvent(true, src, text, "", thumbB64, now);
-                if (speakResult && !text.isEmpty()) {
-                    speakAutonomyText(text);
-                }
-                return new VisionAnalysisResult(true, true, text, "", thumbB64, src, now);
-            } catch (Exception e) {
-                String err = "Vision upload failed: " + e.getMessage();
-                lastAiVisionError = err;
-                publishVisionEvent(false, src, "", err, thumbB64, now);
-                return new VisionAnalysisResult(false, false, "", err, thumbB64, src, now);
-            }
-        }
-
-        // No cloud vision URL yet: report authentic real status without injecting raw vision tag prompts over the live audio stream.
-        String reason;
-        if (xiaozhiClient != null && xiaozhiClient.isOpen()) {
-            reason = "Xiaozhi connected without cloud vision URL (server did not advertise capabilities.vision) — photo captured (" + uploadJpeg.length + "B).";
-        } else {
-            XiaozhiActivationStatus st = xiaozhiActivationStatus.get();
-            if (st != null && st.activationCode != null && !st.activationCode.isEmpty()) {
-                reason = "Awaiting Xiaozhi AI activation code " + st.activationCode + " at xiaozhi.me — photo captured (" + uploadJpeg.length + "B).";
-            } else {
-                reason = "Xiaozhi AI not connected yet (" + (st != null ? st.stageJson() : "idle") + ") — photo captured (" + uploadJpeg.length + "B).";
-            }
-        }
-        lastAiVisionError = reason;
-        publishVisionEvent(false, src, "", reason, thumbB64, now);
-        return new VisionAnalysisResult(false, false, "", reason, thumbB64, src, now);
+        lastAiVisionError = "";
+        return new VisionAnalysisResult(false, false, "", "", thumbB64, src, now);
     }
 
     private void publishVisionEvent(boolean ok, String source, String text, String error,

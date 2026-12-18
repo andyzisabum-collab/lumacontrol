@@ -18,12 +18,17 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 TEST_JAVA = r"""
 import com.open.alpha2.ApiValidator;
 import com.open.alpha2.AutonomousLifeChoreographer;
+import com.open.alpha2.AutonomousLifeRepertoire;
 import com.open.alpha2.ConsciousnessEngine;
+import com.open.alpha2.DeepThinkingEngine;
 import com.open.alpha2.ForwardKickPlanner;
 import com.open.alpha2.LivingIdleController;
 import com.ubtechinc.alpha.hardware.ubx.GaitWalker;
 import com.ubtechinc.alpha.hardware.ubx.ImprovedGaitWalker;
+import java.util.Arrays;
+import java.util.HashSet;
 import java.util.Random;
+import java.util.Set;
 
 public final class LivingEngineTest {
     private static void check(boolean cond, String msg) {
@@ -34,9 +39,10 @@ public final class LivingEngineTest {
         testImprovedGaitWalker();
         testForwardKickPlanner();
         testAutonomousLifeChoreographer();
+        testDeepThinkingEngine();
         testConsciousnessEngine();
         testLivingIdlePoseSynthesizer();
-        System.out.println("ALL LIVING ENGINE, AUTONOMOUS LIFE, FORWARD KICK & BIOMECHANICAL GAIT TESTS PASSED");
+        System.out.println("ALL LIVING ENGINE, AUTONOMOUS LIFE, DEEP THINKING, FORWARD KICK & BIOMECHANICAL GAIT TESTS PASSED");
     }
 
     private static void verifyCycle(String label, int[][] frames, boolean isSlow, int periodMs,
@@ -947,7 +953,127 @@ public final class LivingEngineTest {
         check(AutonomousLifeChoreographer.LifeDecisionEngine.choose(in)
                 == AutonomousLifeChoreographer.LifeAction.STAND_UP_FROM_SIT,
                 "Known person spotted while seated should prompt STAND_UP_FROM_SIT");
-        System.out.println("  [OK] LifeDecisionEngine priority transitions (face, examine->kick, sit->rest->stand)");
+
+        // Verify PERFORM_LIVELY_ACT triggers after a short walk burst when cooldown elapsed
+        AutonomousLifeChoreographer.SensoryInput actIn = new AutonomousLifeChoreographer.SensoryInput();
+        actIn.walkBurstMs = 9_500L;
+        actIn.timeSinceLastLivelyActMs = 12_000L;
+        actIn.energy = 0.85f;
+        check(AutonomousLifeChoreographer.LifeDecisionEngine.choose(actIn)
+                == AutonomousLifeChoreographer.LifeAction.PERFORM_LIVELY_ACT,
+                "Walk burst + elapsed lively cooldown must trigger PERFORM_LIVELY_ACT");
+
+        // 4) 3D-URDF-verify ALL 20 new AutonomousLifeRepertoire behaviors + non-repeating ShuffleBag!
+        AutonomousLifeRepertoire.LivelyAct[] acts = AutonomousLifeRepertoire.allActs();
+        check(acts.length == 20, "AutonomousLifeRepertoire must contain exactly 20 lively acts, got " + acts.length);
+        for (AutonomousLifeRepertoire.LivelyAct act : acts) {
+            check(act.ledColor >= ApiValidator.LED_COLOR_MIN && act.ledColor <= ApiValidator.LED_COLOR_MAX,
+                    act.name() + " invalid LED color: " + act.ledColor);
+            check(act.ledBrightness >= ApiValidator.LED_BRIGHTNESS_MIN && act.ledBrightness <= ApiValidator.LED_BRIGHTNESS_MAX,
+                    act.name() + " invalid LED brightness: " + act.ledBrightness);
+            check(act.thoughtText != null && !act.thoughtText.isEmpty(), act.name() + " thoughtText missing");
+            double maxTorso = (act == AutonomousLifeRepertoire.LivelyAct.DRAMATIC_BOW) ? 16.0 : 12.0;
+            verifyLifeSequence("Act:" + act.name(), boot, AutonomousLifeRepertoire.buildStages(act), true, maxTorso, 14);
+        }
+        AutonomousLifeRepertoire.ShuffleBag bag = new AutonomousLifeRepertoire.ShuffleBag(new Random(1337L));
+        Set<AutonomousLifeRepertoire.LivelyAct> firstDeck = new HashSet<AutonomousLifeRepertoire.LivelyAct>();
+        AutonomousLifeRepertoire.LivelyAct prevAct = null;
+        for (int k = 0; k < 60; k++) {
+            AutonomousLifeRepertoire.LivelyAct cur = bag.next();
+            check(cur != prevAct, "ShuffleBag must never repeat the same act back-to-back at draw " + k);
+            if (k < 20) firstDeck.add(cur);
+            prevAct = cur;
+        }
+        check(firstDeck.size() == 20, "ShuffleBag must cover all 20 distinct acts in the first 20 draws, got " + firstDeck.size());
+        // 5) Verify 90-second Safe Ground-Look Floor Foot Sweep (URDF flat soles, torso <= 20 deg,
+        //    camera aimed straight down at floor, wide L/R sweep around feet, guaranteed safe rise!)
+        AutonomousLifeChoreographer.Stage[] floorSweep = AutonomousLifeChoreographer.buildFloorFootSweepStages();
+        verifyLifeSequence("FloorFootSweep", boot, floorSweep, true, 20.0, 12);
+        int minSweepPan = 999, maxSweepPan = -999, maxSweepTilt = 0;
+        for (AutonomousLifeChoreographer.Stage st : floorSweep) {
+            if (st.pose[18] < minSweepPan) minSweepPan = st.pose[18];
+            if (st.pose[18] > maxSweepPan) maxSweepPan = st.pose[18];
+            if (st.pose[19] > maxSweepTilt) maxSweepTilt = st.pose[19];
+        }
+        check(maxSweepTilt >= 152, "FloorFootSweep must tilt head steeply downward (>=152), got " + maxSweepTilt);
+        check(maxSweepPan - minSweepPan >= 48, "FloorFootSweep must sweep left-to-right across both feet (>=48 deg), got " + (maxSweepPan - minSweepPan));
+
+        // Verify 90s floor sweep scheduling in LifeDecisionEngine
+        AutonomousLifeChoreographer.SensoryInput sweepEarly = new AutonomousLifeChoreographer.SensoryInput();
+        sweepEarly.walkBurstMs = 4_000L;
+        sweepEarly.timeSinceLastFloorSweepMs = 60_000L;
+        sweepEarly.energy = 0.85f;
+        check(AutonomousLifeChoreographer.LifeDecisionEngine.choose(sweepEarly)
+                != AutonomousLifeChoreographer.LifeAction.FLOOR_SWEEP_FEET,
+                "FLOOR_SWEEP_FEET must NOT trigger before 90s cooldown");
+
+        AutonomousLifeChoreographer.SensoryInput sweepDue = new AutonomousLifeChoreographer.SensoryInput();
+        sweepDue.walkBurstMs = 4_000L;
+        sweepDue.timeSinceLastFloorSweepMs = 91_000L;
+        sweepDue.energy = 0.85f;
+        check(AutonomousLifeChoreographer.LifeDecisionEngine.choose(sweepDue)
+                == AutonomousLifeChoreographer.LifeAction.FLOOR_SWEEP_FEET,
+                "FLOOR_SWEEP_FEET must trigger every ~90s during roaming");
+
+        System.out.println("  [OK] AutonomousLifeRepertoire: all 20 lively acts URDF-verified + non-repeating ShuffleBag");
+        System.out.println("  [OK] FloorFootSweep (90s schedule + URDF safe ground bend, tilt=" + maxSweepTilt + ", panSpan=" + (maxSweepPan - minSweepPan) + "deg)");
+        System.out.println("  [OK] LifeDecisionEngine priority transitions (face, examine->kick, 90s floor sweep, sit->rest->stand, lively acts)");
+    }
+
+    private static void testDeepThinkingEngine() {
+        int[] boot = ImprovedGaitWalker.BOOT_POSE;
+        // 1) 3D-URDF-verify ALL 5 expressive ThinkingPostures at multiple head angles
+        int[] samplePans = { 86, 120, 154 };
+        for (DeepThinkingEngine.ThinkingPosture posture : DeepThinkingEngine.ThinkingPosture.values()) {
+            for (int pan : samplePans) {
+                AutonomousLifeChoreographer.Stage[] stages = DeepThinkingEngine.buildPostureStages(posture, pan, 118);
+                verifyLifeSequence("Think:" + posture.id + "@" + pan, boot, stages, true, 12.0, 14);
+            }
+        }
+
+        // 2) Verify 7-sector curiosity radar, 6-stage cognitive progression, forced sparks & JSON telemetry
+        DeepThinkingEngine engine = new DeepThinkingEngine(99L);
+        Set<DeepThinkingEngine.CognitiveStage> seenStages = new HashSet<DeepThinkingEngine.CognitiveStage>();
+        long now = 50_000L;
+        for (int step = 0; step < 7; step++) {
+            now += 1_800L;
+            int idx = engine.pickNextSector(now);
+            int sonar = (step == 2) ? 34 : (90 + step * 14);
+            java.util.List<String> objs = (step == 1)
+                    ? Arrays.asList("coffee mug")
+                    : java.util.Collections.<String>emptyList();
+            DeepThinkingEngine.ThoughtDecision d = engine.stepCognition(
+                    idx, now, sonar, false, "", (step == 2), (step == 4),
+                    objs, Arrays.asList("desk", "chair"), null);
+            seenStages.add(d.stage);
+            check(d.postureStages != null && d.postureStages.length >= 2, "Thinking step must emit posture stages");
+            check(d.thoughtText != null && d.thoughtText.length() > 12, "Thinking step must synthesize meaningful thought");
+            check(d.ledColor >= ApiValidator.LED_COLOR_MIN && d.ledColor <= ApiValidator.LED_COLOR_MAX,
+                    "Thinking LED color out of range: " + d.ledColor);
+        }
+        check(seenStages.size() == 6, "7 thinking cycles must traverse all 6 cognitive stages, got " + seenStages.size());
+        check(engine.getMapCoveragePct() == 100, "7 curiosity-driven scans must achieve 100% radar coverage, got " + engine.getMapCoveragePct());
+
+        // Forced sparks: eureka, ponder, scan
+        DeepThinkingEngine.ThoughtDecision eureka = engine.stepCognition(
+                3, now + 2000L, 125, false, "", false, false,
+                java.util.Collections.<String>emptyList(), Arrays.asList("lamp"), "eureka");
+        check(eureka.stage == DeepThinkingEngine.CognitiveStage.EUREKA
+                && eureka.posture == DeepThinkingEngine.ThinkingPosture.EUREKA_SPARK,
+                "Forced eureka spark must produce EUREKA + EUREKA_SPARK");
+
+        DeepThinkingEngine.ThoughtDecision ponder = engine.stepCognition(
+                1, now + 3500L, 80, false, "", false, false,
+                java.util.Collections.<String>emptyList(), Arrays.asList("lamp"), "ponder");
+        check(ponder.posture == DeepThinkingEngine.ThinkingPosture.CHIN_PONDER,
+                "Forced ponder spark must produce CHIN_PONDER");
+
+        String json = engine.toJsonString();
+        check(json.contains("\"sectors\":[") && json.contains("\"mapCoverage\":100")
+                && json.contains("\"stage\":\"") && json.contains("\"postureLabel\":\""),
+                "DeepThinkingEngine.toJsonString() missing expected fields: " + json);
+
+        System.out.println("  [OK] DeepThinkingEngine: all 5 postures URDF-verified, 6-stage pipeline, 100% 7-sector radar, sparks & JSON");
     }
 }
 """
@@ -1053,6 +1179,8 @@ def main() -> int:
             app_pkg / "ApiValidator.java",
             app_pkg / "ForwardKickPlanner.java",
             app_pkg / "AutonomousLifeChoreographer.java",
+            app_pkg / "AutonomousLifeRepertoire.java",
+            app_pkg / "DeepThinkingEngine.java",
             app_pkg / "ConsciousnessEngine.java",
             app_pkg / "LivingIdleController.java",
         ]

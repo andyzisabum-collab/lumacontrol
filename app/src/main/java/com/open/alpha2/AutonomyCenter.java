@@ -103,6 +103,7 @@ public final class AutonomyCenter {
     private final XiaozhiBridge xiaozhiBridge;
     private final KnownPeopleStore knownPeopleStore;
     private final ConsciousnessEngine consciousnessEngine = new ConsciousnessEngine();
+    private final DeepThinkingEngine deepThinking = new DeepThinkingEngine(System.currentTimeMillis());
     private final LivingIdleController livingIdle;
     private volatile PolicyCenter policyCenter;
     private volatile FallRecoveryCenter fallRecoveryCenter;
@@ -117,6 +118,8 @@ public final class AutonomyCenter {
     private volatile boolean livingIdleEnabled = true;
     private volatile String wallSensorMode = WALL_SENSOR_SONAR;
     private volatile String thinkingPhase = "IDLE";
+    private volatile String pendingThinkSpark = "";
+    private volatile int floorSweepsCount = 0;
     private volatile String lastThought = "Autonomous cortex ready. Toggle Autonomous Life or Thinking Mode to start.";
     private volatile String lastFaceIdentity = "Watching for faces (local recognition + 5s camera check)";
     private volatile String lastRecognizedPersonName = "";
@@ -152,6 +155,7 @@ public final class AutonomyCenter {
     private volatile long lastLegLookUpAtMs = 0L;
     private volatile long headLookUpUntilMs = 0L;
     private volatile boolean headTiltedUp = false;
+    private volatile int currentHeadPanDeg = WalkFollower.PAN_HOME;
     private volatile int currentHeadTiltDeg = WalkFollower.TILT_HOME;
     private volatile int legsLookUpsCount = 0;
     private volatile boolean wallDetected = false;
@@ -859,9 +863,11 @@ public final class AutonomyCenter {
     }
 
     /**
-     * Thinking Mode (stationary deep environment inspection):
-     * stays in place without auto-walking, sweeps its head across multiple angles to inspect the
-     * room, recognizes people (tilting up for legs), builds room/object memory, and reflects.
+     * Thinking Mode 2.0 (Immersive Neural Cortex &amp; Expressive Stationary Mind):
+     * stays rock-solid in place while actively mapping a 7-sector spatial radar (camera + sonar),
+     * expressing real 3D-URDF-verified body language (Chin Ponder, Curious Lean-In, Eureka Spark,
+     * Spatial Survey, Zen Breath), locking onto faces in real time, and streaming live cognitive
+     * stages (Perceive -> Question -> Hypothesize -> Synthesize -> Eureka -> Memory) to the HUD!
      */
     private void runThinkingLoop() {
         ensureObstacleSonarConfigured();
@@ -869,34 +875,28 @@ public final class AutonomyCenter {
         try { walkCenter.release(); } catch (Throwable ignored) {}
         try { ledCenter.setHeadEyeLedLong(6, 7); } catch (Throwable ignored) {}
         markInteresting();
+        deepThinking.reset();
+        pendingThinkSpark = "";
+
+        final AutonomousLifeChoreographer.FaceFollowTracker faceFollower =
+                new AutonomousLifeChoreographer.FaceFollowTracker();
 
         if (needStandUpOnWake) {
             needStandUpOnWake = false;
             thinkingPhase = "AWAKENING";
             publishAutonomyUpdate();
-            performOrientationCheckedStandUp("Waking up");
+            performOrientationCheckedStandUp("Waking up for Neural Cortex Thinking Mode");
             if (shutdownRequested || !thinkingEnabled || Thread.currentThread().isInterrupted()) return;
         }
 
-        // Initial curious panoramic inspection in place
         thinkingPhase = "THINKING";
-        if (thinkingEnabled && !shutdownRequested) {
-            performDetailedInspection(true);
-        }
+        recordThought("THINKING", "reflect",
+                "Neural Cortex online — initializing 7-sector spatial radar and expressive mind stream.");
+        publishAutonomyUpdate();
 
-        final int[][] scanAngles = {
-                {148, 122}, // left floor/mid
-                {138, 110}, // left-up
-                {120, 116}, // center
-                {102, 110}, // right-up
-                {92, 122},  // right floor/mid
-                {120, 128}  // lower floor inspection
-        };
-        int scanIdx = 0;
-        long lastInspectAt = System.currentTimeMillis();
-        long lastTalkAt = System.currentTimeMillis();
         long lastFaceGreetAt = 0L;
-        long lastScanStepAt = System.currentTimeMillis();
+        long lastCognitionAt = 0L;
+        long lastDetailedInspectAt = System.currentTimeMillis();
         long loopExternalEpoch = externalMotionEpoch.get();
 
         while (thinkingEnabled && !shutdownRequested && !Thread.currentThread().isInterrupted()) {
@@ -905,6 +905,18 @@ public final class AutonomyCenter {
                 thinkingPhase = "IDLE";
                 recordThought("IDLE", "warn", "Low battery motion lock triggered — resting.");
                 break;
+            }
+            if (isFallRecoveryBusy()) {
+                setFallPostureGuard(false);
+                thinkingPhase = "FALL_RECOVERING";
+                publishAutonomyUpdate();
+                while (thinkingEnabled && !shutdownRequested && isFallRecoveryBusy()) {
+                    if (!sleepInterruptibly(220)) break;
+                }
+                if (!thinkingEnabled || shutdownRequested) break;
+                if (!sleepInterruptibly(1200)) break;
+                thinkingPhase = "THINKING";
+                continue;
             }
             if (isExternalActionYielding(loopExternalEpoch)) {
                 while (thinkingEnabled && !shutdownRequested
@@ -916,62 +928,101 @@ public final class AutonomyCenter {
                 if (!thinkingEnabled || shutdownRequested) break;
                 if (!sleepInterruptibly(900)) break;
                 loopExternalEpoch = externalMotionEpoch.get();
-                lastScanStepAt = System.currentTimeMillis();
+                lastCognitionAt = 0L;
                 continue;
             }
             long now = System.currentTimeMillis();
 
-            // 1. Legs detected while inspecting -> tilt head UP (105 deg) to see the person's face!
+            // 0. Instant interactive spark from the Neural Cortex HUD ("scan", "ponder", "eureka", "floor")!
+            String spark = pendingThinkSpark;
+            if (spark != null && !spark.isEmpty()) {
+                pendingThinkSpark = "";
+                markInteresting();
+                if ("floor".equals(spark)) {
+                    performFloorFootSweep(false);
+                    if (!thinkingEnabled || shutdownRequested) break;
+                    lastCognitionAt = System.currentTimeMillis();
+                    continue;
+                }
+                int secIdx = deepThinking.pickNextSector(now);
+                moveHeadSmooth(deepThinking.sectorPan(secIdx), deepThinking.sectorTilt(secIdx), 460);
+                if (!sleepInterruptibly(520)) break;
+                if (!thinkingEnabled || shutdownRequested) break;
+                runThinkingCognitionStep(secIdx, spark);
+                lastCognitionAt = System.currentTimeMillis();
+                continue;
+            }
+
+            // 1. Legs detected while thinking -> tilt head UP smoothly to see the person's face!
             if (lookUpOnLegsEnabled && legsDetected && lastDetectedFaces == 0
                     && (now - lastLegsDetectedAtMs) <= 3000L
                     && (now - lastLegLookUpAtMs) >= LEG_LOOKUP_COOLDOWN_MS) {
                 performLegLookUpAndGreet();
                 if (!thinkingEnabled || shutdownRequested) break;
-                lastTalkAt = System.currentTimeMillis();
+                lastCognitionAt = System.currentTimeMillis();
                 continue;
             }
 
-            // 2. Face spotted -> pause scan, recognize & greet politely
+            // 2. Face spotted -> smooth real-time eye-contact lock & warm expressive greeting!
             if (lastDetectedFaces > 0
-                    && (now - lastFaceDetectedAtMs) <= 4500L
-                    && (now - lastFaceGreetAt) >= FACE_GREET_COOLDOWN_MS) {
+                    && (now - lastFaceDetectedAtMs) <= 2500L
+                    && (now - lastFaceGreetAt) >= 14_000L) {
                 lastFaceGreetAt = now;
-                performSocialGreeting();
-                if (!thinkingEnabled || shutdownRequested) break;
-                lastTalkAt = System.currentTimeMillis();
+                markInteresting();
+                thinkingPhase = "TRACKING_FACE";
+                try { ledCenter.setHeadEyeLedLong(2, 8); } catch (Throwable ignored) {}
+                String known = (lastRecognizedPersonName != null && !lastRecognizedPersonName.isEmpty())
+                        ? lastRecognizedPersonName : "";
+                recordThought("TRACKING_FACE", "face", known.isEmpty()
+                        ? "Spotted you while thinking — pausing my radar to keep eye contact and say hi!"
+                        : ("Hey " + known + "! Locking eye contact and updating my social memory."));
+                publishAutonomyUpdate();
+                faceFollower.reset(currentHeadPanDeg, Math.min(118, currentHeadTiltDeg));
+                long trackEnd = System.currentTimeMillis() + 1_600L;
+                while (thinkingEnabled && !shutdownRequested && !isFallRecoveryBusy()
+                        && System.currentTimeMillis() < trackEnd) {
+                    if ((System.currentTimeMillis() - lastFaceDetectedAtMs) <= 1_100L
+                            && lastFaceBoxX >= 0f && lastFaceBoxY >= 0f) {
+                        int[] pt = faceFollower.update(lastFaceBoxX, lastFaceBoxY, false);
+                        moveHeadSmooth(pt[0], pt[1], 220);
+                    }
+                    if (!sleepInterruptibly(220)) break;
+                }
+                if (!thinkingEnabled || shutdownRequested || isFallRecoveryBusy()) continue;
+                thinkingPhase = "GREETING_HUMAN";
+                publishAutonomyUpdate();
+                executeThinkingStages(AutonomousLifeChoreographer.buildWarmWaveStages(
+                        faceFollower.pan(), faceFollower.tilt()), true);
+                thinkingPhase = "THINKING";
+                publishAutonomyUpdate();
+                lastCognitionAt = System.currentTimeMillis();
                 continue;
             }
 
-            // 3. Periodic full multi-angle environment inspection & AI scene reasoning (stationary!)
-            if (now - lastInspectAt >= INSPECT_INTERVAL_MS) {
-                lastInspectAt = now;
-                performDetailedInspection(false);
-                if (!thinkingEnabled || shutdownRequested) break;
-                lastTalkAt = System.currentTimeMillis();
+            // 3. Periodic deep visual perception snapshot so roomMemory & detectedObjects stay rich
+            if (now - lastDetailedInspectAt >= INSPECT_INTERVAL_MS) {
+                lastDetailedInspectAt = now;
+                byte[] snap = captureBestEffortJpeg();
+                if (snap != null && thinkingEnabled && !shutdownRequested) {
+                    inspectSceneWithPerception(snap, "thinking_cortex", false, false);
+                }
+            }
+
+            // 4. Primary Neural Cortex Cycle (~every 3.4s): pick curiosity-driven sector, glide gaze,
+            //    fuse sonar + vision + memory, perform expressive URDF posture & stream live thoughts!
+            if (lastCognitionAt == 0L || (now - lastCognitionAt) >= 3_400L) {
+                int secIdx = deepThinking.pickNextSector(now);
+                int tPan = deepThinking.sectorPan(secIdx);
+                int tTilt = deepThinking.sectorTilt(secIdx);
+                moveHeadSmooth(tPan, tTilt, 520);
+                if (!sleepInterruptibly(560)) break;
+                if (!thinkingEnabled || shutdownRequested || isFallRecoveryBusy()) continue;
+                runThinkingCognitionStep(secIdx, "");
+                lastCognitionAt = System.currentTimeMillis();
                 continue;
             }
 
-            // 4. Slow, curious stationary head glances inspecting different parts of the room
-            if (now - lastScanStepAt >= 2_400L) {
-                lastScanStepAt = now;
-                thinkingPhase = "THINKING";
-                int[] ang = scanAngles[scanIdx % scanAngles.length];
-                scanIdx++;
-                moveHeadSmooth(ang[0], ang[1], 560);
-                try { ledCenter.setHeadEyeLedLong(6, 7); } catch (Throwable ignored) {}
-            }
-
-            // 5. Reflective environmental thought
-            if (now - lastTalkAt >= WALK_TALK_INTERVAL_MS) {
-                lastTalkAt = now;
-                thinkingPhase = "REFLECTING";
-                int sonarCm = usesSonarForWalls() ? sonarCenter.getSonarDistanceCm() : -1;
-                String remark = buildThinkingReflection(sonarCm);
-                recordThought("REFLECTING", "reflect", remark);
-                thinkingPhase = "THINKING";
-            }
-
-            // 6. Boredom check if completely quiet for a long stretch
+            // 5. Boredom tracker (gently rises only when completely idle/empty)
             long quietMs = Math.max(0L, now - lastInterestingAtMs);
             int timePct = (int) Math.min(100L, (quietMs * 100L) / BOREDOM_REST_MS);
             int streakBoost = boringInspectStreak >= 2 ? (boringInspectStreak - 1) * 18 : 0;
@@ -983,9 +1034,55 @@ public final class AutonomyCenter {
                 break;
             }
 
-            if (!sleepInterruptibly(360)) break;
+            if (!sleepInterruptibly(260)) break;
         }
+        setFallPostureGuard(false);
         moveHeadSmooth(WalkFollower.PAN_HOME, WalkFollower.TILT_HOME, 360);
+    }
+
+    /** Executes one cognitive step on {@code sectorIdx} with synchronized LEDs, thought log & expressive posture. */
+    private void runThinkingCognitionStep(int sectorIdx, String forcedSpark) {
+        long now = System.currentTimeMillis();
+        int sonarCm = usesSonarForWalls() && sonarCenter != null ? sonarCenter.getSonarDistanceCm() : -1;
+        boolean faceFresh = lastDetectedFaces > 0 && (now - lastFaceDetectedAtMs) <= 2_500L;
+        String person = (lastRecognizedPersonName != null && !lastRecognizedPersonName.isEmpty())
+                ? lastRecognizedPersonName : "";
+        boolean wallNow = wallDetected || (sonarCm > 0 && sonarCm <= Math.max(35, sonarCenter.getSonarThreshold()));
+        boolean floorNow = kickableItemDetected && kickableConfidence >= 0.48f;
+
+        List<String> objsSnapshot;
+        List<String> memSnapshot;
+        synchronized (memoryLock) {
+            objsSnapshot = new java.util.ArrayList<String>(detectedObjects);
+            memSnapshot = new java.util.ArrayList<String>(roomMemory);
+        }
+
+        DeepThinkingEngine.ThoughtDecision dec = deepThinking.stepCognition(
+                sectorIdx, now, sonarCm, faceFresh, person, wallNow, floorNow,
+                objsSnapshot, memSnapshot, forcedSpark);
+
+        thinkingPhase = dec.stage == DeepThinkingEngine.CognitiveStage.EUREKA
+                ? "EUREKA"
+                : (dec.stage == DeepThinkingEngine.CognitiveStage.HYPOTHESIZE
+                        || dec.stage == DeepThinkingEngine.CognitiveStage.SYNTHESIZE
+                        ? "PONDERING" : "THINKING");
+        lifePosture = dec.posture.id.toLowerCase();
+        try { ledCenter.setHeadEyeLedLong(dec.ledColor, dec.ledBrightness); } catch (Throwable ignored) {}
+        recordThought(thinkingPhase, dec.thoughtKind, dec.thoughtText);
+        publishAutonomyUpdate();
+
+        boolean guardLean = (dec.posture == DeepThinkingEngine.ThinkingPosture.LEAN_CURIOUS);
+        if (guardLean) setFallPostureGuard(true);
+        try {
+            executeThinkingStages(dec.postureStages, true);
+        } finally {
+            if (guardLean) setFallPostureGuard(false);
+        }
+        lifePosture = "standing";
+        if (thinkingEnabled && !shutdownRequested) {
+            thinkingPhase = "THINKING";
+            publishAutonomyUpdate();
+        }
     }
 
     /** True whenever FallRecoveryCenter is actively handling a fall or self stand-up. */
@@ -1022,6 +1119,7 @@ public final class AutonomyCenter {
             if (ubxApi != null) {
                 try {
                     ubxApi.sendPose20(st.pose, st.moveMs);
+                    currentHeadPanDeg = st.pose[18];
                     currentHeadTiltDeg = st.pose[19];
                     headTiltedUp = currentHeadTiltDeg <= (WalkFollower.TILT_HOME - 8);
                 } catch (Throwable ignored) {}
@@ -1038,6 +1136,138 @@ public final class AutonomyCenter {
             if (externalMotionEpoch.get() != startEpoch) return false;
         }
         return true;
+    }
+
+    /** Executes an expressive Thinking Mode posture sequence while yielding cleanly on stop/fall/external action. */
+    private boolean executeThinkingStages(AutonomousLifeChoreographer.Stage[] stages, boolean yieldOnFall) {
+        if (stages == null || stages.length == 0) return true;
+        final long startEpoch = externalMotionEpoch.get();
+        livingIdle.notifyExternalMotionYield();
+        for (int i = 0; i < stages.length; i++) {
+            if (shutdownRequested || MotionLock.isLocked() || !thinkingEnabled
+                    || Thread.currentThread().isInterrupted()) return false;
+            if (externalMotionEpoch.get() != startEpoch) return false;
+            if (actionDirect != null && actionDirect.isPlaying()) return false;
+            if (yieldOnFall && isFallRecoveryBusy()) return false;
+            AutonomousLifeChoreographer.Stage st = stages[i];
+            if (ubxApi != null) {
+                try {
+                    ubxApi.sendPose20(st.pose, st.moveMs);
+                    currentHeadPanDeg = st.pose[18];
+                    currentHeadTiltDeg = st.pose[19];
+                    headTiltedUp = currentHeadTiltDeg <= (WalkFollower.TILT_HOME - 8);
+                } catch (Throwable ignored) {}
+            }
+            if (!sleepInterruptibly(st.pauseMs)) return false;
+            if (externalMotionEpoch.get() != startEpoch) return false;
+        }
+        return true;
+    }
+
+    /**
+     * Ultra-safe 3D-URDF-verified deep ground-look foot sweep (runs every ~90 seconds in Autonomous
+     * Life or on-demand from the Thinking HUD): bends smoothly forward so the camera faces straight
+     * at the ground around both feet, sweeps the head left &amp; right scanning for kickable items,
+     * rises safely back to {@code BOOT_POSE}, and immediately kicks any spotted floor item forward!
+     */
+    private void performFloorFootSweep(boolean inRoamingMode) {
+        if (isFallRecoveryBusy() || MotionLock.isLocked()) return;
+        thinkingPhase = "SWEEPING_FEET";
+        lifePosture = "floor_sweep";
+        floorSweepsCount++;
+        try { ledCenter.setHeadEyeLedLong(6, 8); } catch (Throwable ignored) {}
+        recordThought("SWEEPING_FEET", "vision",
+                "Bending down safely to point my camera at the ground and check around my feet for objects to kick!");
+        publishAutonomyUpdate();
+        notifyChanged();
+
+        AutonomousLifeChoreographer.Stage[] stages = AutonomousLifeChoreographer.buildFloorFootSweepStages();
+        boolean foundItem = false;
+        boolean foundUseLeft = false;
+        int foundPan = WalkFollower.PAN_HOME;
+        float bestConf = 0f;
+        String foundLegLabel = "";
+
+        setFallPostureGuard(true);
+        boolean completedRise = true;
+        try {
+            for (int si = 0; si < stages.length; si++) {
+                AutonomousLifeChoreographer.Stage[] one = new AutonomousLifeChoreographer.Stage[]{stages[si]};
+                boolean ok = inRoamingMode
+                        ? executeLifeStages(one, true, true)
+                        : executeThinkingStages(one, true);
+                if (!ok) {
+                    completedRise = false;
+                    // Safety guarantee: if interrupted mid-bend (except fall recovery or user action),
+                    // rise cleanly back to upright so the robot is never left bent over!
+                    if (!isFallRecoveryBusy() && !MotionLock.isLocked()
+                            && (actionDirect == null || !actionDirect.isPlaying())) {
+                        AutonomousLifeChoreographer.Stage[] recovery = new AutonomousLifeChoreographer.Stage[]{
+                                stages[stages.length - 2], stages[stages.length - 1]
+                        };
+                        executeLifeStages(recovery, false, true);
+                    }
+                    break;
+                }
+                // Ground-facing sweep fixations (stages 1..5: center, left foot, inner left, right foot, inner right)
+                if (si >= 1 && si <= 5 && !isFallRecoveryBusy()) {
+                    int stagePan = stages[si].pose[18];
+                    boolean sawKickable = kickableItemDetected && kickableConfidence >= 0.42f;
+                    if (sawKickable && kickableConfidence >= bestConf) {
+                        bestConf = kickableConfidence;
+                        foundItem = true;
+                        foundPan = stagePan;
+                        int sonarCm = usesSonarForWalls() && sonarCenter != null
+                                ? sonarCenter.getSonarDistanceCm() : -1;
+                        ForwardKickPlanner.ItemLegEstimate est = ForwardKickPlanner.detectItemLeg(
+                                true, kickableCenterX, kickableCenterY, stagePan, sonarCm);
+                        if ("left".equals(est.recommendedLeg)) {
+                            foundUseLeft = true;
+                            foundLegLabel = "left";
+                        } else if ("right".equals(est.recommendedLeg)) {
+                            foundUseLeft = false;
+                            foundLegLabel = "right";
+                        } else {
+                            foundUseLeft = stagePan < WalkFollower.PAN_HOME;
+                            foundLegLabel = foundUseLeft ? "left" : "right";
+                        }
+                    }
+                }
+            }
+        } finally {
+            setFallPostureGuard(false);
+            lifePosture = "standing";
+        }
+
+        if (!completedRise || shutdownRequested || isFallRecoveryBusy()) return;
+
+        if (foundItem && kickObjectsEnabled) {
+            recordThought("SWEEPING_FEET", "action",
+                    "Aha! Spotted a kickable object right near my " + foundLegLabel
+                            + " foot during my ground sweep — lining up a balanced forward kick!");
+            publishAutonomyUpdate();
+            consecutiveKickableFrames = 0;
+            performBalancedKick(foundUseLeft, "life_foot_sweep_kick");
+            if (!shutdownRequested && !isFallRecoveryBusy()
+                    && ((inRoamingMode && roamingEnabled) || (!inRoamingMode && thinkingEnabled))) {
+                thinkingPhase = "DELIGHTED";
+                recordThought("DELIGHTED", "action", "Boop! Found it by my feet and kicked it clean forward!");
+                publishAutonomyUpdate();
+                if (inRoamingMode) {
+                    executeLifeStages(AutonomousLifeChoreographer.buildDelightBounceStages(foundPan), true, true);
+                } else {
+                    executeThinkingStages(AutonomousLifeChoreographer.buildDelightBounceStages(foundPan), true);
+                }
+            }
+        } else if (foundItem) {
+            recordThought("SWEEPING_FEET", "vision",
+                    "Spotted an item near my " + foundLegLabel + " foot (auto-kick is toggled off, so leaving it be).");
+        } else {
+            recordThought("SWEEPING_FEET", "vision",
+                    "Checked all around both feet — ground is clear! Standing tall again.");
+        }
+        thinkingPhase = inRoamingMode ? "AUTONOMOUS_LIFE" : "THINKING";
+        publishAutonomyUpdate();
     }
 
     /**
@@ -1081,9 +1311,13 @@ public final class AutonomyCenter {
             long lastStretchAtMs = loopStartMs - 20_000L;
             long lastPonderAtMs = loopStartMs - 15_000L;
             long lastRoomScanAtMs = loopStartMs - 8_000L;
+            long lastLivelyActAtMs = loopStartMs - 6_000L; // first lively act fires quickly after ~6-7s!
+            long lastFloorSweepAtMs = loopStartMs;         // deep ground-look foot sweep every ~90s (~1.5 min)
             long lastFaceEngageAtMs = 0L;
             long lastSeatedWaveAtMs = 0L;
             long lastSeatedTickAtMs = 0L;
+            final AutonomousLifeRepertoire.ShuffleBag livelyBag =
+                    new AutonomousLifeRepertoire.ShuffleBag(random);
             int consecutiveWallHits = 0;
             int consecutiveSonarWallReadings = 0;
             boolean turnLeftNext = true;
@@ -1223,6 +1457,8 @@ public final class AutonomyCenter {
                 in.timeSinceLastPonderMs = Math.max(0L, now - lastPonderAtMs);
                 in.timeSinceLastScanMs = Math.max(0L, now - lastRoomScanAtMs);
                 in.timeSinceLastGreetMs = Math.max(0L, now - lastFaceEngageAtMs);
+                in.timeSinceLastLivelyActMs = Math.max(0L, now - lastLivelyActAtMs);
+                in.timeSinceLastFloorSweepMs = Math.max(0L, now - lastFloorSweepAtMs);
 
                 in.wallBlocked = (sonarWall || pirWall || visualWall) && !itemReady;
                 in.faceVisible = faceFresh;
@@ -1750,6 +1986,54 @@ public final class AutonomyCenter {
                         continue;
                     }
 
+                    case PERFORM_LIVELY_ACT: {
+                        ledWalkSet = false;
+                        lastLivelyActAtMs = now;
+                        try { walkCenter.setGazeOffset(0.0, 0.0); } catch (Throwable ignored) {}
+                        try { walkCenter.release(); } catch (Throwable ignored) {}
+                        if (!waitForWalkStop(2600L)) break;
+                        if (isFallRecoveryBusy()) continue;
+
+                        AutonomousLifeRepertoire.LivelyAct act = livelyBag.next();
+                        thinkingPhase = act.phaseCode;
+                        lifePosture = "performing";
+                        try { ledCenter.setHeadEyeLedLong(act.ledColor, act.ledBrightness); } catch (Throwable ignored) {}
+                        recordThought(act.phaseCode, "action", act.thoughtText);
+                        publishAutonomyUpdate();
+                        notifyChanged();
+
+                        boolean guardBow = (act == AutonomousLifeRepertoire.LivelyAct.DRAMATIC_BOW
+                                || act == AutonomousLifeRepertoire.LivelyAct.CURIOUS_EAVESDROP);
+                        if (guardBow) setFallPostureGuard(true);
+                        try {
+                            executeLifeStages(AutonomousLifeRepertoire.buildStages(act), true, true);
+                        } finally {
+                            if (guardBow) setFallPostureGuard(false);
+                        }
+                        lifePosture = "standing";
+                        lastLivelyActAtMs = System.currentTimeMillis();
+                        walkStartedAtMs = 0L;
+                        walkBurstStartedAtMs = 0L;
+                        thinkingPhase = "AUTONOMOUS_LIFE";
+                        publishAutonomyUpdate();
+                        continue;
+                    }
+
+                    case FLOOR_SWEEP_FEET: {
+                        ledWalkSet = false;
+                        lastFloorSweepAtMs = now;
+                        try { walkCenter.setGazeOffset(0.0, 0.0); } catch (Throwable ignored) {}
+                        try { walkCenter.release(); } catch (Throwable ignored) {}
+                        if (!waitForWalkStop(2600L)) break;
+                        if (isFallRecoveryBusy()) continue;
+
+                        performFloorFootSweep(true);
+                        lastFloorSweepAtMs = System.currentTimeMillis();
+                        walkStartedAtMs = 0L;
+                        walkBurstStartedAtMs = 0L;
+                        continue;
+                    }
+
                     case WALK_EXPLORE:
                     default: {
                         // Continuous tall ankle-flick walking + smooth organic head glances!
@@ -1953,6 +2237,7 @@ public final class AutonomyCenter {
         if (actionDirect != null && actionDirect.isPlaying()) return;
         int clampedPan = Math.max(WalkFollower.PAN_MIN, Math.min(WalkFollower.PAN_MAX, pan));
         int clampedTilt = Math.max(WalkFollower.TILT_MIN, Math.min(WalkFollower.TILT_MAX, tilt));
+        currentHeadPanDeg = clampedPan;
         currentHeadTiltDeg = clampedTilt;
         headTiltedUp = clampedTilt <= (WalkFollower.TILT_HOME - 8);
         try {
@@ -3143,7 +3428,10 @@ public final class AutonomyCenter {
             o.put("wallDetected", wallDetected);
             o.put("wallConfidence", Math.round(wallConfidence * 100f) / 100.0);
             o.put("headTiltedUp", headTiltedUp);
+            o.put("headPanDeg", currentHeadPanDeg);
             o.put("headTiltDeg", currentHeadTiltDeg);
+            o.put("floorSweepsCount", floorSweepsCount);
+            o.put("thinkingCortex", new JSONObject(deepThinking.toJsonString()));
             o.put("knownPeople", knownPeopleStore.toJsonArray());
             o.put("knownPeopleCount", knownPeopleStore.count());
             o.put("lastThought", lastThought);
@@ -3228,6 +3516,39 @@ public final class AutonomyCenter {
     public HttpServer.ApiResponse thinkingSetResponse(Map<String, String> query) {
         boolean enabled = ApiValidator.requireBoolean(query, "enabled");
         setThinkingMode(enabled);
+        return statusResponse();
+    }
+
+    /** Instant interactive Neural Cortex trigger ("scan", "ponder", "eureka", "floor"). */
+    public HttpServer.ApiResponse thinkSparkResponse(Map<String, String> query) {
+        final String spark = ApiValidator.optionalEnum(query, "spark",
+                new String[]{"scan", "ponder", "eureka", "floor"}, "eureka");
+        if (thinkingEnabled) {
+            pendingThinkSpark = spark;
+            return HttpServer.ApiResponse.ok("{\"ok\":true,\"queued\":true,\"spark\":\"" + spark + "\"}");
+        }
+        // Even if Thinking Mode isn't toggled on yet, let "floor" run a safe one-shot ground foot sweep,
+        // or auto-activate Thinking Mode for mind sparks!
+        if ("floor".equals(spark)) {
+            photoExecutor.execute(new Runnable() {
+                @Override public void run() {
+                    try { walkCenter.release(); } catch (Throwable ignored) {}
+                    waitForWalkStop(2000L);
+                    if (!isFallRecoveryBusy() && !MotionLock.isLocked()) {
+                        AutonomousLifeChoreographer.Stage[] stages = AutonomousLifeChoreographer.buildFloorFootSweepStages();
+                        setFallPostureGuard(true);
+                        try {
+                            executeLifeStages(stages, false, true);
+                        } finally {
+                            setFallPostureGuard(false);
+                        }
+                    }
+                }
+            });
+            return HttpServer.ApiResponse.ok("{\"ok\":true,\"queued\":true,\"spark\":\"floor\"}");
+        }
+        setThinkingMode(true);
+        pendingThinkSpark = spark;
         return statusResponse();
     }
 

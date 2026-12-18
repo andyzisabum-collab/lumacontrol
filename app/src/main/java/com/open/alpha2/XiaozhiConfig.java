@@ -129,17 +129,13 @@ public final class XiaozhiConfig {
         }
     }
 
-    /** 自動將所有相機相片傳送至 AI 視覺分析，預設為 true。 */
+    /** 自動相機上傳至小智已關閉（不再自動推送相片或事件至小智）。 */
     public boolean isAutoAnalyzePhotosEnabled() {
-        try {
-            return prefs().getBoolean(PREF_AUTO_PHOTO_AI, true);
-        } catch (Exception e) {
-            return true;
-        }
+        return false;
     }
 
     public void setAutoAnalyzePhotosEnabled(boolean enabled) {
-        prefs().edit().putBoolean(PREF_AUTO_PHOTO_AI, enabled).apply();
+        prefs().edit().putBoolean(PREF_AUTO_PHOTO_AI, false).apply();
     }
 
     /** 小智 TTS 填充手勢開關，預設為 true。 */
