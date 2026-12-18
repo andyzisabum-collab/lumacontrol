@@ -526,6 +526,18 @@ public final class ActionDirect {
             return HttpServer.ApiResponse.ok("{\"ok\":true,\"code\":\"API_ERROR_SUCCEED\",\"name\":\""
                     + modeName + "\",\"improved\":true,\"total\":0}");
         }
+        PrecisionTurnPlanner.NamedTurnSpec turnSpec = PrecisionTurnPlanner.matchNamedTurn(name);
+        if (turnSpec != null) {
+            HardwareDirectManager dm = HardwareDirectManager.get(appContext);
+            if (!dm.chest().isAvailable()) return HttpServer.ApiResponse.error("chest not available");
+            UbxFile ubx = PrecisionTurnPlanner.toUbxFile(turnSpec.turnLeft, turnSpec.size, 120, 120);
+            ubxPlayer.stop();
+            if (!ubxPlayer.play(ubx, turnSpec.canonicalId, dm.chest(), null)) {
+                return HttpServer.ApiResponse.error("cannot start: " + ubxPlayer.lastError());
+            }
+            return HttpServer.ApiResponse.ok("{\"ok\":true,\"code\":\"API_ERROR_SUCCEED\",\"name\":\""
+                    + MainActivity.jsonSafe(turnSpec.canonicalId) + "\",\"total\":" + ubxPlayer.total() + "}");
+        }
         java.io.File f = resolveActionFile(name);
         if (f == null) return HttpServer.ApiResponse.error("unknown action: " + name);
         HardwareDirectManager dm = HardwareDirectManager.get(appContext);
@@ -558,6 +570,18 @@ public final class ActionDirect {
             boolean ok = wc.startTimedImprovedWalk(walkBack.booleanValue(), wc.baseSpeed(), IMPROVED_ACTION_WALK_MS);
             return ok ? UbxErrorCode.API_ERROR_CODE.API_ERROR_SUCCEED
                     : UbxErrorCode.API_ERROR_CODE.API_ERROR_FAILED;
+        }
+        PrecisionTurnPlanner.NamedTurnSpec turnSpec = PrecisionTurnPlanner.matchNamedTurn(nameOrId);
+        if (turnSpec != null) {
+            HardwareDirectManager dm = HardwareDirectManager.get(appContext);
+            if (!dm.chest().isAvailable()) return UbxErrorCode.API_ERROR_CODE.API_ERROR_FAILED;
+            UbxFile ubx = PrecisionTurnPlanner.toUbxFile(turnSpec.turnLeft, turnSpec.size, 120, 120);
+            ubxPlayer.stop();
+            if (!ubxPlayer.play(ubx, turnSpec.canonicalId, dm.chest(), null)) {
+                Log.w(TAG, "playActionDirect precision turn not started: " + ubxPlayer.lastError());
+                return UbxErrorCode.API_ERROR_CODE.API_ERROR_FAILED;
+            }
+            return UbxErrorCode.API_ERROR_CODE.API_ERROR_SUCCEED;
         }
         java.io.File f = resolveActionFile(nameOrId);
         if (f == null) return UbxErrorCode.API_ERROR_CODE.API_ERROR_FAILED;

@@ -73,6 +73,10 @@ public final class SoccerCenter {
     private volatile float lastMeasuredGapCm = -1f;
     private volatile boolean pendingCloseVerify = false;
     private volatile int consecutiveCloseVerifySteps = 0;
+    /** Always bend down deeply (+48 deg) when the ball color is first spotted or re-acquired! */
+    private volatile boolean needsBendOnSight = true;
+    /** When a ball was confirmed far ahead (beyond bent-down FOV), walk toward it until this deadline or bottom zone. */
+    private volatile long farChaseSuppressBendUntilMs = 0L;
     private volatile long lastBallSeenAtMs = 0L;
     private volatile int consecutiveBallFrames = 0;
     private volatile int consecutiveMissFrames = 0;
@@ -151,6 +155,8 @@ public final class SoccerCenter {
                 this.lastMeasuredGapCm = -1f;
                 this.pendingCloseVerify = false;
                 this.consecutiveCloseVerifySteps = 0;
+                this.needsBendOnSight = true;
+                this.farChaseSuppressBendUntilMs = 0L;
                 this.consecutiveBallFrames = 0;
                 this.consecutiveMissFrames = 0;
                 this.sawBallWhileChasing = false;
@@ -205,6 +211,8 @@ public final class SoccerCenter {
             lastMeasuredGapCm = -1f;
             pendingCloseVerify = false;
             consecutiveCloseVerifySteps = 0;
+            needsBendOnSight = true;
+            farChaseSuppressBendUntilMs = 0L;
             consecutiveBallFrames = 0;
             consecutiveMissFrames = 0;
             sawBallWhileChasing = false;
@@ -545,15 +553,16 @@ public final class SoccerCenter {
                     continue;
                 }
 
-                // After a proportional close-in step or micro-align turn from a previous bend check,
-                // IMMEDIATELY bend down deeply (+48 deg) again to verify ball is <= 5.5 cm from the white toes!
+                // After a proportional close-in walk or precision turn from a previous bend check,
+                // IMMEDIATELY bend down deeply (+48 deg) again to verify ball is <= 2.0 cm from the white toes!
                 if (pendingCloseVerify) {
                     pendingCloseVerify = false;
-                    if (consecutiveCloseVerifySteps < 6) {
-                        executeBendDownBallCheck();
+                    if (consecutiveCloseVerifySteps < 12) {
+                        executeBendDownBallCheck(null);
                         continue;
                     } else {
                         consecutiveCloseVerifySteps = 0;
+                        needsBendOnSight = true;
                     }
                 }
 
@@ -564,16 +573,27 @@ public final class SoccerCenter {
                 SoccerBallLogic.BallDetection effectiveDet = fresh ? det : SoccerBallLogic.BallDetection.none();
                 int sonarCm = (sonarCenter != null) ? sonarCenter.getSonarDistanceCm() : -1;
 
-                // ONLY trigger bend-down when the ball disappeared AFTER reaching the lower screen edge
-                // (fy >= 0.65 || bottomY >= 0.80) — NOT when it was still in top/middle and rolled sideways!
-                if (!fresh && sawBallWhileChasing
-                        && (System.currentTimeMillis() - lastChaseSawBallAtMs) <= 2_500L) {
+                // If we spotted the ball color cleanly and haven't done a bent-down precision lock yet
+                // (or our far-ball walk window expired / ball entered lower zone), BEND DOWN RIGHT AWAY!
+                long nowMs = System.currentTimeMillis();
+                if (fresh && (needsBendOnSight
+                        || (farChaseSuppressBendUntilMs > 0L && nowMs >= farChaseSuppressBendUntilMs)
+                        || effectiveDet.fy >= 0.72f || effectiveDet.bottomY >= 0.85f)) {
+                    needsBendOnSight = false;
+                    farChaseSuppressBendUntilMs = 0L;
                     sawBallWhileChasing = false;
-                    if (lastChaseBallFy >= 0.65f || lastChaseBallBottomY >= 0.80f) {
-                        executeBendDownBallCheck();
+                    executeBendDownBallCheck(effectiveDet);
+                    continue;
+                }
+
+                // ONLY trigger bend-down on lost-while-chasing if the ball disappeared near the lower edge
+                if (!fresh && sawBallWhileChasing
+                        && (nowMs - lastChaseSawBallAtMs) <= 2_500L) {
+                    sawBallWhileChasing = false;
+                    if (lastChaseBallFy >= 0.60f || lastChaseBallBottomY >= 0.76f) {
+                        executeBendDownBallCheck(null);
                         continue;
                     }
-                    // Otherwise ball was still far away in upper/mid frame — stop and search-turn to walk to it!
                 }
 
                 SoccerBallLogic.SoccerAction act = SoccerBallLogic.decideAction(
@@ -581,10 +601,8 @@ public final class SoccerCenter {
 
                 switch (act) {
                     case BEND_CHECK_FEET: {
-                        // Ball reached the VERY bottom edge of upright view — NEVER blindly kick upright!
-                        // Bend down deeply (+48 deg) to see the two white feet and confirm <= 5.5 cm before kicking!
                         sawBallWhileChasing = false;
-                        executeBendDownBallCheck();
+                        executeBendDownBallCheck(effectiveDet);
                         break;
                     }
 
@@ -594,6 +612,8 @@ public final class SoccerCenter {
                         preferLeftOnCenter = !useLeft;
                         pendingCloseVerify = false;
                         consecutiveCloseVerifySteps = 0;
+                        needsBendOnSight = true;
+                        farChaseSuppressBendUntilMs = 0L;
                         executeSoccerKick(useLeft);
                         break;
                     }
@@ -623,6 +643,28 @@ public final class SoccerCenter {
                         break;
                     }
 
+                    case STEER_LEFT_SMALL:
+                    case STEER_RIGHT_SMALL: {
+                        boolean turnLeft = (act == SoccerBallLogic.SoccerAction.STEER_LEFT_SMALL);
+                        phase = "ALIGNING";
+                        lastEvent = "Micro-turning " + (turnLeft ? "left" : "right")
+                                + " (small) toward the " + ballColor.label.toLowerCase(Locale.US) + " ball...";
+                        executePrecisionTurn(turnLeft, PrecisionTurnPlanner.TurnSize.SMALL);
+                        needsBendOnSight = true;
+                        break;
+                    }
+
+                    case STEER_LEFT_MEDIUM:
+                    case STEER_RIGHT_MEDIUM: {
+                        boolean turnLeft = (act == SoccerBallLogic.SoccerAction.STEER_LEFT_MEDIUM);
+                        phase = "ALIGNING";
+                        lastEvent = "Precision-turning " + (turnLeft ? "left" : "right")
+                                + " (medium) toward the " + ballColor.label.toLowerCase(Locale.US) + " ball...";
+                        executePrecisionTurn(turnLeft, PrecisionTurnPlanner.TurnSize.MEDIUM);
+                        needsBendOnSight = true;
+                        break;
+                    }
+
                     case STEER_LEFT:
                     case STEER_RIGHT: {
                         boolean turnLeft = (act == SoccerBallLogic.SoccerAction.STEER_LEFT);
@@ -633,6 +675,7 @@ public final class SoccerCenter {
                         if (!running || shutdownRequested || isFallBusy()) continue;
 
                         executeResponsiveTurn(turnLeft, true);
+                        needsBendOnSight = true;
                         break;
                     }
 
@@ -644,6 +687,8 @@ public final class SoccerCenter {
                         sawBallWhileChasing = false;
                         pendingCloseVerify = false;
                         consecutiveCloseVerifySteps = 0;
+                        needsBendOnSight = true;
+                        farChaseSuppressBendUntilMs = 0L;
                         lastEvent = "Turning " + (turnLeft ? "left" : "right")
                                 + " looking down for the " + ballColor.label.toLowerCase(Locale.US) + " ball...";
                         stopWalkingIfActive();
@@ -750,24 +795,59 @@ public final class SoccerCenter {
     }
 
     /**
-     * Deeply bends Alpha2 forward (+40 deg torso pitch with counterweight arms back and 155 deg head
-     * tilt — URDF-verified flat-sole COM so it NEVER falls!) to look straight down at its own two
-     * white rounded-rectangle feet and measure the exact centimeter gap to the ball.
+     * Executes one of Alpha2's URDF-verified precision turning animations
+     * ({@link PrecisionTurnPlanner.TurnSize#SMALL} or {@link PrecisionTurnPlanner.TurnSize#MEDIUM})
+     * while keeping head locked ALL THE WAY DOWN (155 deg).
+     */
+    private void executePrecisionTurn(boolean turnLeft, PrecisionTurnPlanner.TurnSize size) {
+        stopWalkingIfActive();
+        if (!running || shutdownRequested || isFallBusy() || MotionLock.isLocked()) return;
+        try { ubxPlayer.stop(); } catch (Throwable ignored) {}
+
+        PrecisionTurnPlanner.TurnStage[] stages = PrecisionTurnPlanner.buildTurnSequence(
+                turnLeft, size, WalkFollower.PAN_HOME, SoccerBallLogic.SOCCER_LOOK_DOWN_TILT);
+        for (int i = 0; i < stages.length && running && !shutdownRequested; i++) {
+            if (MotionLock.isLocked() || isFallBusy()) return;
+            PrecisionTurnPlanner.TurnStage st = stages[i];
+            if (ubxApi != null) {
+                try {
+                    ubxApi.sendPose20(st.pose, st.moveMs);
+                } catch (Throwable ignored) {}
+            }
+            if (!sleepInterruptibly(st.pauseMs)) return;
+        }
+        // Brief settle pause so camera frames are sharp before bending down to re-measure
+        sleepInterruptibly(180L);
+    }
+
+    /**
+     * Deeply bends Alpha2 forward (+48 deg torso pitch with full counterweight arms back and 155 deg
+     * head tilt — URDF-verified flat-sole COM so it NEVER falls!) every time the ball color is
+     * spotted or approached, measuring the exact centimeter distance from Alpha2's two white
+     * rounded-rectangle feet to the ball using multi-frame settled median sampling!
      *
      * <ul>
-     *   <li>If the ball is confirmed within {@link SoccerBallLogic#MAX_KICK_GAP_CM} ({@code <= 7.5 cm})
-     *       of the white toes and aligned: stands cleanly up and immediately KICKS!</li>
-     *   <li>If the ball is still too far ({@code > 7.5 cm}, e.g., 15 cm away!): stands up, walks a
-     *       proportional controlled distance ({@link SoccerBallLogic#computeCloseInWalkMs}), stops,
-     *       and bends down AGAIN to verify it is now only a few centimeters from its feet before kicking!</li>
+     *   <li>If the ball is confirmed within {@link SoccerBallLogic#MAX_KICK_GAP_CM} ({@code <= 2.0 cm},
+     *       tuned for Alpha2's ~2-inch real kick reach!) AND directly in front of the nearest white
+     *       foot: stands cleanly up and immediately KICKS!</li>
+     *   <li>If the ball is slightly or moderately off-axis: runs our precision
+     *       {@link PrecisionTurnPlanner.TurnSize#SMALL} or {@link PrecisionTurnPlanner.TurnSize#MEDIUM}
+     *       turn and immediately bends down again to verify dead-on foot alignment!</li>
+     *   <li>If the ball is straight ahead but {@code > 2.0 cm} away: walks forward for the
+     *       6&times; Fast / 12&times; Slow centimeter duration
+     *       ({@link SoccerBallLogic#computeCloseInWalkMs(float, boolean)}) with live camera
+     *       drift/overshoot guards, stops, and bends down AGAIN to verify {@code <= 2.0 cm}!</li>
+     *   <li>If the ball was seen far ahead in the upper upright screen ({@code preBendBall.fy < 0.72})
+     *       and sits above the bent-down FOV: stands up and actively walks toward it with live
+     *       upright tracking for up to 4.5 s (or until it enters the lower zone), then bends down again!</li>
      * </ul>
      */
-    private void executeBendDownBallCheck() {
+    private void executeBendDownBallCheck(SoccerBallLogic.BallDetection preBendBall) {
         stopWalkingIfActive();
         if (!running || shutdownRequested || isFallBusy() || MotionLock.isLocked()) return;
 
         phase = "BENDING_TO_FIND";
-        lastEvent = "Bending down deeply to check ball distance from white feet...";
+        lastEvent = "Bending down deeply to lock ball & white feet distance...";
 
         SoccerBallLogic.BallDetection foundDet = null;
         SoccerBallLogic.FeetDetection foundFeet = null;
@@ -780,13 +860,13 @@ public final class SoccerCenter {
         try {
             // 1) Smooth 2-stage URDF-balanced deep forward bend (+32 deg mid -> +48 deg deep foot gaze)
             if (ubxApi != null) {
-                try { ubxApi.sendPose20(AutonomousLifeChoreographer.buildSoccerFootBendPose(0, 120), 500); } catch (Throwable ignored) {}
+                try { ubxApi.sendPose20(AutonomousLifeChoreographer.buildSoccerFootBendPose(0, 120), 480); } catch (Throwable ignored) {}
             }
-            if (!sleepInterruptibly(520L) || isFallBusy()) return;
+            if (!sleepInterruptibly(500L) || isFallBusy()) return;
 
             int[] scanPans = { 120, 100, 140 };
-            int[] scanMoveMs = { 680, 380, 460 };
-            long[] scanPollMs = { 580L, 440L, 440L };
+            int[] scanMoveMs = { 660, 360, 440 };
+            long[] scanPollMs = { 620L, 420L, 420L };
 
             for (int idx = 0; idx < scanPans.length && running && !shutdownRequested && !isFallBusy(); idx++) {
                 int pan = scanPans[idx];
@@ -803,10 +883,14 @@ public final class SoccerCenter {
                 consecutiveBallFrames = 0;
                 consecutiveMissFrames = 0;
 
+                // Multi-frame settled sampling (collect up to 3 fresh detections & pick median bottomY)
+                SoccerBallLogic.BallDetection[] samples = new SoccerBallLogic.BallDetection[3];
+                int sampleCount = 0;
+                long lastCapturedBallTs = 0L;
                 SoccerBallLogic.FeetDetection bestFeetThisPan = null;
                 long deadline = System.currentTimeMillis() + scanPollMs[idx];
                 while (running && !shutdownRequested && !isFallBusy() && System.currentTimeMillis() < deadline) {
-                    if (!sleepInterruptibly(55L)) break;
+                    if (!sleepInterruptibly(50L)) break;
                     SoccerBallLogic.FeetDetection curFeet = latestFeet;
                     if (curFeet != null && curFeet.foundAny) {
                         if (bestFeetThisPan == null
@@ -815,24 +899,45 @@ public final class SoccerCenter {
                             bestFeetThisPan = curFeet;
                         }
                     }
-                    if (isBallFreshAndConfident()) {
-                        foundDet = latestDet;
-                        foundFeet = (bestFeetThisPan != null) ? bestFeetThisPan : curFeet;
-                        foundPan = pan;
-                        break;
+                    long ts = lastBallSeenAtMs;
+                    SoccerBallLogic.BallDetection curBall = latestDet;
+                    if (curBall != null && curBall.found && ts > lastCapturedBallTs
+                            && (System.currentTimeMillis() - ts) <= BALL_FRESH_MS) {
+                        lastCapturedBallTs = ts;
+                        samples[sampleCount++] = curBall;
+                        if (sampleCount >= 3) break;
                     }
                 }
-                if (foundDet != null) break;
+                if (sampleCount > 0) {
+                    if (sampleCount == 3) {
+                        // Sort 3 samples by bottomY to pick the rock-solid median frame
+                        if (samples[0].bottomY > samples[1].bottomY) {
+                            SoccerBallLogic.BallDetection tmp = samples[0]; samples[0] = samples[1]; samples[1] = tmp;
+                        }
+                        if (samples[1].bottomY > samples[2].bottomY) {
+                            SoccerBallLogic.BallDetection tmp = samples[1]; samples[1] = samples[2]; samples[2] = tmp;
+                        }
+                        if (samples[0].bottomY > samples[1].bottomY) {
+                            SoccerBallLogic.BallDetection tmp = samples[0]; samples[0] = samples[1]; samples[1] = tmp;
+                        }
+                        foundDet = samples[1];
+                    } else {
+                        foundDet = samples[sampleCount - 1];
+                    }
+                    foundFeet = (bestFeetThisPan != null) ? bestFeetThisPan : latestFeet;
+                    foundPan = pan;
+                    break;
+                }
             }
 
             // 2) Smoothly stand back up (+48 deg deep -> +32 deg mid -> upright Soccer ready at 155 deg)
             if (running && !shutdownRequested && !isFallBusy() && !MotionLock.isLocked()) {
                 if (ubxApi != null) {
-                    try { ubxApi.sendPose20(AutonomousLifeChoreographer.buildSoccerFootBendPose(2, 120), 500); } catch (Throwable ignored) {}
+                    try { ubxApi.sendPose20(AutonomousLifeChoreographer.buildSoccerFootBendPose(2, 120), 480); } catch (Throwable ignored) {}
                 }
-                if (!sleepInterruptibly(520L) || isFallBusy()) return;
-                sendSoccerReadyPose(460);
-                if (!sleepInterruptibly(480L) || isFallBusy()) return;
+                if (!sleepInterruptibly(500L) || isFallBusy()) return;
+                sendSoccerReadyPose(440);
+                if (!sleepInterruptibly(460L) || isFallBusy()) return;
             } else {
                 return;
             }
@@ -842,7 +947,7 @@ public final class SoccerCenter {
             }
         }
 
-        // 3) Measure exact centimeter distance from white feet to ball & decide whether to kick or close in!
+        // 3) Measure exact centimeter distance from white feet to ball & decide kick / precision turn / 6x walk!
         SoccerBallLogic.BentDownDecision dec = SoccerBallLogic.decideBentDownAction(
                 foundDet, foundFeet, foundPan, lastFrameW, lastFrameH, preferLeftOnCenter);
         lastMeasuredGapCm = dec.gapCm;
@@ -850,6 +955,34 @@ public final class SoccerCenter {
         if (dec.action == null) {
             pendingCloseVerify = false;
             consecutiveCloseVerifySteps = 0;
+            // Smart Far-Ball Fallback: if the ball was just spotted in the upper/mid upright frame
+            // (so it was beyond the +48 deg bent-down FOV!), walk toward it cleanly instead of spinning away!
+            if (preBendBall != null && preBendBall.found && preBendBall.fy < 0.75f) {
+                float dx = preBendBall.fx - 0.50f;
+                if (Math.abs(dx) > 0.14f) {
+                    SoccerBallLogic.SoccerAction steer = SoccerBallLogic.pickSteerActionFromDx(dx);
+                    boolean turnLeft = (steer == SoccerBallLogic.SoccerAction.STEER_LEFT_SMALL
+                            || steer == SoccerBallLogic.SoccerAction.STEER_LEFT_MEDIUM
+                            || steer == SoccerBallLogic.SoccerAction.STEER_LEFT);
+                    PrecisionTurnPlanner.TurnSize sz = (steer == SoccerBallLogic.SoccerAction.STEER_LEFT_SMALL
+                            || steer == SoccerBallLogic.SoccerAction.STEER_RIGHT_SMALL)
+                            ? PrecisionTurnPlanner.TurnSize.SMALL
+                            : PrecisionTurnPlanner.TurnSize.MEDIUM;
+                    phase = "ALIGNING";
+                    lastEvent = "Ball is farther ahead — precision " + sz.label + " turn "
+                            + (turnLeft ? "left" : "right") + " before walking to it!";
+                    executePrecisionTurn(turnLeft, sz);
+                }
+                farChaseSuppressBendUntilMs = System.currentTimeMillis() + 4500L;
+                needsBendOnSight = false;
+                sawBallWhileChasing = true;
+                lastChaseSawBallAtMs = System.currentTimeMillis();
+                lastChaseBallFy = preBendBall.fy;
+                lastChaseBallBottomY = preBendBall.bottomY;
+                lastEvent = "Ball confirmed farther ahead — walking toward it before next foot check!";
+                return;
+            }
+            needsBendOnSight = true;
             lastEvent = "Ball wasn't near feet — turning to search...";
             return;
         }
@@ -862,11 +995,39 @@ public final class SoccerCenter {
                 preferLeftOnCenter = !useLeft;
                 pendingCloseVerify = false;
                 consecutiveCloseVerifySteps = 0;
+                needsBendOnSight = true;
+                farChaseSuppressBendUntilMs = 0L;
                 lastEvent = String.format(Locale.US,
-                        "Ball is %.1f cm from %s — KICKING with %s leg!",
-                        dec.gapCm, refLabel, useLeft ? "left" : "right");
+                        "Ball is %.1f cm from %s (<= %.1f cm!) — KICKING with %s leg!",
+                        dec.gapCm, refLabel, SoccerBallLogic.MAX_KICK_GAP_CM, useLeft ? "left" : "right");
                 Log.i(TAG, lastEvent);
                 executeSoccerKick(useLeft);
+                break;
+            }
+            case STEER_LEFT_SMALL:
+            case STEER_RIGHT_SMALL: {
+                boolean turnLeft = (dec.action == SoccerBallLogic.SoccerAction.STEER_LEFT_SMALL);
+                phase = "ALIGNING";
+                lastEvent = String.format(Locale.US,
+                        "Ball is %.1f cm from %s — micro-turning %s (small) to line up foot!",
+                        dec.gapCm, refLabel, turnLeft ? "left" : "right");
+                Log.i(TAG, lastEvent);
+                executePrecisionTurn(turnLeft, PrecisionTurnPlanner.TurnSize.SMALL);
+                pendingCloseVerify = true;
+                consecutiveCloseVerifySteps++;
+                break;
+            }
+            case STEER_LEFT_MEDIUM:
+            case STEER_RIGHT_MEDIUM: {
+                boolean turnLeft = (dec.action == SoccerBallLogic.SoccerAction.STEER_LEFT_MEDIUM);
+                phase = "ALIGNING";
+                lastEvent = String.format(Locale.US,
+                        "Ball is %.1f cm from %s — precision-turning %s (medium) to line up foot!",
+                        dec.gapCm, refLabel, turnLeft ? "left" : "right");
+                Log.i(TAG, lastEvent);
+                executePrecisionTurn(turnLeft, PrecisionTurnPlanner.TurnSize.MEDIUM);
+                pendingCloseVerify = true;
+                consecutiveCloseVerifySteps++;
                 break;
             }
             case STEER_LEFT:
@@ -874,32 +1035,78 @@ public final class SoccerCenter {
                 boolean turnLeft = (dec.action == SoccerBallLogic.SoccerAction.STEER_LEFT);
                 phase = "ALIGNING";
                 lastEvent = String.format(Locale.US,
-                        "Ball is %.1f cm from %s (%s) — micro-aligning before re-checking!",
+                        "Ball is %.1f cm from %s — turning %s to face ball before re-checking!",
                         dec.gapCm, refLabel, turnLeft ? "left" : "right");
                 Log.i(TAG, lastEvent);
-                // Short controlled micro-turn (720 ms max) so we don't overshoot while ball is below upright FOV
-                executeResponsiveTurn(turnLeft, true, 720L);
+                executePrecisionTurn(turnLeft, PrecisionTurnPlanner.TurnSize.MEDIUM);
+                if (running && !shutdownRequested && !isFallBusy()) {
+                    executePrecisionTurn(turnLeft, PrecisionTurnPlanner.TurnSize.SMALL);
+                }
                 pendingCloseVerify = true;
                 consecutiveCloseVerifySteps++;
                 break;
             }
             case CHASE_FORWARD: {
-                long walkMs = SoccerBallLogic.computeCloseInWalkMs(dec.gapCm);
-                phase = "CHASING";
-                lastEvent = String.format(Locale.US,
-                        "Ball is %.1f cm from %s (too far to kick!) — stepping closer (%.1fs) then re-checking!",
-                        dec.gapCm, refLabel, walkMs / 1000.0f);
-                Log.i(TAG, lastEvent);
                 boolean fastNow = SoccerBallLogic.resolveFastStatic(
                         soccerWalkMode, true, foundDet.fy, foundDet.coverage);
                 fastStaticEffective = fastNow;
-                long stepDeadline = System.currentTimeMillis() + walkMs;
+                long walkMs = SoccerBallLogic.computeCloseInWalkMs(dec.gapCm, fastNow);
+                String modeLabel = fastNow ? "Fast" : "Slow 2x";
+                phase = "CHASING";
+                lastEvent = String.format(Locale.US,
+                        "Ball is %.1f cm from %s (> %.1f cm kick reach) — walking closer %.1fs (%s) then re-checking!",
+                        dec.gapCm, refLabel, SoccerBallLogic.MAX_KICK_GAP_CM, walkMs / 1000.0f, modeLabel);
+                Log.i(TAG, lastEvent);
+
+                long walkStartMs = System.currentTimeMillis();
+                long stepDeadline = walkStartMs + walkMs;
+                int driftTicks = 0;
+                int closeStopTicks = 0;
                 while (running && !shutdownRequested && !isFallBusy() && System.currentTimeMillis() < stepDeadline) {
-                    walkCenter.holdLocalWithFastOverride(1.0f, false, fastNow);
+                    boolean started = walkCenter.holdLocalWithFastOverride(1.0f, false, fastNow);
+                    if (!started) {
+                        try { ubxPlayer.stop(); } catch (Throwable ignored) {}
+                        walkCenter.holdLocalWithFastOverride(1.0f, false, fastNow);
+                    }
                     walkCenter.setGazeOffset(0.0, SoccerBallLogic.SOCCER_GAZE_TILT_OFFSET_DEG);
                     if (!sleepInterruptibly(100L)) return;
+
+                    // Live camera guard during long 6x / 12x walks:
+                    //   - Stop early to precision-turn if ball clearly drifts off-center while visible
+                    //   - Stop early to bend-check if ball reaches right up against the white toes
+                    //   - Keep walking full duration once ball drops below upright bottom FOV!
+                    long elapsed = System.currentTimeMillis() - walkStartMs;
+                    if (elapsed >= 1200L && isBallFreshAndConfident()) {
+                        SoccerBallLogic.BallDetection liveD = latestDet;
+                        SoccerBallLogic.FeetDetection liveF = latestFeet;
+                        if (Math.abs(liveD.fx - 0.50f) > 0.30f) {
+                            driftTicks++;
+                            if (driftTicks >= 5) {
+                                Log.i(TAG, "Live drift guard: ball drifted to fx=" + liveD.fx + " — stopping walk to re-align!");
+                                break;
+                            }
+                        } else {
+                            driftTicks = 0;
+                        }
+                        boolean feetTouch = (liveF != null && liveF.foundAny
+                                && ((liveF.toeLineY - liveD.bottomY) * lastFrameH) / Math.max(1.0f, liveF.pixelsPerCm)
+                                <= SoccerBallLogic.MAX_KICK_GAP_CM);
+                        boolean jammedBottom = (liveD.bottomY >= 0.97f && liveD.fy >= 0.86f);
+                        if (feetTouch || jammedBottom) {
+                            closeStopTicks++;
+                            if (closeStopTicks >= (feetTouch ? 2 : 4)) {
+                                Log.i(TAG, "Live proximity guard: ball reached feet during walk — stopping early to bend-verify!");
+                                break;
+                            }
+                        } else {
+                            closeStopTicks = 0;
+                        }
+                    } else {
+                        driftTicks = 0;
+                        closeStopTicks = 0;
+                    }
                 }
-                // Stop cleanly and IMMEDIATELY bend down again to confirm <= 7.5 cm before kicking!
+                // Stop cleanly and IMMEDIATELY bend down again to confirm <= 2.0 cm before kicking!
                 stopWalkingIfActive();
                 sawBallWhileChasing = true;
                 lastChaseSawBallAtMs = System.currentTimeMillis();

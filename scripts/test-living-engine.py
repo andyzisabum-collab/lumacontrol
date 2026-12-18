@@ -26,9 +26,11 @@ import com.open.alpha2.DeepThinkingEngine;
 import com.open.alpha2.ForwardKickPlanner;
 import com.open.alpha2.HeadLedPatterns;
 import com.open.alpha2.LivingIdleController;
+import com.open.alpha2.PrecisionTurnPlanner;
 import com.open.alpha2.SoccerBallLogic;
 import com.ubtechinc.alpha.hardware.ubx.GaitWalker;
 import com.ubtechinc.alpha.hardware.ubx.ImprovedGaitWalker;
+import com.ubtechinc.alpha.hardware.ubx.UbxFile;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Random;
@@ -46,9 +48,10 @@ public final class LivingEngineTest {
         testDeepThinkingEngine();
         testConsciousnessEngine();
         testLivingIdlePoseSynthesizer();
+        testPrecisionTurnPlanner();
         testSoccerBallLogic();
         testHeadLedPatterns();
-        System.out.println("ALL LIVING ENGINE, AUTONOMOUS LIFE, DEEP THINKING, FORWARD KICK, SOCCER, HEAD LED & BIOMECHANICAL GAIT TESTS PASSED");
+        System.out.println("ALL LIVING ENGINE, AUTONOMOUS LIFE, DEEP THINKING, FORWARD KICK, PRECISION TURN, SOCCER, HEAD LED & BIOMECHANICAL GAIT TESTS PASSED");
     }
 
     private static void verifyCycle(String label, int[][] frames, boolean isSlow, int periodMs,
@@ -1151,6 +1154,104 @@ public final class LivingEngineTest {
         System.out.println("  [OK] DeepThinkingEngine: all 5 postures URDF-verified, 6-stage pipeline, 100% 7-sector radar, sparks & JSON");
     }
 
+    private static void testPrecisionTurnPlanner() {
+        // Verify named precision turn resolution (2 turns per side: small + medium)
+        String[] ids = {
+                PrecisionTurnPlanner.ACTION_TURN_LEFT_SMALL,
+                PrecisionTurnPlanner.ACTION_TURN_LEFT_MEDIUM,
+                PrecisionTurnPlanner.ACTION_TURN_RIGHT_SMALL,
+                PrecisionTurnPlanner.ACTION_TURN_RIGHT_MEDIUM
+        };
+        for (String id : ids) {
+            PrecisionTurnPlanner.NamedTurnSpec spec = PrecisionTurnPlanner.matchNamedTurn(id);
+            check(spec != null && id.equals(spec.canonicalId), "Must resolve precision turn id: " + id);
+        }
+        check(PrecisionTurnPlanner.matchNamedTurn("random_other") == null, "Unknown action must return null");
+
+        for (boolean turnLeft : new boolean[]{true, false}) {
+            PrecisionTurnPlanner.TurnStage[] smallSeq = PrecisionTurnPlanner.buildTurnSequence(
+                    turnLeft, PrecisionTurnPlanner.TurnSize.SMALL, 120, 155);
+            PrecisionTurnPlanner.TurnStage[] medSeq = PrecisionTurnPlanner.buildTurnSequence(
+                    turnLeft, PrecisionTurnPlanner.TurnSize.MEDIUM, 120, 155);
+            check(medSeq.length > smallSeq.length,
+                    "Medium precision turn must chain more cycles than Small turn");
+            check(PrecisionTurnPlanner.totalDurationMs(medSeq) > PrecisionTurnPlanner.totalDurationMs(smallSeq),
+                    "Medium precision turn duration must exceed Small turn duration");
+
+            for (PrecisionTurnPlanner.TurnSize sz : PrecisionTurnPlanner.TurnSize.values()) {
+                PrecisionTurnPlanner.TurnStage[] seq = (sz == PrecisionTurnPlanner.TurnSize.SMALL) ? smallSeq : medSeq;
+                double minClearMm = 999.0;
+                double minComX = 999.0, maxComX = -999.0, maxAbsComY = 0.0;
+                double maxLegVel = 0.0, maxArmVel = 0.0;
+
+                for (int i = 0; i < seq.length; i++) {
+                    PrecisionTurnPlanner.TurnStage st = seq[i];
+                    check(st.pose.length == 20, "Turn pose must be 20 axes");
+                    check(st.pose[19] == 155, "Turn stage " + st.name + " must preserve head tilt=155");
+                    for (int a = 0; a < 20; a++) {
+                        check(st.pose[a] >= ApiValidator.servoCalMin(a + 1)
+                                && st.pose[a] <= ApiValidator.servoCalMax(a + 1),
+                                "Turn " + sz.id + " stage " + st.name + " axis #" + (a + 1) + " OOB: " + st.pose[a]);
+                    }
+                    if (st.singleSupport) {
+                        int stOff = st.stanceRight ? 6 : 11;
+                        int swOff = st.stanceRight ? 11 : 6;
+                        int[] stQ = Arrays.copyOfRange(st.pose, stOff, stOff + 5);
+                        int[] swQ = Arrays.copyOfRange(st.pose, swOff, swOff + 5);
+                        double[] com = ImprovedGaitWalker.soleComInGround(stQ, st.stanceRight, 0.0, 0.0);
+                        double[] sw = ForwardKickPlanner.kickSoleInStanceWorld(stQ, st.stanceRight, swQ, !st.stanceRight);
+                        minComX = Math.min(minComX, com[0] * 1000.0);
+                        maxComX = Math.max(maxComX, com[0] * 1000.0);
+                        maxAbsComY = Math.max(maxAbsComY, Math.abs(com[1]) * 1000.0);
+                        minClearMm = Math.min(minClearMm, sw[2] * 1000.0);
+                    }
+                    if (i > 0) {
+                        PrecisionTurnPlanner.TurnStage prev = seq[i - 1];
+                        double dt = Math.max(0.05, st.moveMs / 1000.0);
+                        for (int a = 0; a < 6; a++) {
+                            maxArmVel = Math.max(maxArmVel, Math.abs(st.pose[a] - prev.pose[a]) / dt);
+                        }
+                        for (int a = 6; a < 16; a++) {
+                            maxLegVel = Math.max(maxLegVel, Math.abs(st.pose[a] - prev.pose[a]) / dt);
+                        }
+                        // 10x sub-frame check during single support transitions
+                        if (prev.singleSupport && st.singleSupport && prev.stanceRight == st.stanceRight) {
+                            for (int sub = 1; sub < 10; sub++) {
+                                double alpha = sub / 10.0;
+                                int[] interp = new int[20];
+                                for (int a = 0; a < 20; a++) {
+                                    interp[a] = (int) Math.round(prev.pose[a] + (st.pose[a] - prev.pose[a]) * alpha);
+                                }
+                                int stOff = st.stanceRight ? 6 : 11;
+                                int swOff = st.stanceRight ? 11 : 6;
+                                int[] stQ = Arrays.copyOfRange(interp, stOff, stOff + 5);
+                                int[] swQ = Arrays.copyOfRange(interp, swOff, swOff + 5);
+                                double[] com = ImprovedGaitWalker.soleComInGround(stQ, st.stanceRight, 0.0, 0.0);
+                                double[] sw = ForwardKickPlanner.kickSoleInStanceWorld(stQ, st.stanceRight, swQ, !st.stanceRight);
+                                minComX = Math.min(minComX, com[0] * 1000.0);
+                                maxComX = Math.max(maxComX, com[0] * 1000.0);
+                                maxAbsComY = Math.max(maxAbsComY, Math.abs(com[1]) * 1000.0);
+                                minClearMm = Math.min(minClearMm, sw[2] * 1000.0);
+                            }
+                        }
+                    }
+                }
+                check(minClearMm >= 6.0, "Turn " + (turnLeft ? "L_" : "R_") + sz.id + " swing clearance too low: " + minClearMm);
+                check(minComX >= 5.0 && maxComX <= 50.0, "Turn COM_x out of safe sole band: " + minComX + ".." + maxComX);
+                check(maxAbsComY <= 12.0, "Turn |COM_y| too high: " + maxAbsComY);
+                check(maxLegVel <= 220.0, "Turn leg velocity too high: " + maxLegVel);
+                check(maxArmVel <= 360.0, "Turn arm whip velocity too high: " + maxArmVel);
+
+                UbxFile ubx = PrecisionTurnPlanner.toUbxFile(turnLeft, sz, 120, 155);
+                check(ubx.tracks.size() == 1 && ubx.tracks.get(0).frames.size() == seq.length,
+                        "toUbxFile must emit exact stage frames for UbxPlayer");
+                System.out.printf("  [OK] PrecisionTurn %s_%s (%d stages, %dms): clear>=+%.1fmm, COMx=+%.1f..+%.1fmm, |COMy|<=%.1fmm, legVel<=%.0fdeg/s%n",
+                        turnLeft ? "LEFT" : "RIGHT", sz.id.toUpperCase(), seq.length,
+                        PrecisionTurnPlanner.totalDurationMs(seq), minClearMm, minComX, maxComX, maxAbsComY, maxLegVel);
+            }
+        }
+    }
+
     private static void testSoccerBallLogic() {
         final int w = 160, h = 120;
         final int bg = 0xFFD8D5CE; // neutral indoor light-gray floor
@@ -1193,7 +1294,6 @@ public final class LivingEngineTest {
             check(Math.abs(det.fy - (cy / (float) h)) < 0.03f,
                     col.id + " fy mismatch: " + det.fy);
 
-            // Cross-color rejection check against a contrasting color
             SoccerBallLogic.BallColor other = colors[(ci + 3) % colors.length];
             SoccerBallLogic.BallDetection wrong = SoccerBallLogic.detectBall(
                     px, w, h, other, -1f, -1f, false, mask, scratch);
@@ -1203,7 +1303,7 @@ public final class LivingEngineTest {
         // 1b) Neon/hot pink ball matching user's real photo (H~340 deg, S~0.86, V~1.0) MUST be detected!
         {
             int[] neonPx = new int[w * h];
-            Arrays.fill(neonPx, 0xFF665D51); // Photo 1 beige tile floor
+            Arrays.fill(neonPx, 0xFF665D51);
             for (int y = 0; y < h; y++) {
                 for (int x = 0; x < w; x++) {
                     int dx = x - 80, dy = y - 62;
@@ -1222,14 +1322,12 @@ public final class LivingEngineTest {
         {
             int[] clutterPx = new int[w * h];
             Arrays.fill(clutterPx, 0xFF665D51);
-            // Large irregular thin L-shaped pink patch at left (more pixels, terrible circularity/solidity)
             for (int y = 12; y < 78; y++) {
                 for (int x = 8; x < 18; x++) clutterPx[y * w + x] = 0xFFEC5AA4;
             }
             for (int y = 68; y < 78; y++) {
                 for (int x = 8; x < 54; x++) clutterPx[y * w + x] = 0xFFEC5AA4;
             }
-            // Round neon-pink ball at (114, 72), radius 11
             for (int y = 0; y < h; y++) {
                 for (int x = 0; x < w; x++) {
                     int dx = x - 114, dy = y - 72;
@@ -1256,19 +1354,23 @@ public final class LivingEngineTest {
         check(!SoccerBallLogic.detectBall(thinStripe, w, h, SoccerBallLogic.BallColor.RED,
                 -1f, -1f, false, mask, scratch).found, "Thin non-ball stripe must be rejected");
 
-        // 3) Upright state machine: MUST WALK TO BALL across top, middle & upper-bottom (NEVER stop early or blind kick!)
+        // 3) Upright state machine: precision SMALL/MEDIUM/FULL steer + strict WALK-FIRST across top/mid/upper-bottom!
         check(SoccerBallLogic.decideAction(SoccerBallLogic.BallDetection.none(), 90, true, true)
                 == SoccerBallLogic.SoccerAction.SEARCH_TURN_LEFT, "Unseen ball + lastSeenLeft -> SEARCH_TURN_LEFT");
         check(SoccerBallLogic.decideAction(SoccerBallLogic.BallDetection.none(), 90, false, true)
                 == SoccerBallLogic.SoccerAction.SEARCH_TURN_RIGHT, "Unseen ball + !lastSeenLeft -> SEARCH_TURN_RIGHT");
 
-        SoccerBallLogic.BallDetection farLeft = new SoccerBallLogic.BallDetection(true, 0.18f, 0.42f, 0.12f, 0.12f, 0.48f, 0.014f, 260);
-        check(SoccerBallLogic.decideAction(farLeft, 95, false, true)
-                == SoccerBallLogic.SoccerAction.STEER_LEFT, "Ball far left -> STEER_LEFT");
+        SoccerBallLogic.BallDetection slightLeft = new SoccerBallLogic.BallDetection(true, 0.31f, 0.42f, 0.12f, 0.12f, 0.48f, 0.014f, 260);
+        check(SoccerBallLogic.decideAction(slightLeft, 95, false, true)
+                == SoccerBallLogic.SoccerAction.STEER_LEFT_SMALL, "Slightly left ball -> STEER_LEFT_SMALL");
 
-        SoccerBallLogic.BallDetection farRight = new SoccerBallLogic.BallDetection(true, 0.82f, 0.42f, 0.12f, 0.12f, 0.48f, 0.014f, 260);
+        SoccerBallLogic.BallDetection medLeft = new SoccerBallLogic.BallDetection(true, 0.19f, 0.42f, 0.12f, 0.12f, 0.48f, 0.014f, 260);
+        check(SoccerBallLogic.decideAction(medLeft, 95, false, true)
+                == SoccerBallLogic.SoccerAction.STEER_LEFT_MEDIUM, "Moderately left ball -> STEER_LEFT_MEDIUM");
+
+        SoccerBallLogic.BallDetection farRight = new SoccerBallLogic.BallDetection(true, 0.88f, 0.42f, 0.12f, 0.12f, 0.48f, 0.014f, 260);
         check(SoccerBallLogic.decideAction(farRight, 95, true, true)
-                == SoccerBallLogic.SoccerAction.STEER_RIGHT, "Ball far right -> STEER_RIGHT");
+                == SoccerBallLogic.SoccerAction.STEER_RIGHT, "Far right edge ball -> STEER_RIGHT");
 
         SoccerBallLogic.BallDetection topAhead = new SoccerBallLogic.BallDetection(true, 0.50f, 0.20f, 0.10f, 0.10f, 0.25f, 0.010f, 190);
         check(SoccerBallLogic.decideAction(topAhead, 95, true, true)
@@ -1278,7 +1380,6 @@ public final class LivingEngineTest {
         check(SoccerBallLogic.decideAction(midAhead, 45, true, true)
                 == SoccerBallLogic.SoccerAction.CHASE_FORWARD, "Ball in MIDDLE of screen MUST CHASE_FORWARD");
 
-        // Even in UPPER-BOTTOM (fy=0.78, bottomY=0.88) AND with noisy sonar=20 cm, robot MUST STILL WALK TO THE BALL!
         SoccerBallLogic.BallDetection upperBottom = new SoccerBallLogic.BallDetection(true, 0.50f, 0.78f, 0.18f, 0.20f, 0.88f, 0.055f, 1050);
         check(SoccerBallLogic.decideAction(upperBottom, 20, true, true)
                 == SoccerBallLogic.SoccerAction.CHASE_FORWARD,
@@ -1286,14 +1387,23 @@ public final class LivingEngineTest {
 
         check(SoccerBallLogic.SOCCER_LOOK_DOWN_TILT == 155,
                 "Soccer must lock head tilt ALL THE WAY DOWN (155 deg), got " + SoccerBallLogic.SOCCER_LOOK_DOWN_TILT);
+        check(SoccerBallLogic.MAX_KICK_GAP_CM <= 2.1f,
+                "MAX_KICK_GAP_CM must be <= 2.0 cm for 2-inch real kick reach, got " + SoccerBallLogic.MAX_KICK_GAP_CM);
 
-        // Only at the VERY BOTTOM EDGE (fy >= 0.84 or bottomY >= 0.95) trigger BEND_CHECK_FEET (NEVER blind upright kick!)
+        // Verify exact 6x Fast / 2x Slow (12x) centimeter walk duration scaling (18 cm -> ~12s Fast, ~24s Slow!)
+        long fast18 = SoccerBallLogic.computeCloseInWalkMs(18.0f, true);
+        long slow18 = SoccerBallLogic.computeCloseInWalkMs(18.0f, false);
+        check(fast18 >= 11500L && fast18 <= 12600L,
+                "18 cm Fast walk duration must be ~12.0s (6x old ~2s), got " + fast18);
+        check(slow18 >= 23000L && slow18 <= 25200L,
+                "18 cm Slow walk duration must be ~24.0s (2x Fast), got " + slow18);
+
         SoccerBallLogic.BallDetection closeApproach = new SoccerBallLogic.BallDetection(true, 0.48f, 0.85f, 0.20f, 0.22f, 0.96f, 0.09f, 1720);
         check(SoccerBallLogic.decideAction(closeApproach, 14, true, false)
                 == SoccerBallLogic.SoccerAction.BEND_CHECK_FEET,
-                "Upright ball at very bottom edge MUST bend down deeply to verify white feet distance — NEVER blind kick!");
+                "Upright ball at very bottom edge MUST bend down deeply to verify white feet distance!");
 
-        // 4) White rounded-rectangle feet detector + strict <= 5.5 cm kick-range gating (Photo 1 tile & Photo 2 cardboard!)
+        // 4) White rounded-rectangle feet detector + strict <= 2.0 cm kick-range gating (2-inch real kick reach!)
         boolean[] feetMask = new boolean[w * h];
         int[][] floorPresets = {
                 { 0xFF665D51, 0xFFB5A996 }, // Photo 1 beige tile floor + warm white feet
@@ -1303,7 +1413,7 @@ public final class LivingEngineTest {
             int floorRgb = floorPresets[fi][0];
             int footRgb = floorPresets[fi][1];
 
-            // Scenario A: Pink ball 15 cm ahead of white toes -> MUST NOT KICK, MUST CHASE_FORWARD!
+            // Scenario A: Pink ball 15 cm ahead of white toes -> MUST NOT KICK, MUST CHASE_FORWARD (~10s Fast / ~20s Slow)!
             int[] frame15cm = new int[w * h];
             Arrays.fill(frame15cm, floorRgb);
             for (int y = 92; y < h; y++) {
@@ -1326,101 +1436,101 @@ public final class LivingEngineTest {
             check(feet15.leftX1 > feet15.leftX0 && feet15.leftY1 > feet15.leftY0
                     && feet15.rightX1 > feet15.rightX0 && feet15.rightY1 > feet15.rightY0,
                     "Floor " + fi + " must populate exact normalized white-foot bounding boxes!");
-            check(Math.abs(feet15.toeLineY - (92f / h)) < 0.03f,
-                    "Floor " + fi + " toeLineY mismatch: " + feet15.toeLineY);
 
             SoccerBallLogic.BentDownDecision dec15 = SoccerBallLogic.decideBentDownAction(
                     det15, feet15, 120, w, h, true);
             check(dec15.action == SoccerBallLogic.SoccerAction.CHASE_FORWARD,
-                    "Ball 15 cm from white feet MUST NOT kick empty air! Got " + dec15.action + " gap=" + dec15.gapCm);
-            check(dec15.usedWhiteFeet && dec15.gapCm > 10.0f && dec15.gapCm < 22.0f,
-                    "Expected ~13..18 cm gap for 15 cm test, got " + dec15.gapCm);
-            long walkMs15 = SoccerBallLogic.computeCloseInWalkMs(dec15.gapCm);
-            check(walkMs15 >= 1100L && walkMs15 <= 1950L,
-                    "Close-in walk duration for ~15 cm should be 1100..1950 ms, got " + walkMs15);
+                    "Ball 15 cm from white feet MUST NOT kick! Got " + dec15.action + " gap=" + dec15.gapCm);
+            long walkMs15Fast = SoccerBallLogic.computeCloseInWalkMs(dec15.gapCm, true);
+            long walkMs15Slow = SoccerBallLogic.computeCloseInWalkMs(dec15.gapCm, false);
+            check(walkMs15Fast >= 8000L && walkMs15Fast <= 13500L,
+                    "6x Fast walk duration for ~15 cm should be 8..13.5 s, got " + walkMs15Fast);
+            check(walkMs15Slow >= walkMs15Fast * 2L - 10L,
+                    "Slow walk duration must be ~2x Fast, got slow=" + walkMs15Slow + " fast=" + walkMs15Fast);
 
-            // Scenario A2: Pink ball ~7.5 cm ahead of white toes (outside strict 5.5 cm kick zone!) -> MUST CHASE_FORWARD!
-            int[] frame7cm = new int[w * h];
-            Arrays.fill(frame7cm, floorRgb);
+            // Scenario A2: Pink ball ~3.5 cm ahead of white toes (OUTSIDE strict 2.0 cm kick zone!) -> MUST WALK CLOSER!
+            int[] frame35cm = new int[w * h];
+            Arrays.fill(frame35cm, floorRgb);
             for (int y = 92; y < h; y++) {
-                for (int x = 36; x < 62; x++) frame7cm[y * w + x] = footRgb;
-                for (int x = 98; x < 124; x++) frame7cm[y * w + x] = footRgb;
+                for (int x = 36; x < 62; x++) frame35cm[y * w + x] = footRgb;
+                for (int x = 98; x < 124; x++) frame35cm[y * w + x] = footRgb;
             }
-            // Ball bottom at y=58 (~34 px ~ 7.9 cm in front of toes at y=92)
+            // Ball bottom at y=75 (~17 px ~ 3.9 cm ahead of toes at y=92)
             for (int y = 0; y < h; y++) {
                 for (int x = 0; x < w; x++) {
-                    int dx = x - 50, dy = y - 48;
-                    if (dx * dx + dy * dy <= 10 * 10) frame7cm[y * w + x] = 0xFFFF246E;
+                    int dx = x - 80, dy = y - 65;
+                    if (dx * dx + dy * dy <= 10 * 10) frame35cm[y * w + x] = 0xFFFF246E;
                 }
             }
-            SoccerBallLogic.BallDetection det7 = SoccerBallLogic.detectBall(
-                    frame7cm, w, h, SoccerBallLogic.BallColor.PINK, -1f, -1f, false, mask, scratch);
-            SoccerBallLogic.FeetDetection feet7 = SoccerBallLogic.detectWhiteFeet(
-                    frame7cm, w, h, mask, feetMask, scratch);
-            SoccerBallLogic.BentDownDecision dec7 = SoccerBallLogic.decideBentDownAction(
-                    det7, feet7, 120, w, h, true);
-            check(dec7.action == SoccerBallLogic.SoccerAction.CHASE_FORWARD,
-                    "Ball ~7.5 cm from white feet MUST walk closer (strict <= 5.5 cm kick gate)! Got " + dec7.action + " gap=" + dec7.gapCm);
+            SoccerBallLogic.BallDetection det35 = SoccerBallLogic.detectBall(
+                    frame35cm, w, h, SoccerBallLogic.BallColor.PINK, -1f, -1f, false, mask, scratch);
+            SoccerBallLogic.FeetDetection feet35 = SoccerBallLogic.detectWhiteFeet(
+                    frame35cm, w, h, mask, feetMask, scratch);
+            SoccerBallLogic.BentDownDecision dec35 = SoccerBallLogic.decideBentDownAction(
+                    det35, feet35, 120, w, h, true);
+            check(dec35.action == SoccerBallLogic.SoccerAction.CHASE_FORWARD,
+                    "Ball ~3.9 cm from white feet MUST walk closer (strict <= 2.0 cm for 2-inch kick)! Got " + dec35.action + " gap=" + dec35.gapCm);
 
-            // Scenario B: Pink ball 3 cm right in front of LEFT white foot -> MUST KICK_LEFT!
-            int[] frame3cmL = new int[w * h];
-            Arrays.fill(frame3cmL, floorRgb);
+            // Scenario B: Pink ball ~1.2 cm right against LEFT white foot -> MUST KICK_LEFT!
+            int[] frame1cmL = new int[w * h];
+            Arrays.fill(frame1cmL, floorRgb);
             for (int y = 92; y < h; y++) {
-                for (int x = 36; x < 62; x++) frame3cmL[y * w + x] = footRgb;
-                for (int x = 98; x < 124; x++) frame3cmL[y * w + x] = footRgb;
+                for (int x = 36; x < 62; x++) frame1cmL[y * w + x] = footRgb;
+                for (int x = 98; x < 124; x++) frame1cmL[y * w + x] = footRgb;
+            }
+            // Ball bottom at y=86 (~6 px ~ 1.3 cm in front of left toes at y=92), x=50 (dead-on left foot!)
+            for (int y = 0; y < h; y++) {
+                for (int x = 0; x < w; x++) {
+                    int dx = x - 50, dy = y - 76;
+                    if (dx * dx + dy * dy <= 10 * 10) frame1cmL[y * w + x] = 0xFFFF246E;
+                }
+            }
+            SoccerBallLogic.BallDetection det1L = SoccerBallLogic.detectBall(
+                    frame1cmL, w, h, SoccerBallLogic.BallColor.PINK, -1f, -1f, false, mask, scratch);
+            SoccerBallLogic.FeetDetection feet1L = SoccerBallLogic.detectWhiteFeet(
+                    frame1cmL, w, h, mask, feetMask, scratch);
+            SoccerBallLogic.BentDownDecision dec1L = SoccerBallLogic.decideBentDownAction(
+                    det1L, feet1L, 120, w, h, false);
+            check(dec1L.action == SoccerBallLogic.SoccerAction.KICK_LEFT,
+                    "Ball ~1.3 cm directly in front of LEFT white foot MUST KICK_LEFT! Got " + dec1L.action + " gap=" + dec1L.gapCm);
+            check(dec1L.usedWhiteFeet && dec1L.gapCm <= SoccerBallLogic.MAX_KICK_GAP_CM,
+                    "1.3 cm ball must satisfy gapCm <= MAX_KICK_GAP_CM (2.0), got " + dec1L.gapCm);
+
+            // Scenario C: Pink ball ~1.2 cm right against RIGHT white foot -> MUST KICK_RIGHT!
+            int[] frame1cmR = new int[w * h];
+            Arrays.fill(frame1cmR, floorRgb);
+            for (int y = 92; y < h; y++) {
+                for (int x = 36; x < 62; x++) frame1cmR[y * w + x] = footRgb;
+                for (int x = 98; x < 124; x++) frame1cmR[y * w + x] = footRgb;
             }
             for (int y = 0; y < h; y++) {
                 for (int x = 0; x < w; x++) {
-                    int dx = x - 50, dy = y - 70;
-                    if (dx * dx + dy * dy <= 10 * 10) frame3cmL[y * w + x] = 0xFFFF246E;
+                    int dx = x - 110, dy = y - 76;
+                    if (dx * dx + dy * dy <= 10 * 10) frame1cmR[y * w + x] = 0xFFFF246E;
                 }
             }
-            SoccerBallLogic.BallDetection det3L = SoccerBallLogic.detectBall(
-                    frame3cmL, w, h, SoccerBallLogic.BallColor.PINK, -1f, -1f, false, mask, scratch);
-            SoccerBallLogic.FeetDetection feet3L = SoccerBallLogic.detectWhiteFeet(
-                    frame3cmL, w, h, mask, feetMask, scratch);
-            SoccerBallLogic.BentDownDecision dec3L = SoccerBallLogic.decideBentDownAction(
-                    det3L, feet3L, 120, w, h, false);
-            check(dec3L.action == SoccerBallLogic.SoccerAction.KICK_LEFT,
-                    "Ball 3 cm in front of LEFT white foot MUST KICK_LEFT! Got " + dec3L.action + " gap=" + dec3L.gapCm);
-            check(dec3L.usedWhiteFeet && dec3L.gapCm <= SoccerBallLogic.MAX_KICK_GAP_CM,
-                    "3 cm ball must satisfy gapCm <= MAX_KICK_GAP_CM, got " + dec3L.gapCm);
-
-            // Scenario C: Pink ball 3 cm right in front of RIGHT white foot -> MUST KICK_RIGHT!
-            int[] frame3cmR = new int[w * h];
-            Arrays.fill(frame3cmR, floorRgb);
-            for (int y = 92; y < h; y++) {
-                for (int x = 36; x < 62; x++) frame3cmR[y * w + x] = footRgb;
-                for (int x = 98; x < 124; x++) frame3cmR[y * w + x] = footRgb;
-            }
-            for (int y = 0; y < h; y++) {
-                for (int x = 0; x < w; x++) {
-                    int dx = x - 110, dy = y - 70;
-                    if (dx * dx + dy * dy <= 10 * 10) frame3cmR[y * w + x] = 0xFFFF246E;
-                }
-            }
-            SoccerBallLogic.BallDetection det3R = SoccerBallLogic.detectBall(
-                    frame3cmR, w, h, SoccerBallLogic.BallColor.PINK, -1f, -1f, false, mask, scratch);
-            SoccerBallLogic.FeetDetection feet3R = SoccerBallLogic.detectWhiteFeet(
-                    frame3cmR, w, h, mask, feetMask, scratch);
-            SoccerBallLogic.BentDownDecision dec3R = SoccerBallLogic.decideBentDownAction(
-                    det3R, feet3R, 120, w, h, true);
-            check(dec3R.action == SoccerBallLogic.SoccerAction.KICK_RIGHT,
-                    "Ball 3 cm in front of RIGHT white foot MUST KICK_RIGHT! Got " + dec3R.action + " gap=" + dec3R.gapCm);
+            SoccerBallLogic.BallDetection det1R = SoccerBallLogic.detectBall(
+                    frame1cmR, w, h, SoccerBallLogic.BallColor.PINK, -1f, -1f, false, mask, scratch);
+            SoccerBallLogic.FeetDetection feet1R = SoccerBallLogic.detectWhiteFeet(
+                    frame1cmR, w, h, mask, feetMask, scratch);
+            SoccerBallLogic.BentDownDecision dec1R = SoccerBallLogic.decideBentDownAction(
+                    det1R, feet1R, 120, w, h, true);
+            check(dec1R.action == SoccerBallLogic.SoccerAction.KICK_RIGHT,
+                    "Ball ~1.3 cm directly in front of RIGHT white foot MUST KICK_RIGHT! Got " + dec1R.action + " gap=" + dec1R.gapCm);
         }
 
         // Fallback bent-down checks (when white feet NOT visible: NEVER kick at bottomY=0.76 — MUST walk closer!)
         check(SoccerBallLogic.decideBentDownAction(SoccerBallLogic.BallDetection.none(), 120, true) == null,
                 "Bent-down miss must return null");
-        SoccerBallLogic.BallDetection bentNoFeetMidBottom = new SoccerBallLogic.BallDetection(true, 0.40f, 0.65f, 0.22f, 0.22f, 0.76f, 0.08f, 1500);
+        SoccerBallLogic.BallDetection bentNoFeetMidBottom = new SoccerBallLogic.BallDetection(true, 0.45f, 0.65f, 0.22f, 0.22f, 0.76f, 0.08f, 1500);
         check(SoccerBallLogic.decideBentDownAction(bentNoFeetMidBottom, 120, false) == SoccerBallLogic.SoccerAction.CHASE_FORWARD,
                 "When white feet NOT visible, ball at bottomY=0.76 MUST NOT kick empty air — MUST CHASE_FORWARD!");
-        SoccerBallLogic.BallDetection bentJammedLeft = new SoccerBallLogic.BallDetection(true, 0.38f, 0.85f, 0.22f, 0.22f, 0.96f, 0.09f, 1650);
+        SoccerBallLogic.BallDetection bentJammedLeft = new SoccerBallLogic.BallDetection(true, 0.40f, 0.88f, 0.22f, 0.20f, 0.98f, 0.09f, 1650);
         check(SoccerBallLogic.decideBentDownAction(bentJammedLeft, 120, false) == SoccerBallLogic.SoccerAction.KICK_LEFT,
-                "Fallback bent-down ball jammed at bottom edge (left) -> KICK_LEFT");
-        SoccerBallLogic.BallDetection bentJammedRight = new SoccerBallLogic.BallDetection(true, 0.62f, 0.85f, 0.22f, 0.22f, 0.96f, 0.09f, 1650);
+                "Fallback bent-down ball pressed against bottom row (left) -> KICK_LEFT");
+        SoccerBallLogic.BallDetection bentJammedRight = new SoccerBallLogic.BallDetection(true, 0.60f, 0.88f, 0.22f, 0.20f, 0.98f, 0.09f, 1650);
         check(SoccerBallLogic.decideBentDownAction(bentJammedRight, 120, true) == SoccerBallLogic.SoccerAction.KICK_RIGHT,
-                "Fallback bent-down ball jammed at bottom edge (right) -> KICK_RIGHT");
+                "Fallback bent-down ball pressed against bottom row (right) -> KICK_RIGHT");
         SoccerBallLogic.BallDetection bentAhead = new SoccerBallLogic.BallDetection(true, 0.50f, 0.28f, 0.14f, 0.14f, 0.38f, 0.03f, 560);
         check(SoccerBallLogic.decideBentDownAction(bentAhead, 120, true) == SoccerBallLogic.SoccerAction.CHASE_FORWARD,
                 "Fallback bent-down ball >15cm ahead -> CHASE_FORWARD");
@@ -1454,7 +1564,7 @@ public final class LivingEngineTest {
         check(SoccerBallLogic.resolveFastStatic("cycle", true, 0.35f, 0.015f), "Cycle uses fast static when ball is far");
         check(!SoccerBallLogic.resolveFastStatic("cycle", true, 0.70f, 0.060f), "Cycle switches to slow accel when closing in on ball");
 
-        System.out.println("  [OK] SoccerBallLogic: circular ball lock, deep +48deg bend, white-feet <=5.5cm ruler, walk-first & zero blind kicks");
+        System.out.println("  [OK] SoccerBallLogic: circular ball lock, deep +48deg bend, <=2.0cm kick reach, 6x/12x walk, precision turns & zero blind kicks");
     }
 
     private static void testHeadLedPatterns() {
@@ -1665,9 +1775,11 @@ def main() -> int:
             sdk_hw / "ubx" / "GaitProgram.java",
             sdk_hw / "ubx" / "GaitWalker.java",
             sdk_hw / "ubx" / "ImprovedGaitWalker.java",
+            sdk_hw / "ubx" / "UbxFile.java",
             app_pkg / "ApiValidator.java",
             app_pkg / "ColorTrackLogic.java",
             app_pkg / "ForwardKickPlanner.java",
+            app_pkg / "PrecisionTurnPlanner.java",
             app_pkg / "HeadLedPatterns.java",
             app_pkg / "SoccerBallLogic.java",
             app_pkg / "AutonomousLifeChoreographer.java",

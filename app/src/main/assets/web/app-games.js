@@ -272,7 +272,7 @@
         nearestFootCx = rcx;
       }
     }
-    const alignedWithFoot = nearestFootSide !== "none" && Math.abs(soccerState.fx - nearestFootCx) <= 0.24;
+    const alignedWithFoot = nearestFootSide !== "none" && Math.abs(soccerState.fx - nearestFootCx) <= 0.16;
     const liveKickReady = !!soccerState.kickReady && alignedWithFoot;
 
     // Subtle center L/R tick near bottom edge (no misleading mid-frame kick line!)

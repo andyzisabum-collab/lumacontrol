@@ -40,10 +40,14 @@ public final class SoccerBallLogic {
     /** Real physical Alpha2 white foot dimensions (cm) used as live metric ruler. */
     public static final float ALPHA2_FOOT_WIDTH_CM = 6.5f;
     public static final float ALPHA2_FEET_SPACING_CM = 8.8f;
-    /** Strict maximum gap (cm) from front of white toes to ball edge to allow a kick (a few cm!). */
-    public static final float MAX_KICK_GAP_CM = 5.5f;
+    /**
+     * Strict maximum gap (cm) from front of white toes to ball edge to allow a kick.
+     * Alpha2's real forward kick reaches ~2 inches (~5 cm) total, so the ball MUST be right up
+     * against the white toes ({@code <= 2.0 cm}, ~0.8 in) for solid impact — zero whiffing!
+     */
+    public static final float MAX_KICK_GAP_CM = 2.0f;
     /** Fallback toe-line Y (normalized 0..1) if robot stands on pure white floor where feet blend in. */
-    public static final float FALLBACK_BENT_TOE_LINE_Y = 0.96f;
+    public static final float FALLBACK_BENT_TOE_LINE_Y = 0.98f;
     /** Fallback pixel-per-cm scale at 160px width during +48 deg deep bend. */
     public static final float FALLBACK_BENT_PX_PER_CM_160 = 4.2f;
 
@@ -194,6 +198,13 @@ public final class SoccerBallLogic {
     public enum SoccerAction {
         SEARCH_TURN_LEFT,
         SEARCH_TURN_RIGHT,
+        /** Precision micro turn: turns only a little bit (~8-12 deg). */
+        STEER_LEFT_SMALL,
+        STEER_RIGHT_SMALL,
+        /** Precision medium turn: turns a little more (~18-26 deg). */
+        STEER_LEFT_MEDIUM,
+        STEER_RIGHT_MEDIUM,
+        /** Larger alignment turn when ball is near the outer frame edge. */
         STEER_LEFT,
         STEER_RIGHT,
         CHASE_FORWARD,
@@ -236,17 +247,60 @@ public final class SoccerBallLogic {
     }
 
     /**
-     * Computes how many milliseconds Alpha2 should walk forward after bending down and seeing the
-     * ball {@code gapCm} cm away from its white toes (leaving ~2.0 cm buffer so it stops right in
-     * front of the ball instead of stepping over it!).
+     * Computes how many milliseconds Alpha2 should walk forward after measuring the ball
+     * {@code gapCm} cm away from its white toes:
+     * <ul>
+     *   <li><b>Fast walk mode ({@code fastStatic == true})</b>: <b>6&times;</b> the old duration
+     *       (e.g., {@code 18 cm -> ~12.0 s}, {@code 10 cm -> ~6.4 s}, {@code 4 cm -> ~2.2 s}) so
+     *       Alpha2's real physical walking speed actually closes the full distance right up to its
+     *       white toes!</li>
+     *   <li><b>Slow walk mode ({@code fastStatic == false})</b>: <b>2&times;</b> the Fast duration
+     *       (e.g., {@code 18 cm -> ~24.0 s}) to match slow gait ground speed.</li>
+     * </ul>
      */
+    public static long computeCloseInWalkMs(float gapCm, boolean fastStatic) {
+        float travelCm = Math.max(1.5f, gapCm - 0.8f);
+        long fastMs = Math.round(travelCm * 700.0f);
+        if (fastMs < 1800L) fastMs = 1800L;
+        if (fastMs > 28000L) fastMs = 28000L;
+        if (fastStatic) {
+            return fastMs;
+        }
+        long slowMs = fastMs * 2L;
+        if (slowMs < 3600L) slowMs = 3600L;
+        if (slowMs > 54000L) slowMs = 54000L;
+        return slowMs;
+    }
+
+    /** Convenience overload defaulting to Fast Static walk duration. */
     public static long computeCloseInWalkMs(float gapCm) {
-        if (gapCm <= 0f) return 600L;
-        float travelCm = Math.max(3.5f, gapCm - 2.0f);
-        long ms = Math.round(travelCm * 145.0f);
-        if (ms < 600L) return 600L;
-        if (ms > 2100L) return 2100L;
-        return ms;
+        return computeCloseInWalkMs(gapCm, true);
+    }
+
+    /** Picks SMALL (tiny), MEDIUM (moderate), or FULL steer action from horizontal offset {@code dx = fx - 0.5}. */
+    public static SoccerAction pickSteerActionFromDx(float dx) {
+        float absDx = Math.abs(dx);
+        boolean left = (dx < 0f);
+        if (absDx <= 0.24f) {
+            return left ? SoccerAction.STEER_LEFT_SMALL : SoccerAction.STEER_RIGHT_SMALL;
+        }
+        if (absDx <= 0.35f) {
+            return left ? SoccerAction.STEER_LEFT_MEDIUM : SoccerAction.STEER_RIGHT_MEDIUM;
+        }
+        return left ? SoccerAction.STEER_LEFT : SoccerAction.STEER_RIGHT;
+    }
+
+    /** Picks SMALL, MEDIUM, or FULL steer action from torso-relative bearing (degrees; <0 left, >0 right). */
+    public static SoccerAction pickSteerActionFromBearing(double bearingDeg) {
+        double absB = Math.abs(bearingDeg);
+        boolean left = (bearingDeg < 0.0);
+        if (absB <= 13.0) {
+            return left ? SoccerAction.STEER_LEFT_SMALL : SoccerAction.STEER_RIGHT_SMALL;
+        }
+        if (absB <= 24.0) {
+            return left ? SoccerAction.STEER_LEFT_MEDIUM : SoccerAction.STEER_RIGHT_MEDIUM;
+        }
+        return left ? SoccerAction.STEER_LEFT : SoccerAction.STEER_RIGHT;
     }
 
     /**
@@ -684,18 +738,15 @@ public final class SoccerBallLogic {
         boolean atVeryBottomEdge = det.fy >= 0.84f || det.bottomY >= 0.95f;
 
         if (atVeryBottomEdge) {
-            if (absDx > 0.28f) {
-                return dx < 0f ? SoccerAction.STEER_LEFT : SoccerAction.STEER_RIGHT;
+            if (absDx > 0.24f) {
+                return pickSteerActionFromDx(dx);
             }
             return SoccerAction.BEND_CHECK_FEET;
         }
 
-        // Top, middle, or upper-bottom of screen -> steer if off-center, otherwise WALK TO THE BALL!
-        if (dx < -0.22f) {
-            return SoccerAction.STEER_LEFT;
-        }
-        if (dx > 0.22f) {
-            return SoccerAction.STEER_RIGHT;
+        // Top, middle, or upper-bottom of screen -> precision steer if off-center, otherwise WALK TO THE BALL!
+        if (absDx > 0.14f) {
+            return pickSteerActionFromDx(dx);
         }
 
         return SoccerAction.CHASE_FORWARD;
@@ -706,16 +757,17 @@ public final class SoccerBallLogic {
      * Alpha2's detected two white rounded-rectangle feet to measure the exact centimeter gap from
      * the front of the white toes to the ball!
      *
-     * <p><b>IRONCLAD NO-AIR-KICK LAW:</b></p>
+     * <p><b>IRONCLAD 2-INCH KICK-REACH LAW:</b></p>
      * <ul>
      *   <li>When white feet ARE detected ({@code feet.foundAny == true}): ONLY kicks with whichever
-     *       white foot is nearest when {@code gapCm <= MAX_KICK_GAP_CM (5.5 cm)} AND the ball is
-     *       laterally directly in front of that white foot! If {@code gapCm > 5.5 cm}, returns
-     *       {@code CHASE_FORWARD} (or {@code STEER_*}) so the robot WALKS CLOSER!</li>
+     *       white foot is nearest when {@code gapCm <= MAX_KICK_GAP_CM (2.0 cm)} AND the ball is
+     *       laterally DIRECTLY in front of that white foot! If {@code gapCm > 2.0 cm}, uses
+     *       precision {@code STEER_*_SMALL/MEDIUM} if off-axis or {@code CHASE_FORWARD} so the
+     *       robot walks ALL THE WAY right up to the ball!</li>
      *   <li>When white feet are NOT detected ({@code feet.foundAny == false}): NEVER kicks a foot
-     *       away! Only kicks if the ball is literally jammed at the very bottom edge
-     *       ({@code ball.bottomY >= 0.94 && ball.fy >= 0.80}) and centered; otherwise returns
-     *       {@code CHASE_FORWARD} so the robot WALKS CLOSER!</li>
+     *       away! Only kicks if the ball is literally touching the absolute bottom pixel row
+     *       ({@code ball.bottomY >= 0.97 && ball.fy >= 0.85}) and dead-centered; otherwise returns
+     *       {@code CHASE_FORWARD} (or precision steer) so the robot WALKS CLOSER!</li>
      * </ul>
      */
     public static BentDownDecision decideBentDownAction(BallDetection ball, FeetDetection feet,
@@ -765,38 +817,36 @@ public final class SoccerBallLogic {
             float gapCm = Math.max(0f, gapPx / Math.max(1.0f, effFeet.pixelsPerCm));
 
             if (gapCm <= MAX_KICK_GAP_CM) {
-                // Verify the ball is DIRECTLY in front of the nearest white foot (not way off to the side!)
+                // Verify the ball is DIRECTLY in front of the nearest white foot (tight window for 2-inch kick!)
                 boolean laterallyInFront = (headPanDeg == ForwardKickPlanner.HEAD_PAN_HOME)
-                        ? (Math.abs(ball.fx - refFootCenterX) <= Math.max(0.14f, refFootHalfW + 0.10f))
-                        : (Math.abs(est.bearingDeg) <= 22.0);
+                        ? (Math.abs(ball.fx - refFootCenterX) <= Math.max(0.10f, refFootHalfW + 0.05f))
+                        : (Math.abs(est.bearingDeg) <= 14.0);
                 if (laterallyInFront) {
                     return new BentDownDecision(
                             nearestLeft ? SoccerAction.KICK_LEFT : SoccerAction.KICK_RIGHT,
                             gapCm, true);
                 }
-                // Close in Y, but off to the side of the feet -> micro-align so a foot is directly behind it!
-                return new BentDownDecision(
-                        est.bearingDeg < 0.0 ? SoccerAction.STEER_LEFT : SoccerAction.STEER_RIGHT,
-                        gapCm, true);
+                // Close in Y, but slightly off to the side of the foot -> precision tiny/medium turn!
+                double steerBearing = (headPanDeg == ForwardKickPlanner.HEAD_PAN_HOME)
+                        ? ((ball.fx - refFootCenterX) * ForwardKickPlanner.CAMERA_HFOV_DEG)
+                        : est.bearingDeg;
+                return new BentDownDecision(pickSteerActionFromBearing(steerBearing), gapCm, true);
             }
 
-            // Ball is STILL > 5.5 cm from the white toes -> DO NOT KICK! Align or WALK CLOSER!
-            if (est.bearingDeg < -14.0) {
-                return new BentDownDecision(SoccerAction.STEER_LEFT, gapCm, true);
-            }
-            if (est.bearingDeg > 14.0) {
-                return new BentDownDecision(SoccerAction.STEER_RIGHT, gapCm, true);
+            // Ball is STILL > 2.0 cm from the white toes -> DO NOT KICK! Precision-align or WALK CLOSER!
+            if (Math.abs(est.bearingDeg) > 8.0) {
+                return new BentDownDecision(pickSteerActionFromBearing(est.bearingDeg), gapCm, true);
             }
             return new BentDownDecision(SoccerAction.CHASE_FORWARD, gapCm, true);
         }
 
         // --- Case 2: White feet NOT visible (e.g. pure white floor or feet clipped off bottom) ---
-        // NEVER kick a foot away! Only allow kick if ball is literally jammed into the absolute bottom
-        // edge (bottomY >= 0.94 && fy >= 0.80) AND dead-centered! Otherwise WALK CLOSER!
+        // NEVER kick a foot away! Only allow kick if ball is literally pressed against the absolute
+        // bottom pixel row (bottomY >= 0.97 && fy >= 0.85) AND dead-centered! Otherwise WALK CLOSER!
         float fallbackGapPx = (FALLBACK_BENT_TOE_LINE_Y - ball.bottomY) * fh;
         float estGapCm = Math.max(0f, fallbackGapPx / Math.max(1.0f, effFeet.pixelsPerCm));
 
-        if (ball.bottomY >= 0.94f && ball.fy >= 0.80f && Math.abs(est.bearingDeg) <= 20.0) {
+        if (ball.bottomY >= 0.97f && ball.fy >= 0.85f && Math.abs(est.bearingDeg) <= 13.0) {
             boolean useLeft;
             if ("center".equals(est.legZone)) {
                 useLeft = preferLeftOnCenter;
@@ -805,16 +855,13 @@ public final class SoccerBallLogic {
             }
             return new BentDownDecision(
                     useLeft ? SoccerAction.KICK_LEFT : SoccerAction.KICK_RIGHT,
-                    Math.min(estGapCm, 3.5f), false);
+                    Math.min(estGapCm, 1.8f), false);
         }
 
-        // Not directly at the bottom edge -> force WALK CLOSER (minimum 10 cm step so it moves forward!)
-        float walkGapCm = Math.max(10.0f, estGapCm + 6.0f);
-        if (est.bearingDeg < -14.0) {
-            return new BentDownDecision(SoccerAction.STEER_LEFT, walkGapCm, false);
-        }
-        if (est.bearingDeg > 14.0) {
-            return new BentDownDecision(SoccerAction.STEER_RIGHT, walkGapCm, false);
+        // Not directly against the bottom edge -> precision-align or force WALK CLOSER!
+        float walkGapCm = Math.max(6.0f, estGapCm + 4.0f);
+        if (Math.abs(est.bearingDeg) > 8.5) {
+            return new BentDownDecision(pickSteerActionFromBearing(est.bearingDeg), walkGapCm, false);
         }
         return new BentDownDecision(SoccerAction.CHASE_FORWARD, walkGapCm, false);
     }
