@@ -1147,11 +1147,9 @@ public final class UbxPlayer {
         walker = w;
         playThread = new Thread(new Runnable() {
             @Override public void run() {
-                chest.setQuietTx(true);
                 try {
                     w.run();
                 } finally {
-                    chest.setQuietTx(false);
                     if (onEnd != null) {
                         try { onEnd.run(); } catch (Throwable ignored) {}
                     }
@@ -1160,7 +1158,6 @@ public final class UbxPlayer {
                 }
             }
         }, "ubx-walk");
-        playThread.setPriority(Thread.MAX_PRIORITY);
         playThread.start();
         Log.i(TAG, "improved walk start dir=" + (backward ? "back" : "fwd")
                 + " style=" + (fastStatic ? "fast_static" : "slow_accel")

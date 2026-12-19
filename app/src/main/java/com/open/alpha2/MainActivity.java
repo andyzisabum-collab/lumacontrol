@@ -960,8 +960,22 @@ public class MainActivity extends Activity implements XiaozhiBridge.HostState, G
         // param1 = 電量 0-100，param2 = 充電 flag。Android BatteryManager 在
         // Alpha2 是 present=false placeholder，見 DeviceStatus.onChestPower()。
         if (plen >= 4 && payload[0] == (byte) 0x80 && deviceStatus != null) {
+            boolean chargingNow = payload[3] != 0;
+            if (chargingNow && !lastChestCharging) {
+                try {
+                    com.ubtechinc.alpha.hardware.DirectChestController chest =
+                            HardwareDirectManager.get(this).chest();
+                    chest.reCutRuntimeDisabledOnExternalEvent();
+                    if (com.ubtechinc.alpha.hardware.DirectChestController.isGlobalSlackened()) {
+                        chest.reCutAllIfGlobalSlackened(true);
+                    }
+                } catch (Throwable t) {
+                    Log.w(TAG, "charger plug-in re-cut failed", t);
+                }
+            }
+            lastChestCharging = chargingNow;
             try {
-                deviceStatus.onChestPower(payload[2] & 0xFF, payload[3] != 0);
+                deviceStatus.onChestPower(payload[2] & 0xFF, chargingNow);
             } catch (Throwable t) {
                 Log.w(TAG, "onChestPower failed", t);
             }
@@ -1049,9 +1063,15 @@ public class MainActivity extends Activity implements XiaozhiBridge.HostState, G
 
     /** 省電模式用：只送固定站姿，唔經 action 播放（唔會自動離開省電）。
      *  0x40 [1,1] 蹲低之後，離開省電時用呢個叫機械人企返起身。 */
+    private volatile boolean lastChestCharging = false;
+
     static boolean standUpForPowerSave() {
         MainActivity m = sInstance;
         if (m == null || m.actionDirect == null) return false;
+        if (com.ubtechinc.alpha.hardware.DirectChestController.isGlobalSlackened()) {
+            Log.i(TAG, "power save stand-up suppressed (Slacken Servos active)");
+            return false;
+        }
         try {
             return m.actionDirect.standUp();
         } catch (Throwable t) {

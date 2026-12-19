@@ -348,6 +348,7 @@ public final class UbxApi {
     }
 
     public HttpServer.ApiResponse servoSlackenResponse() {
+        com.ubtechinc.alpha.hardware.DirectChestController.setGlobalSlackened(true);
         StringBuilder failed = new StringBuilder();
         int n = slackenAllServos(failed);
         boolean ready = directChestReady();

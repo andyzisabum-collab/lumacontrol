@@ -111,6 +111,10 @@ final class PowerControl {
      * 再送固定站姿企返起身；頭鍵總停等路徑本身會播回位動作，傳 false 免得打架。
      */
     private static boolean leavePowerSave(HardwareDirectManager hw, boolean standUp) {
+        if (com.ubtechinc.alpha.hardware.DirectChestController.isGlobalSlackened()) {
+            Log.i(TAG, "leavePowerSave suppressed while Slacken Servos is active");
+            return false;
+        }
         stopStateLed(hw);
         if (chargePlayOpen) hw.chest().setChargePlay(true);
         boolean sent = hw.chest().sendPowerSave(false);

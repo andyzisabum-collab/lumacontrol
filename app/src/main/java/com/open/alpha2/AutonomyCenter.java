@@ -9,6 +9,7 @@ import android.media.FaceDetector;
 import android.os.Build;
 import android.util.Log;
 
+import com.ubtechinc.alpha.hardware.DirectChestController;
 import com.ubtechinc.alpha.hardware.HardwareDirectManager;
 import com.ubtechinc.alpha.hardware.MotionLock;
 
@@ -482,9 +483,10 @@ public final class AutonomyCenter {
                 if (objectTrackCenter != null && objectTrackCenter.isRunning()) {
                     try { objectTrackCenter.stop(); } catch (Throwable ignored) {}
                 }
-                if (servosSlackened) {
-                    servosSlackened = false;
-                    needStandUpOnWake = true;
+                if (servosSlackened || DirectChestController.isGlobalSlackened()) {
+                    recordThought("SLACKENED", "warn",
+                            "Servos are slackened — press Power Back On before starting Thinking Mode.");
+                    return;
                 }
                 livingIdle.notifyExternalMotionYield();
                 consciousnessEngine.onInteractionWake(System.currentTimeMillis());
@@ -522,9 +524,10 @@ public final class AutonomyCenter {
                 if (objectTrackCenter != null && objectTrackCenter.isRunning()) {
                     try { objectTrackCenter.stop(); } catch (Throwable ignored) {}
                 }
-                if (servosSlackened) {
-                    servosSlackened = false;
-                    needStandUpOnWake = true;
+                if (servosSlackened || DirectChestController.isGlobalSlackened()) {
+                    recordThought("SLACKENED", "warn",
+                            "Servos are slackened — press Power Back On before starting Autonomous Life.");
+                    return;
                 }
                 livingIdle.notifyExternalMotionYield();
                 consciousnessEngine.onInteractionWake(System.currentTimeMillis());
@@ -586,10 +589,8 @@ public final class AutonomyCenter {
                 if (MotionLock.isLocked()) return "low battery motion lock";
                 if (thinkingEnabled) stopThinkingInternal();
                 if (roamingEnabled) stopRoamingInternal();
-                if (servosSlackened) {
-                    servosSlackened = false;
-                    needStandUpOnWake = false;
-                    try { actionDirect.standUp(); } catch (Throwable ignored) {}
+                if (servosSlackened || DirectChestController.isGlobalSlackened()) {
+                    return "servos slackened — press Power Back On first";
                 }
                 livingIdle.notifyExternalMotionYield();
                 consciousnessEngine.onInteractionWake(System.currentTimeMillis());
@@ -731,14 +732,14 @@ public final class AutonomyCenter {
             if (walkCenter != null) walkCenter.setGazeOffset(0.0, 0.0);
         } catch (Throwable ignored) {}
         synchronized (modeLock) {
-            if (servosSlackened || needStandUpOnWake
-                    || "SLACKENED".equals(thinkingPhase) || "RESTING".equals(thinkingPhase)) {
-                servosSlackened = false;
-                needStandUpOnWake = false;
-                if ("SLACKENED".equals(thinkingPhase) || "RESTING".equals(thinkingPhase)) {
-                    thinkingPhase = "IDLE";
+            if (!servosSlackened && !DirectChestController.isGlobalSlackened()) {
+                if (needStandUpOnWake || "RESTING".equals(thinkingPhase)) {
+                    needStandUpOnWake = false;
+                    if ("RESTING".equals(thinkingPhase)) {
+                        thinkingPhase = "IDLE";
+                    }
+                    changed = true;
                 }
-                changed = true;
             }
             markInteresting();
         }
@@ -2901,8 +2902,9 @@ public final class AutonomyCenter {
 
             StringBuilder failed = new StringBuilder();
             livingIdle.notifyExternalMotionYield();
-            int slackened = ubxApi != null ? ubxApi.slackenAllServos(failed) : 0;
             servosSlackened = true;
+            DirectChestController.setGlobalSlackened(true);
+            int slackened = ubxApi != null ? ubxApi.slackenAllServos(failed) : 0;
             needStandUpOnWake = true;
             thinkingEnabled = false;
             roamingEnabled = false;
@@ -2911,7 +2913,7 @@ public final class AutonomyCenter {
             thinkingPhase = "RESTING";
             consciousnessEngine.setResting(true);
             recordThought("RESTING", "action",
-                    "Crouched down and loosened all servos (" + slackened + " servos resting). Toggle Thinking or Roaming to wake up.");
+                    "Crouched down and loosened all servos (" + slackened + " servos resting). Press Power Back On to stand back up.");
             publishAutonomyUpdate();
             notifyChanged();
         } finally {
@@ -4094,9 +4096,11 @@ public final class AutonomyCenter {
      * the "Slacken Servos" warning modal.
      */
     public HttpServer.ApiResponse slackenServosNowResponse() {
-        // #1 PRIORITY: Latch slackened state and cancel fall recovery + soccer FIRST so nothing can fight it.
+        // Authority #2 latch (below Choreograph Authority #1): block ALL servo move/power-on
+        // frames atomically under DirectChestController.SERVO_TX_LOCK until Power Back On is pressed.
         slackenGeneration++;
         servosSlackened = true;
+        DirectChestController.setGlobalSlackened(true);
         needStandUpOnWake = true;
         thinkingPhase = "SLACKENED";
         FallRecoveryCenter frc = this.fallRecoveryCenter;
@@ -4225,14 +4229,20 @@ public final class AutonomyCenter {
         Thread t = new Thread(new Runnable() {
             @Override public void run() {
                 try {
+                    if (shutdownRequested || slackenGeneration != genAtStart) return;
+                    // Release Authority #2 (global slacken) ONLY for this Power Back On action.
+                    // Authority #1 (Choreograph / ServoEnableMask) remains strictly enforced in DirectChestController.
+                    DirectChestController.setGlobalSlackened(false);
                     performOrientationCheckedStandUp("Power Back On");
                 } catch (Throwable e) {
                     Log.w(TAG, "powerBackOn failed", e);
-                    try { actionDirect.standUp(); } catch (Throwable ignored) {}
+                    if (!shutdownRequested && slackenGeneration == genAtStart && !DirectChestController.isGlobalSlackened()) {
+                        try { actionDirect.standUp(); } catch (Throwable ignored) {}
+                    }
                 } finally {
                     powerOnInProgress.set(false);
                     // Only clear slackened state if user did not re-slacken while standing up
-                    if (!shutdownRequested && slackenGeneration == genAtStart) {
+                    if (!shutdownRequested && slackenGeneration == genAtStart && !DirectChestController.isGlobalSlackened()) {
                         servosSlackened = false;
                         needStandUpOnWake = false;
                         consciousnessEngine.setResting(false);

@@ -4,6 +4,7 @@ import android.content.Context;
 import android.os.SystemClock;
 import android.util.Log;
 
+import com.ubtechinc.alpha.hardware.DirectChestController;
 import com.ubtechinc.alpha.hardware.HardwareDirectManager;
 import com.ubtechinc.alpha.hardware.MotionLock;
 
@@ -171,20 +172,23 @@ final class ChestHeadReactions {
     private void onDcState(byte[] params) {
         if (params.length < 1) return;
         boolean chargePlay = PowerControl.isChargePlayOpen();
+        DirectChestController chest = HardwareDirectManager.get(host.context()).chest();
         if (params[0] == 0) {
-            // 拔電：原廠先停動作（開咗充電播放先做），再回發 0x8A [0]。
-            if (chargePlay) async(new Runnable() {
+            // Unplugged: ACK 0x8A [0], stop active motion only if charge-play is on and not slackened.
+            if (chargePlay && !DirectChestController.isGlobalSlackened()) async(new Runnable() {
                 @Override public void run() { host.stopAction(); }
             });
-            HardwareDirectManager.get(host.context()).chest().send(CHES_DC_STATE, new byte[]{0});
-        } else if (chargePlay) {
-            // 插電：停動作＋播 action_stand_up（zh＝蹲下站起）。
-            async(new Runnable() {
-                @Override public void run() {
-                    ActionDirect ad = host.actionDirect();
-                    if (ad != null) ad.stopActionWithRecovery();
-                }
-            });
+            chest.send(CHES_DC_STATE, new byte[]{0});
+        } else {
+            // Plugged in: NEVER move or stand up servos! Re-cut Choreograph-muted servos (Authority #1)
+            // and re-cut all servos if Slacken Servos (Authority #2) is latched, in case the chest MCU
+            // firmware attempts to energize servos on DC power connect.
+            Log.i(TAG, "0x8A DC plugged in — suppressing auto stand-up (slackened="
+                    + DirectChestController.isGlobalSlackened() + ")");
+            chest.reCutRuntimeDisabledOnExternalEvent();
+            if (DirectChestController.isGlobalSlackened()) {
+                chest.reCutAllIfGlobalSlackened(true);
+            }
         }
     }
 
@@ -217,6 +221,10 @@ final class ChestHeadReactions {
      * 動作起唔到就唔關馬達電（站住時斷電會跌）。
      */
     private void squatThenPowerOff() {
+        if (DirectChestController.isGlobalSlackened()) {
+            Log.i(TAG, "0x92 overheat ignored while Slacken Servos is active");
+            return;
+        }
         final long now = SystemClock.elapsedRealtime();
         synchronized (this) {
             if (lastSquatMs >= 0 && now - lastSquatMs < SQUAT_GAP_MS) return;
@@ -303,7 +311,8 @@ final class ChestHeadReactions {
         // 原廠：param[0]==1 → 「躺着起来」（仰躺），否則「趴着起来」（趴住）。
         final String side = params[0] == 1 ? "back" : "front";
         final FallRecoveryCenter fall = host.fall();
-        final boolean handled = fall != null && !"off".equals(fall.fallState());
+        final boolean handled = fall != null && !"off".equals(fall.fallState())
+                && !DirectChestController.isGlobalSlackened();
         EventBus.get().publish("head_fall_direction",
                 "{\"side\":\"" + side + "\",\"handled\":" + handled + "}");
         if (handled) {
