@@ -1,0 +1,438 @@
+// Open Alpha2 — Choreograph tab (app-choreograph.js)
+// Interactive servo map & runtime-only servo mute controls (RAM only, resets on reboot).
+
+(function () {
+  const SERVO_8KG = new Set([2, 3, 5, 6, 17, 18, 19, 20]);
+  const SERVO_20KG = new Set([1, 4, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
+
+  // Anatomical front-facing coordinates inside SVG viewBox="0 0 340 468".
+  // Viewer-left = robot Right arm/leg; viewer-right = robot Left arm/leg.
+  const NODE_POS = {
+    19: { x: 170, y: 80,  r: 16, label: "YAW" },
+    20: { x: 170, y: 42,  r: 16, label: "PITCH" },
+
+    1:  { x: 112, y: 126, r: 16 },
+    2:  { x: 74,  y: 138, r: 15 },
+    3:  { x: 64,  y: 194, r: 15 },
+    17: { x: 58,  y: 250, r: 15 },
+
+    4:  { x: 228, y: 126, r: 16 },
+    5:  { x: 266, y: 138, r: 15 },
+    6:  { x: 276, y: 194, r: 15 },
+    18: { x: 282, y: 250, r: 15 },
+
+    7:  { x: 134, y: 254, r: 15 },
+    8:  { x: 128, y: 292, r: 15 },
+    9:  { x: 128, y: 344, r: 15 },
+    10: { x: 128, y: 396, r: 15 },
+    11: { x: 114, y: 432, r: 14 },
+
+    12: { x: 206, y: 254, r: 15 },
+    13: { x: 212, y: 292, r: 15 },
+    14: { x: 212, y: 344, r: 15 },
+    15: { x: 212, y: 396, r: 15 },
+    16: { x: 226, y: 432, r: 14 },
+
+    21: { x: 142, y: 190, r: 13 },
+    22: { x: 198, y: 190, r: 13 },
+  };
+
+  let state = {
+    effective: new Set(),
+    saved: new Set(),
+    runtimeDisabled: new Set(),
+    synced: false,
+    busy: new Set(),
+    hoveredId: null,
+  };
+
+  // Seed default state (1-20 active, 21-22 disabled) until backend responds.
+  for (let i = 1; i <= 20; i++) {
+    state.effective.add(i);
+    state.saved.add(i);
+  }
+
+  function torqueClassOf(id) {
+    if (SERVO_8KG.has(id)) return "8kg";
+    if (SERVO_20KG.has(id)) return "20kg";
+    return "extra";
+  }
+
+  function servoStateOf(id) {
+    if (state.runtimeDisabled.has(id)) return "muted";
+    if (!state.saved.has(id)) return "saved-off";
+    return "active";
+  }
+
+  function setStatus(msg, tone) {
+    const el = document.getElementById("choreoStatusMsg");
+    if (!el) return;
+    el.textContent = msg || "";
+    el.className = "choreo-status-msg" + (tone ? " is-" + tone : "");
+  }
+
+  function adoptResponse(json) {
+    if (!json || !json.ok) return false;
+    const eff = new Set(Array.isArray(json.enabled) ? json.enabled.map(Number) : []);
+    const saved = new Set(Array.isArray(json.savedEnabled) ? json.savedEnabled.map(Number) : Array.from(eff));
+    const rt = new Set(Array.isArray(json.runtimeDisabled) ? json.runtimeDisabled.map(Number) : []);
+    state.effective = eff;
+    state.saved = saved;
+    state.runtimeDisabled = rt;
+    state.synced = true;
+
+    // Keep Servo & Experiment tabs in sync with effective mask.
+    try {
+      if (typeof servoEnableAdopt === "function") {
+        servoEnableAdopt(json);
+      }
+    } catch (e) {}
+
+    renderChoreograph();
+    return true;
+  }
+
+  function syncState(silent) {
+    if (!window.Alpha2Api || typeof Alpha2Api.servoRuntimeGet !== "function") return Promise.resolve(null);
+    return Alpha2Api.servoRuntimeGet({}).then(function (json) {
+      if (!adoptResponse(json) && !silent) {
+        setStatus(t("choreo_sync_failed"), "warn");
+      }
+      return json;
+    }).catch(function (err) {
+      if (!silent) {
+        setStatus(t("choreo_sync_failed") + " (" + (err && err.message ? err.message : err) + ")", "warn");
+      }
+      return null;
+    });
+  }
+
+  function toggleServo(id) {
+    if (state.busy.has(id)) return;
+    const st = servoStateOf(id);
+    if (st === "saved-off") {
+      setStatus(t("choreo_saved_off_notice", { id: id, name: servoNameOf(id) }), "warn");
+      return;
+    }
+    const disableNow = st !== "muted";
+    state.busy.add(id);
+    renderChoreograph();
+    setStatus(
+      t(disableNow ? "choreo_muting" : "choreo_enabling", { id: id, name: servoNameOf(id) }),
+      "info"
+    );
+
+    Alpha2Api.servoRuntimeDisable({ id: id, disabled: disableNow }).then(function (json) {
+      state.busy.delete(id);
+      if (!adoptResponse(json)) {
+        renderChoreograph();
+        setStatus(t("choreo_action_failed", { msg: (json && json.error) || "?" }), "warn");
+        return;
+      }
+      if (disableNow) {
+        const slackNote = json.slackened ? t("choreo_slack_ok") : t("choreo_slack_blind");
+        setStatus(t("choreo_muted_done", { id: id, name: servoNameOf(id), slack: slackNote }), "muted");
+      } else {
+        setStatus(t("choreo_enabled_done", { id: id, name: servoNameOf(id) }), "ok");
+      }
+    }).catch(function (err) {
+      state.busy.delete(id);
+      renderChoreograph();
+      setStatus(t("choreo_action_failed", { msg: (err && err.message) || err }), "warn");
+    });
+  }
+
+  function clearAllRuntimeDisables() {
+    if (state.runtimeDisabled.size === 0) return;
+    const btn = document.getElementById("choreoReenableAllBtn");
+    if (btn) btn.disabled = true;
+    setStatus(t("choreo_clearing"), "info");
+    Alpha2Api.servoRuntimeDisable({ clear: true }).then(function (json) {
+      if (btn) btn.disabled = false;
+      if (!adoptResponse(json)) {
+        setStatus(t("choreo_action_failed", { msg: (json && json.error) || "?" }), "warn");
+        return;
+      }
+      setStatus(t("choreo_cleared_done"), "ok");
+    }).catch(function (err) {
+      if (btn) btn.disabled = false;
+      setStatus(t("choreo_action_failed", { msg: (err && err.message) || err }), "warn");
+    });
+  }
+
+  function setHovered(id) {
+    if (state.hoveredId === id) return;
+    state.hoveredId = id;
+    document.querySelectorAll(".choreo-node[data-choreo-id]").forEach(function (el) {
+      const nid = parseInt(el.getAttribute("data-choreo-id"), 10);
+      el.classList.toggle("is-hover", id != null && nid === id);
+    });
+    document.querySelectorAll(".choreo-servo-card[data-choreo-id]").forEach(function (el) {
+      const nid = parseInt(el.getAttribute("data-choreo-id"), 10);
+      el.classList.toggle("is-hover", id != null && nid === id);
+    });
+  }
+
+  function coreAllEnabled() {
+    for (let i = 1; i <= 20; i++) {
+      if (!state.effective.has(i)) return false;
+    }
+    return true;
+  }
+
+  function buildBodySvg() {
+    const svgWrap = document.getElementById("choreoSvgWrap");
+    if (!svgWrap) return;
+
+    const svgNS = "http://www.w3.org/2000/svg";
+    function mk(tag, attrs, parent) {
+      const el = document.createElementNS(svgNS, tag);
+      if (attrs) {
+        Object.keys(attrs).forEach(function (k) { el.setAttribute(k, String(attrs[k])); });
+      }
+      if (parent) parent.appendChild(el);
+      return el;
+    }
+
+    svgWrap.innerHTML = "";
+    const svg = mk("svg", {
+      viewBox: "0 0 340 468",
+      class: "choreo-body-svg",
+      role: "img",
+      "aria-label": t("choreo_diagram_label"),
+    }, svgWrap);
+
+    // Side labels (viewer-left is Robot Right; viewer-right is Robot Left)
+    const lblR = mk("text", { x: 42, y: 24, class: "choreo-side-lbl", "text-anchor": "start" }, svg);
+    lblR.textContent = t("choreo_side_right");
+    const lblL = mk("text", { x: 298, y: 24, class: "choreo-side-lbl", "text-anchor": "end" }, svg);
+    lblL.textContent = t("choreo_side_left");
+
+    // Soft silhouette torso, head, limbs
+    const skel = mk("g", { class: "choreo-skel" }, svg);
+    // Head & neck
+    mk("rect", { x: 132, y: 18, width: 76, height: 68, rx: 32, class: "choreo-part" }, skel);
+    mk("rect", { x: 158, y: 84, width: 24, height: 20, rx: 8, class: "choreo-part" }, skel);
+    // Visor hint
+    mk("rect", { x: 146, y: 40, width: 48, height: 14, rx: 7, class: "choreo-visor" }, skel);
+    // Torso
+    mk("path", {
+      d: "M110,114 Q110,102 126,102 L214,102 Q230,102 230,114 L222,232 Q220,248 202,248 L138,248 Q120,248 118,232 Z",
+      class: "choreo-part"
+    }, skel);
+    // Chest core decorative ring
+    mk("circle", { cx: 170, cy: 156, r: 16, class: "choreo-chest-ring" }, skel);
+    // Connecting bones
+    const bones = [
+      // Arms
+      [112, 126, 74, 138], [74, 138, 64, 194], [64, 194, 58, 250],
+      [228, 126, 266, 138], [266, 138, 276, 194], [276, 194, 282, 250],
+      // Shoulders across
+      [112, 126, 170, 120], [228, 126, 170, 120], [170, 80, 170, 120],
+      // Pelvis & legs
+      [134, 254, 206, 254],
+      [134, 254, 128, 292], [128, 292, 128, 344], [128, 344, 128, 396], [128, 396, 114, 432],
+      [206, 254, 212, 292], [212, 292, 212, 344], [212, 344, 212, 396], [212, 396, 226, 432],
+    ];
+    bones.forEach(function (b) {
+      mk("line", { x1: b[0], y1: b[1], x2: b[2], y2: b[3], class: "choreo-bone" }, skel);
+    });
+    // Feet bases
+    mk("rect", { x: 86, y: 422, width: 58, height: 22, rx: 10, class: "choreo-part" }, skel);
+    mk("rect", { x: 196, y: 422, width: 58, height: 22, rx: 10, class: "choreo-part" }, skel);
+    // Extra port dashed box label
+    const extraLbl = mk("text", { x: 170, y: 218, class: "choreo-extra-lbl", "text-anchor": "middle" }, skel);
+    extraLbl.textContent = t("choreo_extra_tag");
+
+    // Interactive servo nodes
+    Object.keys(NODE_POS).forEach(function (k) {
+      const id = Number(k);
+      const pos = NODE_POS[id];
+      const st = servoStateOf(id);
+      const isBusy = state.busy.has(id);
+      const g = mk("g", {
+        class: "choreo-node is-" + st + (isBusy ? " is-busy" : "") + (state.hoveredId === id ? " is-hover" : ""),
+        "data-choreo-id": id,
+        role: "button",
+        tabindex: "0",
+        "aria-pressed": st === "muted" ? "true" : "false",
+        "aria-label": "#" + id + " " + servoNameOf(id),
+      }, svg);
+
+      const titleEl = mk("title", null, g);
+      titleEl.textContent = "#" + id + " " + servoNameOf(id) + " (" + torqueClassOf(id) + ") — " + statusTextOf(st);
+
+      mk("circle", { cx: pos.x, cy: pos.y, r: pos.r + 3, class: "choreo-node-halo" }, g);
+      mk("circle", { cx: pos.x, cy: pos.y, r: pos.r, class: "choreo-node-bg" }, g);
+
+      const txt = mk("text", {
+        x: pos.x,
+        y: pos.y + (pos.label ? 4 : 4.5),
+        class: "choreo-node-id",
+        "text-anchor": "middle",
+      }, g);
+      txt.textContent = String(id);
+
+      if (st === "muted") {
+        // Subtle diagonal mute slash inside node ring
+        const d = pos.r * 0.72;
+        mk("line", {
+          x1: pos.x - d, y1: pos.y + d,
+          x2: pos.x + d, y2: pos.y - d,
+          class: "choreo-node-slash",
+        }, g);
+      }
+
+      g.addEventListener("click", function () { toggleServo(id); });
+      g.addEventListener("keydown", function (ev) {
+        if (ev.key === "Enter" || ev.key === " ") {
+          ev.preventDefault();
+          toggleServo(id);
+        }
+      });
+      g.addEventListener("mouseenter", function () { setHovered(id); });
+      g.addEventListener("mouseleave", function () { setHovered(null); });
+    });
+  }
+
+  function statusTextOf(st) {
+    if (st === "muted") return t("choreo_state_muted");
+    if (st === "saved-off") return t("choreo_state_saved_off");
+    return t("choreo_state_active");
+  }
+
+  function renderSummary() {
+    const activeCountEl = document.getElementById("choreoActiveCount");
+    const mutedCountEl = document.getElementById("choreoMutedCount");
+    const pktBadge = document.getElementById("choreoPacketBadge");
+    const mutedListEl = document.getElementById("choreoMutedList");
+    const clearBtn = document.getElementById("choreoReenableAllBtn");
+
+    if (activeCountEl) {
+      activeCountEl.textContent = state.effective.size + " / 22";
+    }
+    if (mutedCountEl) {
+      mutedCountEl.textContent = String(state.runtimeDisabled.size);
+    }
+    if (clearBtn) {
+      clearBtn.disabled = state.runtimeDisabled.size === 0;
+    }
+
+    const atomic = coreAllEnabled();
+    if (pktBadge) {
+      pktBadge.textContent = atomic ? t("choreo_pkt_cmd3") : t("choreo_pkt_cmd5");
+      pktBadge.className = "choreo-pill " + (atomic ? "is-atomic" : "is-fallback");
+    }
+
+    if (mutedListEl) {
+      const sorted = Array.from(state.runtimeDisabled).sort(function (a, b) { return a - b; });
+      if (sorted.length === 0) {
+        mutedListEl.textContent = t("choreo_none_muted");
+      } else {
+        mutedListEl.textContent = t("choreo_muted_list_prefix") + sorted.map(function (id) {
+          return "#" + id + " " + servoNameOf(id);
+        }).join(", ");
+      }
+    }
+  }
+
+  function renderCards() {
+    const wrap = document.getElementById("choreoGroups");
+    if (!wrap || typeof SERVO_GROUPS === "undefined") return;
+    wrap.innerHTML = "";
+
+    SERVO_GROUPS.forEach(function (group) {
+      const section = document.createElement("div");
+      section.className = "choreo-group";
+
+      const hdr = document.createElement("div");
+      hdr.className = "choreo-group-head";
+      const gLabel = uiLang === "en" ? group.labelEn : group.label;
+      hdr.innerHTML = "<span class=\"choreo-group-title\">" + group.icon + " " + gLabel + "</span>" +
+        "<span class=\"choreo-group-count\">" + group.ids.length + "</span>";
+      section.appendChild(hdr);
+
+      const grid = document.createElement("div");
+      grid.className = "choreo-card-grid";
+
+      group.ids.forEach(function (id) {
+        const st = servoStateOf(id);
+        const cls = torqueClassOf(id);
+        const isBusy = state.busy.has(id);
+
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "choreo-servo-card is-" + st + (isBusy ? " is-busy" : "") + (state.hoveredId === id ? " is-hover" : "");
+        btn.setAttribute("data-choreo-id", String(id));
+        btn.setAttribute("aria-pressed", st === "muted" ? "true" : "false");
+        btn.disabled = isBusy;
+
+        const top = document.createElement("div");
+        top.className = "choreo-card-top";
+        const idSpan = document.createElement("span");
+        idSpan.className = "choreo-card-id";
+        idSpan.textContent = "#" + id;
+        const torqueSpan = document.createElement("span");
+        torqueSpan.className = "choreo-card-torque is-" + cls;
+        torqueSpan.textContent = cls === "extra" ? t("choreo_torque_extra") : cls;
+        top.appendChild(idSpan);
+        top.appendChild(torqueSpan);
+
+        const nameEl = document.createElement("div");
+        nameEl.className = "choreo-card-name";
+        nameEl.textContent = servoNameOf(id);
+
+        const badge = document.createElement("div");
+        badge.className = "choreo-card-state is-" + st;
+        badge.textContent = isBusy ? "…" : statusTextOf(st);
+
+        btn.appendChild(top);
+        btn.appendChild(nameEl);
+        btn.appendChild(badge);
+
+        btn.addEventListener("click", function () { toggleServo(id); });
+        btn.addEventListener("mouseenter", function () { setHovered(id); });
+        btn.addEventListener("mouseleave", function () { setHovered(null); });
+
+        grid.appendChild(btn);
+      });
+
+      section.appendChild(grid);
+      wrap.appendChild(section);
+    });
+  }
+
+  function renderChoreograph() {
+    if (!document.getElementById("tab-choreograph")) return;
+    renderSummary();
+    buildBodySvg();
+    renderCards();
+  }
+
+  window.choreoReenableAll = clearAllRuntimeDisables;
+  window.choreoRefresh = function () {
+    setStatus(t("choreo_syncing"), "info");
+    syncState(false).then(function (json) {
+      if (json && json.ok) {
+        setStatus(t("choreo_synced_ok"), "ok");
+      }
+    });
+  };
+  window.refreshChoreographUi = renderChoreograph;
+  window.onChoreographTabVisibilityChanged = function (visible) {
+    renderChoreograph();
+    if (visible) {
+      syncState(true);
+    }
+  };
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", function () {
+      renderChoreograph();
+      syncState(true);
+    });
+  } else {
+    renderChoreograph();
+    syncState(true);
+  }
+})();

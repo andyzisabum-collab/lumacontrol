@@ -516,6 +516,10 @@ public final class ApiDispatcher {
                 return ubxApi.servoEnableSetResponse(query);
             case "servo/enable/get":
                 return ubxApi.servoEnableGetResponse();
+            case "servo/runtime-disable":
+                return ubxApi.servoRuntimeDisableResponse(query);
+            case "servo/runtime-disable/get":
+                return ubxApi.servoRuntimeGetResponse();
             // threshold state 經 sonarCenter 直調。
             case "servo/sonar":
                 return sonarCenter.servoSonarResponse(query);

@@ -483,6 +483,7 @@ public final class DirectSerialPort {
             }
             return;
         }
+        if (quietTx) return;
         Log.d(TAG, "RX(" + openedPath + ") " + SerialFrameCodec.toHex(frame));
     }
 

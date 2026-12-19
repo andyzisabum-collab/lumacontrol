@@ -53,8 +53,14 @@ public final class UbxApi {
 
     private static HttpServer.ApiResponse servoEnableJson() {
         int m = ServoEnableMask.getMask();
+        int rt = ServoEnableMask.getRuntimeDisabledMask();
+        int eff = ServoEnableMask.getEffectiveMask();
         StringBuilder sb = new StringBuilder("{\"ok\":true,\"mask\":").append(m);
-        sb.append(",\"enabled\":[").append(ServoEnableMask.toCsv(m)).append(']');
+        sb.append(",\"runtimeMask\":").append(rt);
+        sb.append(",\"effectiveMask\":").append(eff);
+        sb.append(",\"enabled\":[").append(ServoEnableMask.toCsv(eff)).append(']');
+        sb.append(",\"savedEnabled\":[").append(ServoEnableMask.toCsv(m)).append(']');
+        sb.append(",\"runtimeDisabled\":[").append(ServoEnableMask.toCsv(rt)).append(']');
         sb.append(",\"default\":[").append(ServoEnableMask.toCsv(ServoEnableMask.DEFAULT_MASK)).append("]}");
         return HttpServer.ApiResponse.ok(sb.toString());
     }
@@ -62,6 +68,57 @@ public final class UbxApi {
     /** servo/enable/get：查舵機啟用狀態（面板入頁同步用）。 */
     public HttpServer.ApiResponse servoEnableGetResponse() {
         return servoEnableJson();
+    }
+
+    /** servo/runtime-disable/get：查詢目前僅限本次開機（RAM）停用的舵機狀態。 */
+    public HttpServer.ApiResponse servoRuntimeGetResponse() {
+        return servoEnableJson();
+    }
+
+    /**
+     * servo/runtime-disable：僅限本次執行期（不寫 SharedPreferences，重開機或斷電後自動復原）。
+     * 停用時先連發兩次 cmd 6 立即卸力消音（即使壞舵機不回 ACK 亦照樣停用並封鎖所有 TX/RX）。
+     */
+    public synchronized HttpServer.ApiResponse servoRuntimeDisableResponse(Map<String, String> query) {
+        String clearRaw = query.get("clear");
+        if ("true".equalsIgnoreCase(clearRaw) || "1".equals(clearRaw)) {
+            ServoEnableMask.clearRuntimeDisabled();
+            Log.i(TAG, "runtime servo disables cleared");
+            return servoEnableJson();
+        }
+        int id = ApiValidator.requireIntRange(query, "id", ApiValidator.SERVO_ID_MIN, ApiValidator.SERVO_ID_MAX);
+        boolean disabled = ApiValidator.requireBoolean(query, "disabled");
+        boolean slackened = false;
+        if (disabled) {
+            com.ubtechinc.alpha.hardware.DirectChestController chest =
+                    HardwareDirectManager.get(appContext).chest();
+            if (chestQuery != null) chestQuery.drainAbsAngleReplies(500L);
+            // Authority #1: set runtimeDisabledMask FIRST and send cmd 6 atomically under
+            // DirectChestController.SERVO_TX_LOCK so zero in-flight cmd 3/5/52 can overtake it.
+            slackened = chest.muteServoAndCutTorque(id);
+            // Second pass after 50 ms catches any frame already buffered inside the chest MCU.
+            try { Thread.sleep(50L); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+            if (chestQuery != null) chestQuery.drainAbsAngleReplies(400L);
+            chest.cutTorqueIfRuntimeDisabled(id);
+            Log.i(TAG, "servo #" + id + " runtime-disabled (authority #1, slackened=" + slackened + ", RAM only)");
+        } else {
+            ServoEnableMask.setRuntimeDisabled(id, false);
+            Log.i(TAG, "servo #" + id + " runtime re-enabled");
+        }
+        int m = ServoEnableMask.getMask();
+        int rt = ServoEnableMask.getRuntimeDisabledMask();
+        int eff = ServoEnableMask.getEffectiveMask();
+        StringBuilder sb = new StringBuilder("{\"ok\":true,\"id\":").append(id);
+        sb.append(",\"disabled\":").append(disabled);
+        sb.append(",\"slackened\":").append(slackened);
+        sb.append(",\"mask\":").append(m);
+        sb.append(",\"runtimeMask\":").append(rt);
+        sb.append(",\"effectiveMask\":").append(eff);
+        sb.append(",\"enabled\":[").append(ServoEnableMask.toCsv(eff)).append(']');
+        sb.append(",\"savedEnabled\":[").append(ServoEnableMask.toCsv(m)).append(']');
+        sb.append(",\"runtimeDisabled\":[").append(ServoEnableMask.toCsv(rt)).append(']');
+        sb.append(",\"default\":[").append(ServoEnableMask.toCsv(ServoEnableMask.DEFAULT_MASK)).append("]}");
+        return HttpServer.ApiResponse.ok(sb.toString());
     }
 
     /** 關舵機前最後讀到的角度（cmd6）；開回時讀不到先用這個做 cmd05 的目標。 */
@@ -110,6 +167,12 @@ public final class UbxApi {
             ServoEnableMask.setMask(before | bits);
             for (int id = 1; id <= ServoEnableMask.COUNT; id++) {
                 if ((bits & (1 << (id - 1))) == 0 || (before & (1 << (id - 1))) != 0) continue;
+                // Choreograph runtime mute is Authority #1: never send cmd 6/cmd 5 to a muted servo.
+                if (ServoEnableMask.isRuntimeDisabled(id)) {
+                    if (failed.length() > 0) failed.append(',');
+                    failed.append(id);
+                    continue;
+                }
                 Integer angle = (chestQuery == null) ? null : readServoAbsLive(id);
                 if (angle == null) angle = servoOffAngle[id];
                 boolean ok = angle != null && servoSendOneCode(id, angle, 20)
@@ -128,8 +191,14 @@ public final class UbxApi {
         Log.i(TAG, "servo enable mask -> " + ServoEnableMask.toCsv(ServoEnableMask.getMask())
                 + " (" + (on ? "restored" : "released") + "=[" + done + "] failed=[" + failed + "])");
         int m = ServoEnableMask.getMask();
+        int rt = ServoEnableMask.getRuntimeDisabledMask();
+        int eff = ServoEnableMask.getEffectiveMask();
         StringBuilder sb = new StringBuilder("{\"ok\":true,\"mask\":").append(m);
-        sb.append(",\"enabled\":[").append(ServoEnableMask.toCsv(m)).append(']');
+        sb.append(",\"runtimeMask\":").append(rt);
+        sb.append(",\"effectiveMask\":").append(eff);
+        sb.append(",\"enabled\":[").append(ServoEnableMask.toCsv(eff)).append(']');
+        sb.append(",\"savedEnabled\":[").append(ServoEnableMask.toCsv(m)).append(']');
+        sb.append(",\"runtimeDisabled\":[").append(ServoEnableMask.toCsv(rt)).append(']');
         sb.append(",\"default\":[").append(ServoEnableMask.toCsv(ServoEnableMask.DEFAULT_MASK)).append(']');
         sb.append(",\"").append(on ? "restored" : "released").append("\":[").append(done).append(']');
         sb.append(",\"failed\":[").append(failed).append("]}");

@@ -547,7 +547,7 @@ public final class SoccerCenter {
         } catch (Throwable ignored) {}
     }
 
-    /** Pan-only head lock-on: tracks ball X within safe endstops (100-140) while keeping tilt locked at 138. */
+    /** Pan-only head lock-on: tracks ball X within safe endstops (100-140) while keeping tilt locked. */
     private void trackHeadPanOnly(SoccerBallLogic.BallDetection det) {
         if (ubxApi == null || det == null || !det.found || isSlackened()) return;
         float dx = det.fx - 0.50f;
@@ -557,6 +557,13 @@ public final class SoccerCenter {
         int nextPan = SoccerBallLogic.clampSoccerPan(currentHeadPan + step);
         if (nextPan == currentHeadPan) return;
         currentHeadPan = nextPan;
+        if (walkCenter != null && walkCenter.isWalking() && ubxPlayer != null && ubxPlayer.isWalkImproved()) {
+            try {
+                walkCenter.setGazeOffset(nextPan - WalkFollower.PAN_HOME,
+                        SoccerBallLogic.SOCCER_GAZE_TILT_OFFSET_DEG);
+            } catch (Throwable ignored) {}
+            return;
+        }
         int tilt = SoccerBallLogic.clampSoccerTilt(SoccerBallLogic.SOCCER_LOOK_DOWN_TILT);
         try {
             ubxApi.servoSendOneCode(WalkFollower.PAN_ID, nextPan, 140);
@@ -703,7 +710,8 @@ public final class SoccerCenter {
                             try { ubxPlayer.stop(); } catch (Throwable ignored) {}
                             walkCenter.holdLocalWithFastOverride(1.0f, false, fastNow);
                         }
-                        walkCenter.setGazeOffset(0.0, SoccerBallLogic.SOCCER_GAZE_TILT_OFFSET_DEG);
+                        walkCenter.setGazeOffset(currentHeadPan - WalkFollower.PAN_HOME,
+                                SoccerBallLogic.SOCCER_GAZE_TILT_OFFSET_DEG);
                         if (!sleepInterruptibly(100)) break;
                         break;
                     }
@@ -1078,7 +1086,8 @@ public final class SoccerCenter {
                         try { ubxPlayer.stop(); } catch (Throwable ignored) {}
                         walkCenter.holdLocalWithFastOverride(1.0f, false, fastNow);
                     }
-                    walkCenter.setGazeOffset(0.0, SoccerBallLogic.SOCCER_GAZE_TILT_OFFSET_DEG);
+                    walkCenter.setGazeOffset(currentHeadPan - WalkFollower.PAN_HOME,
+                            SoccerBallLogic.SOCCER_GAZE_TILT_OFFSET_DEG);
                     if (!sleepInterruptibly(100L)) return;
 
                     // Live camera guard during long 6x / 12x walks:

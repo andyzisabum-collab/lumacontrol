@@ -33,6 +33,7 @@ const I18N = {
   nav_status:             { zh: "📊 狀態",          en: "📊 Status" },
   nav_actions:            { zh: "🕺 動作",          en: "🕺 Actions" },
   nav_servo:              { zh: "⚙️ 舵機",          en: "⚙️ Servo" },
+  nav_choreograph:        { zh: "🎭 編排",          en: "🎭 Choreograph" },
   nav_gamepad:            { zh: "🎮 手柄",          en: "🎮 Gamepad" },
   nav_speech:             { zh: "🗣️ 語音",          en: "🗣️ Speech" },
   nav_led:                { zh: "💡 LED",           en: "💡 LED" },
@@ -40,6 +41,46 @@ const I18N = {
   nav_blockly:            { zh: "🧩 積木編程 ↗",   en: "🧩 Blockly ↗" },
   nav_brand_sub:          { zh: "Luma Control",    en: "Luma Control" },
   nav_blockly_title:      { zh: "在新分頁開啟 Blockly 積木編程", en: "Open Blockly visual programming in a new tab" },
+
+  // -- 編排 / Choreograph 分頁 --
+  choreo_heading:         { zh: "🎭 編排與舵機停用", en: "🎭 Choreograph & Servo Mute" },
+  choreo_subtitle:        { zh: "點擊機身圖或下方卡片，可即時切斷扭力並於本次開機內完全停用該舵機（純記憶體，重開機或斷電即自動恢復）。",
+                            en: "Tap any joint on the diagram or cards below to cut torque immediately and mute all TX/RX for this runtime only (pure RAM — resets on power-off or restart)." },
+  choreo_stat_active:     { zh: "啟用中", en: "Active" },
+  choreo_stat_muted:      { zh: "本次停用", en: "Muted (RAM)" },
+  choreo_reenable_all:    { zh: "全部恢復", en: "Re-enable All" },
+  choreo_refresh_btn:     { zh: "🔄 同步狀態", en: "🔄 Sync" },
+  choreo_legend_active:   { zh: "啟用中", en: "Active" },
+  choreo_legend_muted:    { zh: "本次停用", en: "Muted (This Run)" },
+  choreo_legend_saved_off:{ zh: "實驗頁已停用", en: "Disabled (Saved)" },
+  choreo_diagram_label:   { zh: "Alpha2 舵機配置圖", en: "Alpha2 servo layout diagram" },
+  choreo_side_right:      { zh: "右 R", en: "R (Robot)" },
+  choreo_side_left:       { zh: "左 L", en: "L (Robot)" },
+  choreo_extra_tag:       { zh: "擴展", en: "EXT" },
+  choreo_torque_extra:    { zh: "擴展", en: "Extra" },
+  choreo_state_active:    { zh: "啟用中", en: "Active" },
+  choreo_state_muted:     { zh: "本次停用", en: "Muted (This Run)" },
+  choreo_state_saved_off: { zh: "已永久停用", en: "Disabled (Saved)" },
+  choreo_pkt_cmd3:        { zh: "封包：cmd 3（單封包同步 20 軸）", en: "Packets: cmd 3 · Atomic 20-servo" },
+  choreo_pkt_cmd5:        { zh: "封包：cmd 5（逐軸發送，避開停用舵機）", en: "Packets: cmd 5 · Sequential fallback" },
+  choreo_none_muted:      { zh: "目前沒有本次停用的舵機。", en: "No servos muted for this runtime." },
+  choreo_muted_list_prefix:{ zh: "本次已停用：", en: "Muted this run: " },
+  choreo_muting:          { zh: "正在卸力並停用 #{id} {name}…", en: "Slacking & muting #{id} {name}…" },
+  choreo_enabling:        { zh: "正在恢復 #{id} {name}…", en: "Re-enabling #{id} {name}…" },
+  choreo_muted_done:      { zh: "已停用 #{id} {name}（本次開機有效，{slack}）。", en: "Muted #{id} {name} for this run ({slack})." },
+  choreo_slack_ok:        { zh: "已送出卸力指令", en: "torque cut sent" },
+  choreo_slack_blind:     { zh: "已封鎖通訊", en: "TX/RX blocked" },
+  choreo_enabled_done:    { zh: "已恢復 #{id} {name}。", en: "Re-enabled #{id} {name}." },
+  choreo_saved_off_notice:{ zh: "#{id} {name} 目前在「實驗」分頁為永久停用；請於實驗分頁重新開啟。", en: "#{id} {name} is persistently disabled in Experiment. Re-enable it there." },
+  choreo_clearing:        { zh: "正在恢復全部本次停用舵機…", en: "Re-enabling all runtime-muted servos…" },
+  choreo_cleared_done:    { zh: "已恢復全部本次停用舵機。", en: "All runtime-muted servos re-enabled." },
+  choreo_syncing:         { zh: "正在同步舵機狀態…", en: "Syncing servo state…" },
+  choreo_synced_ok:       { zh: "已同步。", en: "Synced." },
+  choreo_sync_failed:     { zh: "無法讀取舵機狀態", en: "Failed to sync servo state" },
+  choreo_action_failed:   { zh: "操作失敗：{msg}", en: "Action failed: {msg}" },
+  choreo_hw_note_title:   { zh: "ℹ️ 硬體通訊說明", en: "ℹ️ Hardware Note" },
+  choreo_hw_note_body:    { zh: "所有舵機均實體連接至胸口 MCU（/dev/ttyS1），Android 主板無法直接驅動舵機線。cmd 3 會一次覆寫 1–20 全部舵機；停用任何核心舵機（1–20，包括頭部 #19/#20）時，系統會自動切換為逐軸 cmd 5 發送其餘舵機，確保壞舵機完全安靜。停用狀態僅存於記憶體，關機重開即復原。",
+                            en: "Servos are physically wired to the chest MCU (/dev/ttyS1) — the Android head CPU cannot drive them directly. Because cmd 3 writes all 20 servos at once, muting any core servo 1–20 (such as head #19/#20) switches multi-servo frames to sequential cmd 5 packets for the remaining servos so the disabled one receives zero traffic. All mutes live strictly in RAM and reset on power-off or restart." },
 
   // -- 狀態分頁 --
   lang_switch_label:     { zh: "語言：", en: "Language:" },
@@ -1511,6 +1552,7 @@ function setUiLanguage(lang) {
   // 後的原位，並失去使用者目前轉好的任何角度。
   relabelServoGrid();
   try { if (typeof buildServoEnablePanel === "function") buildServoEnablePanel(); } catch (e) {}
+  try { if (typeof window.refreshChoreographUi === "function") window.refreshChoreographUi(); } catch (e) {}
   // 網絡電台：狀態行／收藏／搜尋結果／播放中全部動態起，轉語言就地重畫。
   try { if (typeof radioApplyUiLanguage === "function") radioApplyUiLanguage(); } catch (e) {}
   // LED 色點 tooltip 與聲納圖上的「門檻」字都是 JS 畫出來。

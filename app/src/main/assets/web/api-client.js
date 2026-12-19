@@ -1258,6 +1258,17 @@ const Alpha2Api = (function() {
     return api('servo/enable/get', params);
   }
 
+  function servoRuntimeDisable(params) {
+    // 僅限本次執行期（RAM）停用／恢復舵機，重開機或斷電自動復原
+    if (params && params.id != null) assertRange(Number(params.id), 1, 22, 'id');
+    return api('servo/runtime-disable', params);
+  }
+
+  function servoRuntimeGet(params) {
+    // 查詢目前僅限本次執行期停用的舵機狀態
+    return api('servo/runtime-disable/get', params);
+  }
+
   function servoHardware(params) {
     if (params && params.id != null) assertRange(Number(params.id), 1, 22, 'id');
     // 讀單顆舵機硬件資訊（胸 cmd33 live query，純讀）
@@ -1924,6 +1935,8 @@ const Alpha2Api = (function() {
     servoCalibrate,
     servoEnable,
     servoEnableGet,
+    servoRuntimeDisable,
+    servoRuntimeGet,
     servoHardware,
     servoHardwareAll,
     servoModifyId,

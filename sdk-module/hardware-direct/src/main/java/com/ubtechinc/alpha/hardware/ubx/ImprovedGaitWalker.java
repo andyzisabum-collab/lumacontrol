@@ -141,25 +141,48 @@ public final class ImprovedGaitWalker implements WalkSession {
     public static final int FAST_PERIOD_MS = 105;
     public static final int SLOW_PERIOD_MS = 165;
     public static final int BASE_PERIOD_MS = SLOW_PERIOD_MS;
-    public static final int MIN_PERIOD_MS = 85;
+    public static final int MIN_PERIOD_MS = 95;
 
-    private static final float MOVE_OVERLAP = 1.03f;
+    // Velocity-balanced per-frame durations (allocated to transition ending at frame index):
+    //   Exact SAME 1,260 ms Fast cycle (630 ms/step) & 1,980 ms Slow cycle (990 ms/step),
+    //   and exact SAME 12 poses — shifts 15-40 ms from calm 7-deg roll frames to the 21-deg
+    //   lift-off/plant transitions so peak servo velocity drops without slowing the walk!
+    //   Index i is the duration to move FROM (i-1) -> i (so F0->F1 is index 1, F6->F7 is index 7).
+    private static final int[] FAST_FRAME_MS = {
+            95, 120, 95, 105, 120, 95,
+            95, 120, 95, 105, 120, 95
+    };
+    private static final int[] SLOW_FRAME_MS = {
+            145, 205, 145, 165, 185, 145,
+            145, 205, 145, 165, 185, 145
+    };
+
+    // Minimum +18 ms move overlap cushion (matches Alpha2's proven +20 ms at 400 ms .ubx cadence)
+    // so normal Android scheduling/GC jitter never lets servos halt and re-accelerate mid-step.
+    private static final float MOVE_OVERLAP = 1.08f;
+    private static final int MOVE_OVERLAP_MIN_MS = 18;
     private static final int MAX_SEND_FAILS = 5;
     private static final int STAND_SEND_TRIES = 3;
-    private static final long WAIT_SLICE_MS = 25;
+    private static final long WAIT_SLICE_MS = 100;
     private static final float SPEED_SMOOTH = 0.35f;
+    private static final double GAZE_SLEW_DEG_PER_FRAME = 2.5;
 
     // Slow-mode accelerometer backward-lean stabilization constants:
     //   pitchDeg > 0 = leaning FORWARD; pitchDeg < 0 = leaning BACKWARD (verified on Alpha2 hardware).
     //   Positive pitchTrimDeg increases stanceFootPitch (+1.5..+6.0 deg) -> leans torso BACKWARD (-1.5..-6.0 deg)!
     //   stanceFootPitch is hard-clamped >= 0.0 deg so the accelerometer can NEVER lean the torso forward.
-    private static final double ACCEL_FWD_DEADBAND_DEG = 1.8;
+    private static final double ACCEL_PITCH_EMA_ALPHA = 0.25;
+    private static final double ACCEL_FWD_DEADBAND_DEG = 2.2;
+    private static final double ACCEL_FWD_RELEASE_DEG = 1.2;
     private static final double ACCEL_BACK_DEADBAND_DEG = 4.5;
+    private static final double ACCEL_BACK_RELEASE_DEG = 3.2;
     private static final double ACCEL_FWD_GAIN = 0.45;
     private static final double ACCEL_BACK_RELAX_GAIN = 0.25;
     private static final double ACCEL_PITCH_TRIM_MAX_DEG = 4.5;   // max +4.5 deg => total +6.0 deg (-6.0 deg torso back lean)
     private static final double ACCEL_PITCH_TRIM_MIN_DEG = -1.5;  // min -1.5 deg => floor 0.0 deg (never forward!)
-    private static final double ACCEL_PITCH_SLEW_DEG = 1.2;
+    private static final double ACCEL_PITCH_SLEW_DEG = 0.45;
+    private static final double ACCEL_PITCH_DECAY_MAX_DEG = 0.25;
+    private static final double ACCEL_IK_MIN_TRIM_DEG = 0.35;
     private static final double ACCEL_ROLL_DEADBAND_DEG = 7.0;
     private static final double ACCEL_ROLL_TRIM_MAX_DEG = 1.8;
     private static final double ACCEL_EXPECTED_SWAY_ROLL_DEG = 4.0;
@@ -286,11 +309,16 @@ public final class ImprovedGaitWalker implements WalkSession {
     private volatile String endReason = "";
     private volatile double gazePanOffsetDeg = 0.0;
     private volatile double gazeTiltOffsetDeg = 0.0;
+    private double effGazePanDeg = 0.0;
+    private double effGazeTiltDeg = 0.0;
 
     // Live accelerometer feedback state & telemetry (Slow Walk only; NEVER leans torso forward!)
     private double baselinePitchDeg = 0.0;
     private double baselineRollDeg = 0.0;
     private boolean baselineCaptured = false;
+    private boolean pitchFilterReady = false;
+    private double filteredPitchDeg = 0.0;
+    private boolean pitchTrimEngaged = false;
     private double pitchTrimDeg = 0.0;
     private double rollTrimDeg = 0.0;
     private volatile int accelMistakesDetected = 0;
@@ -538,9 +566,14 @@ public final class ImprovedGaitWalker implements WalkSession {
         baselinePitchDeg = 0.0;
         baselineRollDeg = 0.0;
         baselineCaptured = false;
+        pitchFilterReady = false;
+        filteredPitchDeg = 0.0;
+        pitchTrimEngaged = false;
         pitchTrimDeg = 0.0;
         rollTrimDeg = 0.0;
         lastPitchTrimDeg = 0.0;
+        effGazePanDeg = gazePanOffsetDeg;
+        effGazeTiltDeg = gazeTiltOffsetDeg;
 
         boolean initFastOnly = activeFastStatic && !safeMode;
         int[] initReady = activeFastStatic ? (initFastOnly ? fastReadyPose : fastSafeReadyPose) : slowReadyPose;
@@ -562,7 +595,7 @@ public final class ImprovedGaitWalker implements WalkSession {
                 return;
             }
             long t0 = nowMs();
-            if (!emit(applyGazeToStaticFrame(initReady), Math.round(crouchMs * MOVE_OVERLAP))) return;
+            if (!emit(applyGazeToStaticFrame(initReady), moveDurationMs(crouchMs, 0))) return;
             next = advance(next, crouchMs, t0);
             sleepQuiet(next);
             captureAccelBaselineIfReady();
@@ -578,7 +611,7 @@ public final class ImprovedGaitWalker implements WalkSession {
             }
             int shiftMs = activeFastStatic ? 150 : Math.max(SLOW_PERIOD_MS, 185);
             long t0 = nowMs();
-            if (!emit(applyGazeToStaticFrame(initShiftL), Math.round(shiftMs * MOVE_OVERLAP))) return;
+            if (!emit(applyGazeToStaticFrame(initShiftL), moveDurationMs(shiftMs, 0))) return;
             next = advance(next, shiftMs, t0);
             sleepQuiet(next);
             if (!shouldRelease()) {
@@ -586,9 +619,9 @@ public final class ImprovedGaitWalker implements WalkSession {
                     endReason = "motion-lock";
                     return;
                 }
-                int liftMs = activeFastStatic ? Math.max(leadPeriod, 145) : Math.max(leadPeriod, 175);
+                int liftMs = activeFastStatic ? Math.max(leadPeriod, 165) : Math.max(leadPeriod, 185);
                 long t1 = nowMs();
-                if (!emit(applyGazeToStaticFrame(initFirstLiftR), Math.round(liftMs * MOVE_OVERLAP))) return;
+                if (!emit(applyGazeToStaticFrame(initFirstLiftR), moveDurationMs(liftMs, 0))) return;
                 liftedFirstFoot = true;
                 stepIdx = 2; // next loop frame is stepIdx = 3 (F3: reach ahead -> F4: plant flat!)
                 next = advance(next, liftMs, t1);
@@ -626,6 +659,8 @@ public final class ImprovedGaitWalker implements WalkSession {
             if (wantFast != activeFastStatic && (stepIdx == 0 || stepIdx == 6)) {
                 activeFastStatic = wantFast;
                 if (activeFastStatic) {
+                    pitchFilterReady = false;
+                    pitchTrimEngaged = false;
                     pitchTrimDeg = 0.0;
                     rollTrimDeg = 0.0;
                     lastPitchTrimDeg = 0.0;
@@ -640,7 +675,7 @@ public final class ImprovedGaitWalker implements WalkSession {
             effSpeed = smooth(effSpeed, GaitWalker.clampSpeed(targetSpeed));
             if (activeFastStatic) {
                 accelActiveNow = false;
-                periodMs = fastStepPeriodMs(effSpeed);
+                periodMs = fastFramePeriodMs(stepIdx, effSpeed);
                 wp = applyGazeToStaticFrame((!safeMode ? fastCycle : fastSafeCycle)[stepIdx]);
             } else {
                 double[] w = WAYPOINT_TEMPLATE[stepIdx];
@@ -648,8 +683,8 @@ public final class ImprovedGaitWalker implements WalkSession {
                     endReason = "accel-fall";
                     return;
                 }
-                periodMs = slowStepPeriodMs(effSpeed);
-                if (Math.abs(pitchTrimDeg) < 0.1 && Math.abs(rollTrimDeg) < 0.1) {
+                periodMs = slowFramePeriodMs(stepIdx, effSpeed);
+                if (Math.abs(pitchTrimDeg) < ACCEL_IK_MIN_TRIM_DEG && Math.abs(rollTrimDeg) < 0.1) {
                     wp = applyGazeToStaticFrame(slowCycle[stepIdx]);
                 } else {
                     double phaseRad = (TWO_PI * stepIdx) / SAMPLES_PER_CYCLE;
@@ -660,7 +695,7 @@ public final class ImprovedGaitWalker implements WalkSession {
                 }
             }
 
-            int moveMs = Math.round(periodMs * MOVE_OVERLAP) + carryMs;
+            int moveMs = moveDurationMs(periodMs, carryMs);
             long tSendStart = nowMs();
             if (!emit(wp, moveMs)) return;
             carryMs = lastEmitOk ? 0 : carryMs + periodMs;
@@ -683,18 +718,18 @@ public final class ImprovedGaitWalker implements WalkSession {
         int stopPeriod = activeFastStatic ? FAST_PERIOD_MS : SLOW_PERIOD_MS;
         if (liftedFirstFoot) {
             boolean closeOnRightStance = (stepIdx == 6);
-            int closeStepMs = Math.max(stopPeriod, 145);
+            int closeStepMs = Math.max(stopPeriod, 165);
             int[] closeLift = closeOnRightStance
                     ? (activeFastStatic ? (endFastOnly ? fastCloseLeftLiftPose : fastSafeCloseLeftLiftPose) : slowCloseLeftLiftPose)
                     : (activeFastStatic ? (endFastOnly ? fastCloseRightLiftPose : fastSafeCloseRightLiftPose) : slowCloseRightLiftPose);
             int[] closeSettle = closeOnRightStance
                     ? (activeFastStatic ? (endFastOnly ? fastReadySettleRPose : fastSafeReadySettleRPose) : slowReadySettleRPose)
                     : (activeFastStatic ? (endFastOnly ? fastReadySettleLPose : fastSafeReadySettleLPose) : slowReadySettleLPose);
-            if (!MotionLock.isLocked() && sender.send(closeLift.clone(), Math.round(closeStepMs * MOVE_OVERLAP))) {
+            if (!MotionLock.isLocked() && sender.send(closeLift.clone(), moveDurationMs(closeStepMs, 0))) {
                 cmdPose = closeLift;
                 sleepQuiet(nowMs() + closeStepMs);
             }
-            if (!MotionLock.isLocked() && sender.send(closeSettle.clone(), Math.round(closeStepMs * MOVE_OVERLAP))) {
+            if (!MotionLock.isLocked() && sender.send(closeSettle.clone(), moveDurationMs(closeStepMs, 0))) {
                 cmdPose = closeSettle;
                 sleepQuiet(nowMs() + closeStepMs);
             }
@@ -815,14 +850,37 @@ public final class ImprovedGaitWalker implements WalkSession {
             return true;
         }
 
-        double desiredPitch = computeSlowPitchTrimTarget(pitchDeg, baselinePitchDeg);
+        // Smooth head-accelerometer pitch with EMA before deadband so footsteps never chatter IK
+        if (!pitchFilterReady) {
+            filteredPitchDeg = pitchDeg;
+            pitchFilterReady = true;
+        } else {
+            filteredPitchDeg += (pitchDeg - filteredPitchDeg) * ACCEL_PITCH_EMA_ALPHA;
+        }
+
+        double pitchDelta = filteredPitchDeg - baselinePitchDeg;
+        if (pitchTrimEngaged) {
+            if (pitchDelta <= ACCEL_FWD_RELEASE_DEG && pitchDelta >= -ACCEL_BACK_RELEASE_DEG) {
+                pitchTrimEngaged = false;
+            }
+        } else {
+            if (pitchDelta > ACCEL_FWD_DEADBAND_DEG || pitchDelta < -ACCEL_BACK_DEADBAND_DEG) {
+                pitchTrimEngaged = true;
+            }
+        }
+
+        double desiredPitch = pitchTrimEngaged
+                ? computeSlowPitchTrimTarget(filteredPitchDeg, baselinePitchDeg)
+                : 0.0;
         boolean corrected = false;
         if (Math.abs(desiredPitch) > 0.01) {
             pitchTrimDeg += clampDouble(desiredPitch - pitchTrimDeg, -ACCEL_PITCH_SLEW_DEG, ACCEL_PITCH_SLEW_DEG);
             pitchTrimDeg = clampDouble(pitchTrimDeg, ACCEL_PITCH_TRIM_MIN_DEG, ACCEL_PITCH_TRIM_MAX_DEG);
             corrected = true;
         } else {
-            pitchTrimDeg *= 0.78;
+            double decayed = pitchTrimDeg * 0.90;
+            double delta = clampDouble(decayed - pitchTrimDeg, -ACCEL_PITCH_DECAY_MAX_DEG, ACCEL_PITCH_DECAY_MAX_DEG);
+            pitchTrimDeg += delta;
             if (Math.abs(pitchTrimDeg) < 0.1) pitchTrimDeg = 0.0;
         }
         lastPitchTrimDeg = pitchTrimDeg;
@@ -871,10 +929,14 @@ public final class ImprovedGaitWalker implements WalkSession {
     }
 
     private int[] applyGazeToStaticFrame(int[] staticFrame) {
+        double targetPan = gazePanOffsetDeg;
+        double targetTilt = gazeTiltOffsetDeg;
+        effGazePanDeg += clampDouble(targetPan - effGazePanDeg, -GAZE_SLEW_DEG_PER_FRAME, GAZE_SLEW_DEG_PER_FRAME);
+        effGazeTiltDeg += clampDouble(targetTilt - effGazeTiltDeg, -GAZE_SLEW_DEG_PER_FRAME, GAZE_SLEW_DEG_PER_FRAME);
         int[] out = staticFrame.clone();
-        if (gazePanOffsetDeg != 0.0 || gazeTiltOffsetDeg != 0.0) {
-            int p = (int) Math.round(out[18] + gazePanOffsetDeg);
-            int t = (int) Math.round(out[19] + gazeTiltOffsetDeg);
+        if (effGazePanDeg != 0.0 || effGazeTiltDeg != 0.0) {
+            int p = (int) Math.round(out[18] + effGazePanDeg);
+            int t = (int) Math.round(out[19] + effGazeTiltDeg);
             out[18] = p < lo[18] ? lo[18] : (p > hi[18] ? hi[18] : p);
             out[19] = t < lo[19] ? lo[19] : (t > hi[19] ? hi[19] : t);
         }
@@ -1239,8 +1301,13 @@ public final class ImprovedGaitWalker implements WalkSession {
         long n = next + dur;
         long now = nowMs();
         if (n < now) n = now;
-        long floor = sendStartMs + MIN_PERIOD_MS;
+        long floor = sendStartMs + Math.max(MIN_PERIOD_MS, dur - 2);
         return n < floor ? floor : n;
+    }
+
+    private static int moveDurationMs(int periodMs, int carryMs) {
+        int overlapMs = Math.max(MOVE_OVERLAP_MIN_MS, Math.round(periodMs * (MOVE_OVERLAP - 1.0f)));
+        return periodMs + overlapMs + carryMs;
     }
 
     private int[] clampPose(int[] p) {
@@ -1263,9 +1330,27 @@ public final class ImprovedGaitWalker implements WalkSession {
         return m;
     }
 
+    private static int fastFramePeriodMs(int stepIdx, float speed) {
+        int base = FAST_FRAME_MS[((stepIdx % SAMPLES_PER_CYCLE) + SAMPLES_PER_CYCLE) % SAMPLES_PER_CYCLE];
+        if (speed <= 1.01f) return base;
+        double scale = (double) fastStepPeriodMs(speed) / FAST_PERIOD_MS;
+        int v = (int) Math.round(base * scale);
+        if (v < MIN_PERIOD_MS) return MIN_PERIOD_MS;
+        return v;
+    }
+
+    private static int slowFramePeriodMs(int stepIdx, float speed) {
+        int base = SLOW_FRAME_MS[((stepIdx % SAMPLES_PER_CYCLE) + SAMPLES_PER_CYCLE) % SAMPLES_PER_CYCLE];
+        if (speed <= 1.01f) return base;
+        double scale = (double) slowStepPeriodMs(speed) / SLOW_PERIOD_MS;
+        int v = (int) Math.round(base * scale);
+        if (v < 130) return 130;
+        return v;
+    }
+
     private static int fastStepPeriodMs(float speed) {
-        // 1.0x = 105 ms/frame (1,260 ms full L+R cycle = 630 ms/step).
-        // Floor at 95 ms keeps peak servo speed safely <= ~225 deg/s even at 2.0x slider.
+        // 1.0x = 105 ms avg (1,260 ms full L+R cycle = 630 ms/step).
+        // Floor at 95 ms keeps peak servo speed safely controlled even at 2.0x slider.
         if (speed <= 1.01f) return FAST_PERIOD_MS;
         double p = FAST_PERIOD_MS / (1.0 + (speed - 1.0) * 0.11);
         int v = (int) Math.round(p);

@@ -6452,6 +6452,475 @@ html[data-theme="light"] .top-prefs-divider {
   background: rgba(245, 158, 11, 0.24);
 }
 
+/* ---------------- Choreograph Tab (Interactive Servo Layout & Runtime Mute) ---------------- */
+.choreo-hero-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 14px;
+}
+.choreo-subtitle {
+  max-width: 68ch;
+  margin-bottom: 0;
+}
+.choreo-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.choreo-reenable-btn {
+  background: linear-gradient(135deg, #2563eb, #4f46e5);
+  border-color: rgba(129, 140, 248, 0.5);
+  color: #ffffff;
+}
+.choreo-reenable-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+.choreo-summary-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-top: 16px;
+}
+.choreo-stat {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 8px 14px;
+  border-radius: 12px;
+  background: rgba(15, 23, 42, 0.52);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+}
+.choreo-stat-lbl {
+  font-size: 12px;
+  color: rgba(203, 213, 225, 0.78);
+}
+.choreo-stat-val {
+  font-size: 15px;
+  font-weight: 700;
+  color: #e2e8f0;
+}
+.choreo-stat-val.is-muted {
+  color: #fca5a5;
+}
+.choreo-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 7px 12px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  border: 1px solid transparent;
+}
+.choreo-pill.is-atomic {
+  background: rgba(16, 185, 129, 0.14);
+  border-color: rgba(16, 185, 129, 0.38);
+  color: #6ee7b7;
+}
+.choreo-pill.is-fallback {
+  background: rgba(245, 158, 11, 0.16);
+  border-color: rgba(245, 158, 11, 0.46);
+  color: #fcd34d;
+}
+.choreo-muted-list {
+  margin-top: 12px;
+  font-size: 12.5px;
+  color: rgba(226, 232, 240, 0.85);
+}
+.choreo-status-msg {
+  min-height: 18px;
+  margin-top: 6px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: rgba(148, 163, 184, 0.9);
+}
+.choreo-status-msg.is-ok { color: #6ee7b7; }
+.choreo-status-msg.is-muted { color: #fca5a5; }
+.choreo-status-msg.is-warn { color: #fcd34d; }
+.choreo-status-msg.is-info { color: #93c5fd; }
+
+.choreo-layout {
+  display: grid;
+  grid-template-columns: minmax(290px, 370px) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+@media (max-width: 860px) {
+  .choreo-layout {
+    grid-template-columns: 1fr;
+  }
+}
+
+.choreo-diagram-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+.choreo-legend {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 12px;
+  font-size: 12px;
+  color: rgba(203, 213, 225, 0.85);
+}
+.choreo-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.choreo-dot {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+}
+.choreo-dot.is-active { background: #38bdf8; box-shadow: 0 0 8px rgba(56, 189, 248, 0.55); }
+.choreo-dot.is-muted { background: #ef4444; box-shadow: 0 0 8px rgba(239, 68, 68, 0.6); }
+.choreo-dot.is-saved-off { background: #64748b; }
+
+.choreo-svg-wrap {
+  width: 100%;
+  max-width: 340px;
+}
+.choreo-body-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+  user-select: none;
+}
+.choreo-side-lbl {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  fill: rgba(148, 163, 184, 0.85);
+}
+.choreo-extra-lbl {
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  fill: rgba(148, 163, 184, 0.72);
+}
+.choreo-part {
+  fill: rgba(30, 41, 59, 0.72);
+  stroke: rgba(148, 163, 184, 0.34);
+  stroke-width: 1.5;
+}
+.choreo-visor {
+  fill: rgba(15, 23, 42, 0.75);
+  stroke: rgba(96, 165, 250, 0.42);
+  stroke-width: 1;
+}
+.choreo-chest-ring {
+  fill: rgba(56, 189, 248, 0.08);
+  stroke: rgba(56, 189, 248, 0.38);
+  stroke-width: 1.5;
+}
+.choreo-bone {
+  stroke: rgba(148, 163, 184, 0.45);
+  stroke-width: 5;
+  stroke-linecap: round;
+}
+
+.choreo-node {
+  cursor: pointer;
+  outline: none;
+  transition: transform 0.14s ease, opacity 0.14s ease;
+}
+.choreo-node-halo {
+  fill: transparent;
+  stroke: transparent;
+  stroke-width: 2;
+  transition: stroke 0.14s ease, fill 0.14s ease;
+}
+.choreo-node.is-active .choreo-node-bg {
+  fill: rgba(14, 116, 144, 0.92);
+  stroke: #7dd3fc;
+  stroke-width: 1.8;
+}
+.choreo-node.is-muted .choreo-node-bg {
+  fill: rgba(153, 27, 27, 0.92);
+  stroke: #fca5a5;
+  stroke-width: 2;
+}
+.choreo-node.is-muted .choreo-node-halo {
+  stroke: rgba(248, 113, 113, 0.45);
+}
+.choreo-node.is-saved-off .choreo-node-bg {
+  fill: rgba(51, 65, 85, 0.78);
+  stroke: rgba(148, 163, 184, 0.45);
+  stroke-width: 1.4;
+  stroke-dasharray: 3 2;
+}
+.choreo-node.is-busy {
+  opacity: 0.55;
+  cursor: wait;
+}
+.choreo-node.is-hover .choreo-node-halo,
+.choreo-node:focus-visible .choreo-node-halo {
+  stroke: #f8fafc;
+  fill: rgba(255, 255, 255, 0.12);
+}
+.choreo-node-id {
+  font-size: 11px;
+  font-weight: 700;
+  fill: #f8fafc;
+  pointer-events: none;
+}
+.choreo-node.is-saved-off .choreo-node-id {
+  fill: #cbd5e1;
+}
+.choreo-node-slash {
+  stroke: rgba(254, 202, 202, 0.86);
+  stroke-width: 2;
+  stroke-linecap: round;
+  pointer-events: none;
+}
+
+.choreo-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.choreo-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+.choreo-group-title {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: #e2e8f0;
+}
+.choreo-group-count {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.16);
+  color: rgba(203, 213, 225, 0.9);
+}
+.choreo-card-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(136px, 1fr));
+  gap: 8px;
+}
+.choreo-servo-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+  padding: 10px 11px;
+  min-height: 76px;
+  border-radius: 14px;
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  background: rgba(15, 23, 42, 0.56);
+  color: #e2e8f0;
+  text-align: left;
+  cursor: pointer;
+  transition: transform 0.12s ease, border-color 0.14s ease, background 0.14s ease, box-shadow 0.14s ease;
+}
+.choreo-servo-card:hover,
+.choreo-servo-card.is-hover {
+  transform: translateY(-1px);
+  border-color: rgba(125, 211, 252, 0.65);
+  box-shadow: 0 6px 16px rgba(2, 6, 23, 0.28);
+}
+.choreo-servo-card.is-muted {
+  background: rgba(127, 29, 29, 0.26);
+  border-color: rgba(248, 113, 113, 0.58);
+}
+.choreo-servo-card.is-saved-off {
+  opacity: 0.68;
+  border-style: dashed;
+}
+.choreo-servo-card.is-busy {
+  opacity: 0.55;
+  cursor: wait;
+}
+.choreo-card-top {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+}
+.choreo-card-id {
+  font-size: 13px;
+  font-weight: 800;
+  color: #f8fafc;
+}
+.choreo-card-torque {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 999px;
+  letter-spacing: 0.02em;
+}
+.choreo-card-torque.is-8kg {
+  background: rgba(56, 189, 248, 0.16);
+  color: #7dd3fc;
+}
+.choreo-card-torque.is-20kg {
+  background: rgba(167, 139, 250, 0.18);
+  color: #c4b5fd;
+}
+.choreo-card-torque.is-extra {
+  background: rgba(148, 163, 184, 0.18);
+  color: #cbd5e1;
+}
+.choreo-card-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.25;
+  color: #e2e8f0;
+}
+.choreo-card-state {
+  margin-top: auto;
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 999px;
+}
+.choreo-card-state.is-active {
+  background: rgba(16, 185, 129, 0.16);
+  color: #6ee7b7;
+}
+.choreo-card-state.is-muted {
+  background: rgba(239, 68, 68, 0.24);
+  color: #fecaca;
+}
+.choreo-card-state.is-saved-off {
+  background: rgba(100, 116, 139, 0.26);
+  color: #cbd5e1;
+}
+.choreo-note-title {
+  font-size: 13px;
+  font-weight: 700;
+  margin-bottom: 4px;
+  color: #e2e8f0;
+}
+.choreo-note-body {
+  margin: 0;
+  line-height: 1.5;
+}
+
+/* Light Mode overrides (Amber / Sunlight Liquid Glass) */
+html[data-theme="light"] .choreo-stat {
+  background: rgba(255, 255, 255, 0.78);
+  border-color: rgba(245, 158, 11, 0.34);
+}
+html[data-theme="light"] .choreo-stat-lbl { color: #9a3412; }
+html[data-theme="light"] .choreo-stat-val { color: #451a03; }
+html[data-theme="light"] .choreo-stat-val.is-muted { color: #b91c1c; }
+html[data-theme="light"] .choreo-pill.is-atomic {
+  background: rgba(16, 185, 129, 0.12);
+  border-color: rgba(5, 150, 105, 0.36);
+  color: #065f46;
+}
+html[data-theme="light"] .choreo-pill.is-fallback {
+  background: rgba(245, 158, 11, 0.18);
+  border-color: rgba(217, 119, 6, 0.45);
+  color: #92400e;
+}
+html[data-theme="light"] .choreo-muted-list { color: #7c2d12; }
+html[data-theme="light"] .choreo-status-msg.is-ok { color: #047857; }
+html[data-theme="light"] .choreo-status-msg.is-muted { color: #b91c1c; }
+html[data-theme="light"] .choreo-status-msg.is-warn { color: #b45309; }
+html[data-theme="light"] .choreo-status-msg.is-info { color: #1d4ed8; }
+html[data-theme="light"] .choreo-legend { color: #7c2d12; }
+html[data-theme="light"] .choreo-side-lbl,
+html[data-theme="light"] .choreo-extra-lbl { fill: #9a3412; }
+html[data-theme="light"] .choreo-part {
+  fill: rgba(255, 247, 237, 0.88);
+  stroke: rgba(217, 119, 6, 0.36);
+}
+html[data-theme="light"] .choreo-visor {
+  fill: rgba(254, 243, 199, 0.85);
+  stroke: rgba(245, 158, 11, 0.5);
+}
+html[data-theme="light"] .choreo-chest-ring {
+  fill: rgba(245, 158, 11, 0.14);
+  stroke: rgba(234, 88, 12, 0.4);
+}
+html[data-theme="light"] .choreo-bone { stroke: rgba(217, 119, 6, 0.34); }
+html[data-theme="light"] .choreo-node.is-active .choreo-node-bg {
+  fill: #0ea5e9;
+  stroke: #ffffff;
+}
+html[data-theme="light"] .choreo-node.is-muted .choreo-node-bg {
+  fill: #dc2626;
+  stroke: #fee2e2;
+}
+html[data-theme="light"] .choreo-node.is-saved-off .choreo-node-bg {
+  fill: #cbd5e1;
+  stroke: #64748b;
+}
+html[data-theme="light"] .choreo-node.is-saved-off .choreo-node-id { fill: #334155; }
+html[data-theme="light"] .choreo-node.is-hover .choreo-node-halo,
+html[data-theme="light"] .choreo-node:focus-visible .choreo-node-halo {
+  stroke: #9a3412;
+  fill: rgba(251, 191, 36, 0.18);
+}
+html[data-theme="light"] .choreo-group-title,
+html[data-theme="light"] .choreo-note-title { color: #451a03; }
+html[data-theme="light"] .choreo-group-count {
+  background: rgba(245, 158, 11, 0.18);
+  color: #9a3412;
+}
+html[data-theme="light"] .choreo-servo-card {
+  background: rgba(255, 255, 255, 0.84);
+  border-color: rgba(245, 158, 11, 0.3);
+  color: #451a03;
+}
+html[data-theme="light"] .choreo-servo-card:hover,
+html[data-theme="light"] .choreo-servo-card.is-hover {
+  border-color: rgba(234, 88, 12, 0.58);
+  box-shadow: 0 6px 16px rgba(180, 83, 9, 0.14);
+}
+html[data-theme="light"] .choreo-servo-card.is-muted {
+  background: rgba(254, 226, 226, 0.82);
+  border-color: rgba(220, 38, 38, 0.55);
+}
+html[data-theme="light"] .choreo-card-id,
+html[data-theme="light"] .choreo-card-name { color: #451a03; }
+html[data-theme="light"] .choreo-card-torque.is-8kg {
+  background: rgba(14, 165, 233, 0.14);
+  color: #0369a1;
+}
+html[data-theme="light"] .choreo-card-torque.is-20kg {
+  background: rgba(139, 92, 246, 0.14);
+  color: #6d28d9;
+}
+html[data-theme="light"] .choreo-card-torque.is-extra {
+  background: rgba(148, 163, 184, 0.22);
+  color: #475569;
+}
+html[data-theme="light"] .choreo-card-state.is-active {
+  background: rgba(16, 185, 129, 0.14);
+  color: #047857;
+}
+html[data-theme="light"] .choreo-card-state.is-muted {
+  background: rgba(220, 38, 38, 0.16);
+  color: #991b1b;
+}
+html[data-theme="light"] .choreo-card-state.is-saved-off {
+  background: rgba(148, 163, 184, 0.24);
+  color: #475569;
+}
+html[data-theme="light"] .choreo-reenable-btn {
+  background: linear-gradient(135deg, #f59e0b, #ea580c);
+  border-color: rgba(234, 88, 12, 0.45);
+  color: #ffffff;
+}
+
+
 
 
 

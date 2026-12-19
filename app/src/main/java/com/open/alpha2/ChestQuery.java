@@ -818,6 +818,37 @@ public final class ChestQuery {
     }
 
     /**
+     * Immediately sends a fire-and-forget cmd 6 (0x06) torque-cut frame to one servo (even a leg
+     * servo or a faulty servo that never ACKs). Used when muting a servo for the current runtime.
+     */
+    public boolean slackenOneNoWait(int id) {
+        if (id < 1 || id > com.ubtechinc.alpha.hardware.ServoEnableMask.COUNT) return false;
+        if (!chestReady()) return false;
+        if (!com.ubtechinc.alpha.hardware.ServoEnableMask.isEnabled(id)) return false;
+        try {
+            int sum = (8 + 6 + id) & 0xFF;
+            byte[] frame = new byte[]{(byte) 0xF8, (byte) 0x8F, 0x08, 0x00, 0x00,
+                    0x06, (byte) id, (byte) sum, (byte) 0xED};
+            boolean ok = HardwareDirectManager.get(appContext).chest().sendRaw(frame);
+            if (ok) {
+                absAngleDrainUntilMs = Math.max(absAngleDrainUntilMs,
+                        android.os.SystemClock.elapsedRealtime() + 300);
+            }
+            return ok;
+        } catch (Exception e) {
+            Log.w(TAG, "slackenOneNoWait failed id=" + id, e);
+            return false;
+        }
+    }
+
+    /** Drains unsolicited cmd 6 replies for {@code durationMs} after Choreograph torque cuts. */
+    public void drainAbsAngleReplies(long durationMs) {
+        if (durationMs <= 0L) return;
+        absAngleDrainUntilMs = Math.max(absAngleDrainUntilMs,
+                android.os.SystemClock.elapsedRealtime() + durationMs);
+    }
+
+    /**
      * Full power-cut / loosen ALL enabled servos (1..COUNT, including ALL leg servos 7-16).
      * Unlike {@link #relaxAllNoWait}, this intentionally does NOT skip legs — every enabled
      * servo receives cmd 6 (0x06) to cut motor torque immediately while keeping Android & WiFi alive.

@@ -80,24 +80,41 @@ public final class DirectChestController {
         return Math.min(MAX_IDLE_SETTLE_REPORT_MS, remMs);
     }
 
+    /**
+     * Global Authority #1 mutex serializing ALL servo mask checks, UART TX writes, and
+     * Choreograph runtime mute torque-cuts so no in-flight cmd 3/5/52 can ever land after a mute.
+     */
+    private static final Object SERVO_TX_LOCK = new Object();
+    private static volatile long sLastMaskBlockWarnMs = 0L;
+
+    private static void warnBlocked(String msg) {
+        long now = System.currentTimeMillis();
+        if (now - sLastMaskBlockWarnMs >= 5_000L) {
+            sLastMaskBlockWarnMs = now;
+            android.util.Log.w("DirectChest", "BLOCKED by Choreograph/ServoEnableMask: " + msg);
+        }
+    }
+
     /** 單舵機：用本 package 的 DeveloperPacketData 打包，保持與原廠完全一致 */
     public boolean setSingleServo(byte id, int angle, short time) {
         if (id < 1 || id > 22) return false;
         if (MotionLock.refusesTx()) return false; // 低電量運動鎖
-        // 舵機已關：不發 TX（見 ServoEnableMask）。
-        if (!ServoEnableMask.isEnabled(id)) return false;
         // 角度單位與 servo/one 一致（0-255；MCP schema 與 spec 上限）：不鉗位直接
         // 截 byte 會 wrap 猛扯。time 照舊下限 20，上限跟 spec 32767。
         angle = clampAngle(angle);
         time = clampTime(time);
-        claimExternalMotion((long) time + EXTERNAL_MOTION_SETTLE_MS);
-        sLastIdleMoveEndNs = 0L;
-        DeveloperPacketData p = new DeveloperPacketData(5);
-        p.putByte(id);
-        p.putByte((byte) ((angle >> 8) & 0xFF));
-        p.putByte((byte) (angle & 0xFF));
-        p.putShort_(time);
-        return port.send(RobotWire.CHES_CMD_MOTORANGLE, p.getBuffer());
+        synchronized (SERVO_TX_LOCK) {
+            // 舵機已關：不發 TX（見 ServoEnableMask）。
+            if (!ServoEnableMask.isEnabled(id)) return false;
+            claimExternalMotion((long) time + EXTERNAL_MOTION_SETTLE_MS);
+            sLastIdleMoveEndNs = 0L;
+            DeveloperPacketData p = new DeveloperPacketData(5);
+            p.putByte(id);
+            p.putByte((byte) ((angle >> 8) & 0xFF));
+            p.putByte((byte) (angle & 0xFF));
+            p.putShort_(time);
+            return port.send(RobotWire.CHES_CMD_MOTORANGLE, p.getBuffer());
+        }
     }
 
     /**
@@ -147,36 +164,245 @@ public final class DirectChestController {
         }
     }
 
+    private static volatile long sLastCmd5FallbackWarnMs = 0L;
+
+    private boolean sendSingleServoNoClaim(byte id, int angle, short time) {
+        if (id < 1 || id > 22) return false;
+        if (MotionLock.refusesTx()) return false;
+        if (!ServoEnableMask.isEnabled(id)) return false;
+        angle = clampAngle(angle);
+        time = clampTime(time);
+        DeveloperPacketData p = new DeveloperPacketData(5);
+        p.putByte(id);
+        p.putByte((byte) ((angle >> 8) & 0xFF));
+        p.putByte((byte) (angle & 0xFF));
+        p.putShort_(time);
+        return port.send(RobotWire.CHES_CMD_MOTORANGLE, p.getBuffer());
+    }
+
     private boolean sendAllServos(int[] angles, short time, byte cmd) {
         if (angles == null || (angles.length != 20 && angles.length != 22)) return false;
         if (MotionLock.refusesTx()) return false; // 低電量運動鎖
         time = clampTime(time);
-        if (!ServoEnableMask.allCoreEnabled()) {
-            // 1-20 有舵機關了：cmd3/52 全幀會連關了那個一起寫，所以改為逐粒 cmd05，
-            // 只發已啟用的軸（與 time；幀之間有串口序列，動作略有先後）。
-            boolean any = false, ok = true;
-            for (int i = 0; i < angles.length; i++) {
-                int id = i + 1;
-                if (!ServoEnableMask.isEnabled(id)) continue;
-                any = true;
-                ok &= setSingleServo((byte) id, angles[i], time);
+        synchronized (SERVO_TX_LOCK) {
+            if (!ServoEnableMask.allCoreEnabled()) {
+                // 1-20 有舵機關了：cmd3/52 全幀會連關了那個一起寫，所以改為逐粒 cmd05，
+                // 只發已啟用的軸（與 time；幀之間有串口序列，動作略有先後）。
+                long now = System.currentTimeMillis();
+                if (now - sLastCmd5FallbackWarnMs >= 5_000L) {
+                    sLastCmd5FallbackWarnMs = now;
+                    android.util.Log.w("DirectChest", "ServoEnableMask disabled core servo(s) — falling back from atomic cmd3 to sequential cmd5 (causes staggered walk frames)");
+                }
+                boolean any = false, ok = true;
+                for (int i = 0; i < angles.length; i++) {
+                    int id = i + 1;
+                    if (!ServoEnableMask.isEnabled(id)) continue;
+                    any = true;
+                    ok &= sendSingleServoNoClaim((byte) id, angles[i], time);
+                }
+                return any && ok;
             }
-            return any && ok;
+            int[] first20 = angles.length == 20 ? angles : java.util.Arrays.copyOf(angles, 20);
+            DeveloperPacketData p = new DeveloperPacketData(22);
+            for (int a : first20) {
+                p.putByte((byte) clampByte(a));
+            }
+            p.putShort_(time);
+            boolean ok = port.send(cmd, p.getBuffer());
+            if (angles.length == 22) {
+                // 21/22 各自按啟用狀態發；關了就跳過（不當失敗）。
+                boolean ok21 = !ServoEnableMask.isEnabled(21) || sendSingleServoNoClaim((byte) 21, angles[20], time);
+                boolean ok22 = !ServoEnableMask.isEnabled(22) || sendSingleServoNoClaim((byte) 22, angles[21], time);
+                return ok && ok21 && ok22;
+            }
+            return ok;
         }
-        int[] first20 = angles.length == 20 ? angles : java.util.Arrays.copyOf(angles, 20);
-        DeveloperPacketData p = new DeveloperPacketData(22);
-        for (int a : first20) {
-            p.putByte((byte) clampByte(a));
+    }
+
+    /**
+     * Atomically disables {@code id} for this runtime FIRST (under {@link #SERVO_TX_LOCK}), then
+     * immediately sends a raw cmd 6 torque-cut frame. Guarantees no in-flight cmd 3/5/52 can ever
+     * land after the torque-cut.
+     */
+    public boolean muteServoAndCutTorque(int id) {
+        if (id < 1 || id > ServoEnableMask.COUNT) return false;
+        synchronized (SERVO_TX_LOCK) {
+            ServoEnableMask.setRuntimeDisabled(id, true);
+            return sendRawTorqueCutLocked(id);
         }
-        p.putShort_(time);
-        boolean ok = port.send(cmd, p.getBuffer());
-        if (angles.length == 22) {
-            // 21/22 各自按啟用狀態發；關了就跳過（不當失敗）。
-            boolean ok21 = !ServoEnableMask.isEnabled(21) || setSingleServo((byte) 21, angles[20], time);
-            boolean ok22 = !ServoEnableMask.isEnabled(22) || setSingleServo((byte) 22, angles[21], time);
-            return ok && ok21 && ok22;
+    }
+
+    /** Sends a follow-up raw cmd 6 torque-cut frame ONLY while {@code id} is runtime-disabled. */
+    public boolean cutTorqueIfRuntimeDisabled(int id) {
+        if (id < 1 || id > ServoEnableMask.COUNT) return false;
+        synchronized (SERVO_TX_LOCK) {
+            if (!ServoEnableMask.isRuntimeDisabled(id)) return false;
+            return sendRawTorqueCutLocked(id);
         }
-        return ok;
+    }
+
+    private boolean sendRawTorqueCutLocked(int id) {
+        if (!port.isAvailable()) return false;
+        int sum = (8 + 6 + id) & 0xFF;
+        byte[] frame = new byte[]{(byte) 0xF8, (byte) 0x8F, 0x08, 0x00, 0x00,
+                0x06, (byte) id, (byte) sum, (byte) 0xED};
+        return port.sendRaw(frame);
+    }
+
+    /**
+     * After chest-level wake/handshake commands (START 0x01, charge-play query 0x35[2],
+     * power-save exit 0x40[0,0], or motor power on 0x19[1]), immediately re-cut torque on every
+     * Choreograph-muted servo in case the chest MCU firmware attempts to re-energize servos.
+     */
+    private void reCutRuntimeDisabledServos(boolean scheduleFollowUp) {
+        int rt = ServoEnableMask.getRuntimeDisabledMask();
+        if (rt == 0) return;
+        synchronized (SERVO_TX_LOCK) {
+            int maskNow = ServoEnableMask.getRuntimeDisabledMask();
+            for (int id = 1; id <= ServoEnableMask.COUNT; id++) {
+                if ((maskNow & (1 << (id - 1))) != 0) {
+                    sendRawTorqueCutLocked(id);
+                }
+            }
+        }
+        if (scheduleFollowUp) {
+            Thread t = new Thread(new Runnable() {
+                @Override public void run() {
+                    try { Thread.sleep(350L); } catch (InterruptedException e) { Thread.currentThread().interrupt(); return; }
+                    if (ServoEnableMask.getRuntimeDisabledMask() == 0) return;
+                    synchronized (SERVO_TX_LOCK) {
+                        int maskLater = ServoEnableMask.getRuntimeDisabledMask();
+                        for (int id = 1; id <= ServoEnableMask.COUNT; id++) {
+                            if ((maskLater & (1 << (id - 1))) != 0) {
+                                sendRawTorqueCutLocked(id);
+                            }
+                        }
+                    }
+                }
+            }, "ChoreoReCut");
+            t.setDaemon(true);
+            t.start();
+        }
+    }
+
+    private static boolean isWakeOrHandshakeCmd(byte cmd, byte[] param, int off, int len) {
+        int c = cmd & 0xFF;
+        if (c == (RobotWire.CHEST_CMD_START & 0xFF)) return true; // 0x01
+        if (c == (RobotWire.CHEST_CMD_CHANGE_PLAY & 0xFF)) return len >= 1 && (param[off] & 0xFF) == 2; // 0x35 [2]
+        if (c == (RobotWire.CHEST_POWER_SAVE & 0xFF)) return len >= 1 && param[off] == 0; // 0x40 [0,0]
+        if (c == 0x19) return len >= 1 && param[off] != 0; // MOTOR_POWER ON
+        return false;
+    }
+
+    private static boolean isBlockedByServoMask(byte cmd, byte[] param, int off, int len) {
+        int c = cmd & 0xFF;
+        if (c == (RobotWire.CHEST_CMD_SENDMOTOR & 0xFF) || c == (RobotWire.CHEST_SET_ALL_ANGLE & 0xFF)) {
+            if (!ServoEnableMask.allCoreEnabled()) {
+                warnBlocked("bulk cmd=" + c);
+                return true;
+            }
+            return false;
+        }
+        if (c == (RobotWire.CHEST_CMD_MODIFY_SERVO_ID & 0xFF)) {
+            if (len < 2) {
+                if (!ServoEnableMask.allEnabled()) {
+                    warnBlocked("modifyId short payload");
+                    return true;
+                }
+                return false;
+            }
+            int oldId = param[off] & 0xFF;
+            int newId = param[off + 1] & 0xFF;
+            if (!ServoEnableMask.isEnabled(oldId) || !ServoEnableMask.isEnabled(newId)) {
+                warnBlocked("modifyId " + oldId + "->" + newId);
+                return true;
+            }
+            return false;
+        }
+        // Single-servo commands (5 move, 6 abs/relax, 12 trim, 13 read, 14 ver, 16/17 fw, 23 back, 33 hw)
+        if (c == (RobotWire.CHES_CMD_MOTORANGLE & 0xFF)
+                || c == 6
+                || c == (RobotWire.CHEST_CMD_WRITE_TRIM & 0xFF)
+                || c == (RobotWire.CHEST_CMD_READ_SERVO & 0xFF)
+                || c == (RobotWire.CHEST_CMD_READ_MOTOR_VERSION & 0xFF)
+                || c == (RobotWire.CHEST_CMD_UPGRADE_MOTOR_START & 0xFF)
+                || c == (RobotWire.CHEST_CMD_UPGRADE_MOTOR_PAGE & 0xFF)
+                || c == 23
+                || c == (RobotWire.CHEST_CMD_READ_MOTOR_HARDWARE & 0xFF)) {
+            if (len < 1) {
+                if (!ServoEnableMask.allEnabled()) {
+                    warnBlocked("cmd=" + c + " missing id");
+                    return true;
+                }
+                return false;
+            }
+            int id = param[off] & 0xFF;
+            if (id < 1 || id > ServoEnableMask.COUNT) {
+                // Broadcast / unknown target (e.g. cmd 6 id=0x00/0xFE/0xFF)
+                if (!ServoEnableMask.allEnabled()) {
+                    warnBlocked("cmd=" + c + " broadcast id=" + id);
+                    return true;
+                }
+                return false;
+            }
+            if (!ServoEnableMask.isEnabled(id)) {
+                warnBlocked("cmd=" + c + " id=" + id);
+                return true;
+            }
+            return false;
+        }
+        return false;
+    }
+
+    private static boolean isRawFrameBlockedByServoMask(byte[] rawFrame, boolean[] outHasWake) {
+        int n = rawFrame.length;
+        int i = 0;
+        while (i + 1 < n) {
+            if ((rawFrame[i] & 0xFF) == 0xF8 && (rawFrame[i + 1] & 0xFF) == 0x8F) {
+                if (i + 4 >= n) break;
+                int len = rawFrame[i + 2] & 0xFF;
+                int src = rawFrame[i + 3] & 0xFF;
+                int dst = rawFrame[i + 4] & 0xFF;
+                // Long form: F8 8F LEN SRC DST CMD PARAM... SUM ED (total = len + 1)
+                if ((dst == 0 && (src == 0x05 || src == 0x00)) || src == 0x01) {
+                    int total = len + 1;
+                    if (total >= 8 && i + total <= n && (rawFrame[i + total - 1] & 0xFF) == 0xED) {
+                        byte cmd = rawFrame[i + 5];
+                        int plen = Math.max(0, total - 8);
+                        if (isBlockedByServoMask(cmd, rawFrame, i + 6, plen)) return true;
+                        if (outHasWake != null && isWakeOrHandshakeCmd(cmd, rawFrame, i + 6, plen)) {
+                            outHasWake[0] = true;
+                        }
+                        i += total;
+                        continue;
+                    }
+                    // Fallback: truncated long-form header starting with F8 8F LEN SRC DST CMD
+                    if (i + 5 < n) {
+                        byte cmd = rawFrame[i + 5];
+                        int plen = Math.max(0, n - (i + 6));
+                        if (isBlockedByServoMask(cmd, rawFrame, i + 6, plen)) return true;
+                        if (outHasWake != null && isWakeOrHandshakeCmd(cmd, rawFrame, i + 6, plen)) {
+                            outHasWake[0] = true;
+                        }
+                    }
+                } else {
+                    // Short form: F8 8F LEN CMD PARAM... SUM ED (total = len + 5)
+                    int total = 2 + 1 + len + 1 + 1;
+                    if (len >= 1 && len <= 250 && i + total <= n && (rawFrame[i + total - 1] & 0xFF) == 0xED) {
+                        byte cmd = rawFrame[i + 3];
+                        int plen = Math.max(0, len - 1);
+                        if (isBlockedByServoMask(cmd, rawFrame, i + 4, plen)) return true;
+                        if (outHasWake != null && isWakeOrHandshakeCmd(cmd, rawFrame, i + 4, plen)) {
+                            outHasWake[0] = true;
+                        }
+                        i += total;
+                        continue;
+                    }
+                }
+            }
+            i++;
+        }
+        return false;
     }
 
     /** 官方開機 START（cmd 0x01，無 payload）：狀態查詢＋電源初始化。官方
@@ -184,13 +410,23 @@ public final class DirectChestController {
      *  狀態；實機只見 0x8D 單 byte 週期過熱 telemetry。V352 反組譯顯示 START handler 旗標成立時
      *  亦可能發 3 byte 0x8D [01][hi][lo]，意義未知，所以唔好假設 0x8D 一定同 START 無關）。 */
     public boolean sendStart() {
-        return port.send(RobotWire.CHEST_CMD_START, null);
+        boolean ok;
+        synchronized (SERVO_TX_LOCK) {
+            ok = port.send(RobotWire.CHEST_CMD_START, null);
+        }
+        if (ok) reCutRuntimeDisabledServos(true);
+        return ok;
     }
 
     /** 官方開機查「充電時播放」（cmd 0x35 [2]，官方 queryChargePlay() 原文）；
      *  MCU 側會順帶觸發 servo 掃描（模式 11）。 */
     public boolean queryChargePlay() {
-        return port.send(RobotWire.CHEST_CMD_CHANGE_PLAY, new byte[]{2});
+        boolean ok;
+        synchronized (SERVO_TX_LOCK) {
+            ok = port.send(RobotWire.CHEST_CMD_CHANGE_PLAY, new byte[]{2});
+        }
+        if (ok) reCutRuntimeDisabledServos(true);
+        return ok;
     }
 
     /** V352 firmware 聲納最小有效門檻（cm）：payload[1] 1..29 會被鉗到 30，只有 0 係關。 */
@@ -218,7 +454,12 @@ public final class DirectChestController {
      *  robotTakeARest()：2 byte，進入 [1,1]、離開 [0,0]（原廠兩 byte 永遠同值）。 */
     public boolean sendPowerSave(boolean on) {
         byte v = (byte) (on ? 1 : 0);
-        return port.send(RobotWire.CHEST_POWER_SAVE, new byte[]{v, v});
+        boolean ok;
+        synchronized (SERVO_TX_LOCK) {
+            ok = port.send(RobotWire.CHEST_POWER_SAVE, new byte[]{v, v});
+        }
+        if (ok && !on) reCutRuntimeDisabledServos(true);
+        return ok;
     }
 
     /** 設定「充電時播放」：cmd 0x35 [1]／[0]（原廠 ALPHA_SET_CHARGE_PLAY；離開省電時
@@ -229,14 +470,31 @@ public final class DirectChestController {
 
     /** 直接送一條胸板命令（LAP 幀，SRC=05 DST=00；power_off 試驗用）。 */
     public boolean send(byte cmd, byte[] param) {
-        return port.send(cmd, param);
+        int c = cmd & 0xFF;
+        int plen = param == null ? 0 : param.length;
+        if (MotionLock.refusesTx() && (c == (RobotWire.CHEST_CMD_SENDMOTOR & 0xFF)
+                || c == (RobotWire.CHES_CMD_MOTORANGLE & 0xFF)
+                || c == (RobotWire.CHEST_SET_ALL_ANGLE & 0xFF))) {
+            return false;
+        }
+        boolean ok;
+        synchronized (SERVO_TX_LOCK) {
+            if (isBlockedByServoMask(cmd, param, 0, plen)) return false;
+            ok = port.send(cmd, param);
+        }
+        if (ok && isWakeOrHandshakeCmd(cmd, param, 0, plen)) {
+            reCutRuntimeDisabledServos(true);
+        }
+        return ok;
     }
 
     /** 讀舵機角度 (cmd 13) - 回幀走 OnFrameListener 解析 */
     public boolean readServo(byte servoId) {
         if (servoId < 1 || servoId > 22) return false;
-        if (!ServoEnableMask.isEnabled(servoId)) return false;
-        return port.send(RobotWire.CHEST_CMD_READ_SERVO, new byte[]{servoId});
+        synchronized (SERVO_TX_LOCK) {
+            if (!ServoEnableMask.isEnabled(servoId)) return false;
+            return port.send(RobotWire.CHEST_CMD_READ_SERVO, new byte[]{servoId});
+        }
     }
 
     /**
@@ -248,11 +506,13 @@ public final class DirectChestController {
      */
     public boolean writeServoTrim(byte servoId, int trim) {
         if (servoId < 1 || servoId > 22) return false;
-        if (!ServoEnableMask.isEnabled(servoId)) return false;
         if (trim < -32768) trim = -32768;
         if (trim > 32767) trim = 32767;
         byte[] p = new byte[]{servoId, (byte) ((trim >> 8) & 0xFF), (byte) (trim & 0xFF)};
-        return port.send(RobotWire.CHEST_CMD_WRITE_TRIM, p);
+        synchronized (SERVO_TX_LOCK) {
+            if (!ServoEnableMask.isEnabled(servoId)) return false;
+            return port.send(RobotWire.CHEST_CMD_WRITE_TRIM, p);
+        }
     }
 
     /**
@@ -263,8 +523,10 @@ public final class DirectChestController {
     public boolean modifyServoId(byte oldId, byte newId) {
         if (oldId < 1 || oldId > 22) return false;
         if (newId < 1 || newId > 22) return false;
-        if (!ServoEnableMask.isEnabled(oldId) || !ServoEnableMask.isEnabled(newId)) return false;
-        return port.send(RobotWire.CHEST_CMD_MODIFY_SERVO_ID, new byte[]{oldId, newId});
+        synchronized (SERVO_TX_LOCK) {
+            if (!ServoEnableMask.isEnabled(oldId) || !ServoEnableMask.isEnabled(newId)) return false;
+            return port.send(RobotWire.CHEST_CMD_MODIFY_SERVO_ID, new byte[]{oldId, newId});
+        }
     }
 
     /**
@@ -274,8 +536,10 @@ public final class DirectChestController {
      */
     public boolean readMotorVersion(byte servoId) {
         if (servoId < 1 || servoId > 22) return false;
-        if (!ServoEnableMask.isEnabled(servoId)) return false;
-        return port.send(RobotWire.CHEST_CMD_READ_MOTOR_VERSION, new byte[]{servoId});
+        synchronized (SERVO_TX_LOCK) {
+            if (!ServoEnableMask.isEnabled(servoId)) return false;
+            return port.send(RobotWire.CHEST_CMD_READ_MOTOR_VERSION, new byte[]{servoId});
+        }
     }
 
     /**
@@ -285,8 +549,10 @@ public final class DirectChestController {
      */
     public boolean readMotorHardware(byte servoId) {
         if (servoId < 1 || servoId > 22) return false;
-        if (!ServoEnableMask.isEnabled(servoId)) return false;
-        return port.send(RobotWire.CHEST_CMD_READ_MOTOR_HARDWARE, new byte[]{servoId});
+        synchronized (SERVO_TX_LOCK) {
+            if (!ServoEnableMask.isEnabled(servoId)) return false;
+            return port.send(RobotWire.CHEST_CMD_READ_MOTOR_HARDWARE, new byte[]{servoId});
+        }
     }
 
     /**
@@ -297,7 +563,6 @@ public final class DirectChestController {
      */
     public boolean startMotorUpdate(byte servoId, int fileLen) {
         if (servoId < 1 || servoId > 22) return false;
-        if (!ServoEnableMask.isEnabled(servoId)) return false;
         if (fileLen <= 0) return false;
         byte[] p = new byte[5];
         p[0] = servoId;
@@ -305,7 +570,10 @@ public final class DirectChestController {
         p[2] = (byte) ((fileLen >> 16) & 0xFF);
         p[3] = (byte) ((fileLen >> 8) & 0xFF);
         p[4] = (byte) (fileLen & 0xFF);
-        return port.send(RobotWire.CHEST_CMD_UPGRADE_MOTOR_START, p);
+        synchronized (SERVO_TX_LOCK) {
+            if (!ServoEnableMask.isEnabled(servoId)) return false;
+            return port.send(RobotWire.CHEST_CMD_UPGRADE_MOTOR_START, p);
+        }
     }
 
     /**
@@ -316,7 +584,6 @@ public final class DirectChestController {
      */
     public boolean updateMotorPage(byte servoId, int seq, byte[] data64) {
         if (servoId < 1 || servoId > 22) return false;
-        if (!ServoEnableMask.isEnabled(servoId)) return false;
         if (data64 == null || data64.length > 64 || seq < 0 || seq > 0xFFFF) return false;
         byte[] p = new byte[68];
         p[0] = servoId;
@@ -324,7 +591,10 @@ public final class DirectChestController {
         p[2] = (byte) ((seq >> 8) & 0xFF);
         p[3] = (byte) (seq & 0xFF);
         System.arraycopy(data64, 0, p, 4, data64.length);
-        return port.send(RobotWire.CHEST_CMD_UPGRADE_MOTOR_PAGE, p);
+        synchronized (SERVO_TX_LOCK) {
+            if (!ServoEnableMask.isEnabled(servoId)) return false;
+            return port.send(RobotWire.CHEST_CMD_UPGRADE_MOTOR_PAGE, p);
+        }
     }
 
     /** 讀胸板固件版本 cmd 51 */
@@ -395,6 +665,15 @@ public final class DirectChestController {
                 return false;
             }
         }
-        return port.sendRaw(rawFrame);
+        boolean[] hasWake = new boolean[1];
+        boolean ok;
+        synchronized (SERVO_TX_LOCK) {
+            if (isRawFrameBlockedByServoMask(rawFrame, hasWake)) return false;
+            ok = port.sendRaw(rawFrame);
+        }
+        if (ok && hasWake[0]) {
+            reCutRuntimeDisabledServos(true);
+        }
+        return ok;
     }
 }

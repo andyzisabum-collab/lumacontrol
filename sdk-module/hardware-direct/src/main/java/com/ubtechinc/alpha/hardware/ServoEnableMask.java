@@ -23,24 +23,65 @@ public final class ServoEnableMask {
     /** 預設：1-20 開，21-22 關。 */
     public static final int DEFAULT_MASK = (1 << 20) - 1;
 
+    private static final Object MASK_LOCK = new Object();
     private static volatile int mask = DEFAULT_MASK;
+    /** Pure-RAM runtime-only disable mask (NEVER persisted; resets to 0 on power-off / restart). */
+    private static volatile int runtimeDisabledMask = 0;
 
     public static int getMask() {
         return mask;
     }
 
+    public static int getRuntimeDisabledMask() {
+        return runtimeDisabledMask;
+    }
+
+    public static int getEffectiveMask() {
+        return (mask & ~runtimeDisabledMask) & ALL;
+    }
+
     public static void setMask(int m) {
-        mask = m & ALL;
+        synchronized (MASK_LOCK) {
+            mask = m & ALL;
+        }
+    }
+
+    public static boolean isRuntimeDisabled(int id) {
+        if (id < 1 || id > COUNT) return false;
+        return (runtimeDisabledMask & (1 << (id - 1))) != 0;
+    }
+
+    public static void setRuntimeDisabled(int id, boolean disabled) {
+        if (id < 1 || id > COUNT) return;
+        int bit = 1 << (id - 1);
+        synchronized (MASK_LOCK) {
+            if (disabled) {
+                runtimeDisabledMask = (runtimeDisabledMask | bit) & ALL;
+            } else {
+                runtimeDisabledMask &= ~bit;
+            }
+        }
+    }
+
+    public static void clearRuntimeDisabled() {
+        synchronized (MASK_LOCK) {
+            runtimeDisabledMask = 0;
+        }
     }
 
     public static boolean isEnabled(int id) {
         if (id < 1 || id > COUNT) return false;
-        return (mask & (1 << (id - 1))) != 0;
+        return (getEffectiveMask() & (1 << (id - 1))) != 0;
     }
 
     /** 1-20 全部啟用？（true 時 cmd03 全幀與以前一模一樣。） */
     public static boolean allCoreEnabled() {
-        return (mask & DEFAULT_MASK) == DEFAULT_MASK;
+        return (getEffectiveMask() & DEFAULT_MASK) == DEFAULT_MASK;
+    }
+
+    /** 全部 1-22 啟用？（供 broadcast cmd6 等無特定 id 指令守門用。） */
+    public static boolean allEnabled() {
+        return getEffectiveMask() == ALL;
     }
 
     /** "1,2,3" 之類 CSV → mask；空字串＝全關。非法 id 拋 IllegalArgumentException。 */
