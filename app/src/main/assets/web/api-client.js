@@ -305,33 +305,48 @@ const Alpha2Api = (function() {
     return api('autonomy/follow/set', params);
   }
 
+  function autonomyKickNow(params) {
+    // Trigger an immediate kick action
+    return api('autonomy/kick_now', params);
+  }
+
+  function autonomyKickObjectsSet(params) {
+    // Enable or disable autonomous object kicking
+    return api('autonomy/kick_objects/set', params);
+  }
+
+  function autonomyLifeSet(params) {
+    // Configure autonomy life settings
+    return api('autonomy/life/set', params);
+  }
+
   function autonomyLivingIdleSet(params) {
-    // 開關「生命待命／意識律動」(閒置時自然環顧、即時追臉、呼吸與重心律動)
+    // Enable or disable living idle behavior
     return api('autonomy/living_idle/set', params);
   }
 
   function autonomyLookUpLegsSet(params) {
-    // 開關「偵測到人的雙腿時自動抬頭看人臉」
+    // Configure look-up legs setting
     return api('autonomy/look_up_legs/set', params);
   }
 
   function autonomyPeopleDelete(params) {
-    // 刪除已記住的人物檔案
+    // Delete an enrolled person
     return api('autonomy/people/delete', params);
   }
 
   function autonomyPeopleEnroll(params) {
-    // 用相機拍下並記住指定人名，供日後辨識並通知小智打招呼
+    // Enroll a person for recognition
     return api('autonomy/people/enroll', params);
   }
 
   function autonomyPeopleGreet(params) {
-    // 立即通知小智看到指定人物並向對方打招呼
+    // Greet an enrolled person
     return api('autonomy/people/greet', params);
   }
 
   function autonomyPeopleList(params) {
-    // 查詢已記住的人物清單
+    // List enrolled people
     return api('autonomy/people/list', params);
   }
 
@@ -340,53 +355,29 @@ const Alpha2Api = (function() {
     return api('autonomy/photo_ai/set', params);
   }
 
+  function autonomyRoamingSet(params) {
+    // Enable or disable autonomous roaming
+    return api('autonomy/roaming/set', params);
+  }
+
   function autonomyStatus(params) {
     // 取得自主意識／思維模式／人臉辨識／AI 視覺狀態
     return api('autonomy/status', params);
   }
 
+  function autonomyThinkSpark(params) {
+    // Trigger a thinking spark
+    return api('autonomy/think/spark', params);
+  }
+
   function autonomyThinkingSet(params) {
-    // 開關「思維模式」(原地深入觀察環境、認人、記憶與思考)
+    // 開關「思維模式」(自主行走、聲納避障、細看物品、影相送 AI、邊行邊講)
     return api('autonomy/thinking/set', params);
   }
 
-  function autonomyRoamingSet(params) {
-    // 開關「漫遊模式」(自動行走、避開牆壁、偵測物品與踢球/踢物品)
-    return api('autonomy/roaming/set', params);
-  }
-
-  function autonomyKickObjectsSet(params) {
-    // 開關「自動踢物品」(偵測到合適大小的地面物品時自動踢開)
-    return api('autonomy/kick_objects/set', params);
-  }
-
-  function autonomyKickNow(params) {
-    if (params && params.side != null) assertEnum(params.side, ['auto', 'left', 'right'], 'side');
-    // 手動執行平衡單腳踢動作（auto / left / right）
-    return api('autonomy/kick_now', params);
-  }
-
   function autonomyWallSensorSet(params) {
-    if (params && params.mode != null) assertEnum(params.mode, ['sonar', 'pir', 'both', 'camera'], 'mode');
-    // 選擇搭配相機的牆壁偵測感應器（sonar / pir / both / camera）
+    // Enable or disable wall sensor avoidance
     return api('autonomy/wall_sensor/set', params);
-  }
-
-  // ── games / soccer ──────────────────────────────────────
-  function gamesSoccerStatus(params) {
-    return api('games/soccer/status', params);
-  }
-
-  function gamesSoccerStart(params) {
-    return api('games/soccer/start', params);
-  }
-
-  function gamesSoccerStop(params) {
-    return api('games/soccer/stop', params);
-  }
-
-  function gamesSoccerConfig(params) {
-    return api('games/soccer/config', params);
   }
 
   // ── camera ──────────────────────────────────────────────
@@ -406,13 +397,13 @@ const Alpha2Api = (function() {
   }
 
   function cameraPhotoDelete(params) {
-    // 刪除相簿內一張相片
+    // 刪除相簿內一張相片或影片
     return api('camera/photo_delete', params);
   }
 
   function cameraPhotos(params) {
     if (params && params.limit != null) assertRange(Number(params.limit), 1, 200, 'limit');
-    // 列出相簿相片 (/sdcard/DCIM/Alpha2)
+    // 列出相簿相片／影片 (/sdcard/DCIM/Alpha2)
     return api('camera/photos', params);
   }
 
@@ -712,6 +703,26 @@ const Alpha2Api = (function() {
   function chestVersion(params) {
     // 讀胸口 MCU 韌體版本 (sendCommand 51)
     return api('chest/version', params);
+  }
+
+  function gamesSoccerConfig(params) {
+    // Configure soccer game settings
+    return api('games/soccer/config', params);
+  }
+
+  function gamesSoccerStart(params) {
+    // Start soccer game
+    return api('games/soccer/start', params);
+  }
+
+  function gamesSoccerStatus(params) {
+    // Get soccer game status
+    return api('games/soccer/status', params);
+  }
+
+  function gamesSoccerStop(params) {
+    // Stop soccer game
+    return api('games/soccer/stop', params);
   }
 
   function micVersion(params) {
@@ -1253,6 +1264,11 @@ const Alpha2Api = (function() {
     return api('servo/one', params);
   }
 
+  function servoPowerOn(params) {
+    // Power on servos
+    return api('servo/power-on', params);
+  }
+
   function servoRead(params) {
     if (params && params.id != null) assertRange(Number(params.id), 1, 22, 'id');
     // 實際讀取單顆舵機 trim（胸 cmd13 live query，官方 tuner 同款）
@@ -1265,13 +1281,8 @@ const Alpha2Api = (function() {
   }
 
   function servoSlacken(params) {
-    // 立即停止運動並切斷全部舵機（含雙腳 7-16）動力／脫力
+    // Slacken servos
     return api('servo/slacken', params);
-  }
-
-  function servoPowerOn(params) {
-    // 重新上電：快速啟用加速度計檢查機身是否站直，若已倒下自動以 BackStand／FrontStand 起身
-    return api('servo/power-on', params);
   }
 
   function servoSonar(params) {
@@ -1555,8 +1566,7 @@ const Alpha2Api = (function() {
   }
 
   function walkMode(params) {
-    if (params && params.mode != null) assertEnum(params.mode, ['slow', 'fast', 'cycle'], 'mode');
-    // 查詢或切換步行模式：slow（慢速＋加速度計修正）／fast（快速靜態循環）／cycle（漫遊依牆距自動切換）
+    // Set or get walk mode
     return api('walk/mode', params);
   }
 
@@ -1748,6 +1758,7 @@ const Alpha2Api = (function() {
     autonomyFollowSet,
     autonomyKickNow,
     autonomyKickObjectsSet,
+    autonomyLifeSet,
     autonomyLivingIdleSet,
     autonomyLookUpLegsSet,
     autonomyPeopleDelete,
@@ -1757,6 +1768,7 @@ const Alpha2Api = (function() {
     autonomyPhotoAiSet,
     autonomyRoamingSet,
     autonomyStatus,
+    autonomyThinkSpark,
     autonomyThinkingSet,
     autonomyWallSensorSet,
     cameraFps,
@@ -1796,6 +1808,10 @@ const Alpha2Api = (function() {
     chestUpgradeResume,
     chestUpgradeStatus,
     chestVersion,
+    gamesSoccerConfig,
+    gamesSoccerStart,
+    gamesSoccerStatus,
+    gamesSoccerStop,
     micVersion,
     miscPowerOff,
     miscPowerSave,
@@ -1887,9 +1903,9 @@ const Alpha2Api = (function() {
     servoHardwareAll,
     servoModifyId,
     servoOne,
+    servoPowerOn,
     servoRead,
     servoReadAll,
-    servoPowerOn,
     servoSlacken,
     servoSonar,
     servoSonarGet,
@@ -1943,10 +1959,6 @@ const Alpha2Api = (function() {
     systemMusicStatus,
     systemMusicStop,
     systemMusicVolume,
-    gamesSoccerConfig,
-    gamesSoccerStart,
-    gamesSoccerStatus,
-    gamesSoccerStop,
     walkImproved,
     walkMode,
     walkSpeed,

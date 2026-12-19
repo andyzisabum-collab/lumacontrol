@@ -7161,7 +7161,7 @@ paths:
         schema:
           type: string
           enum:
-          - off
+          - 'off'
           - one
           - all
       - $ref: '#/components/parameters/PanelToken'
@@ -10292,9 +10292,9 @@ paths:
       tags:
       - stream
       summary: 相簿檔案串流 (jpg／mp4，支援 HTTP Range)
-      description: 播放 `/sdcard/DCIM/Alpha2` 內嘅 mp4／下載檔案。`name` 要同 `/api/camera/photos`
+      description: '播放 `/sdcard/DCIM/Alpha2` 內嘅 mp4／下載檔案。`name` 要同 `/api/camera/photos`
         回傳完全一樣；支援 `Range: bytes=...`（回 206），瀏覽器可以 seek。面板 token 啟用後要認證
-        （`<video>` 設不到 header，用 `?panel_token=` query；缺／錯回 401）。
+        （`<video>` 設不到 header，用 `?panel_token=` query；缺／錯回 401）。'
       parameters:
       - name: name
         in: query
@@ -10335,7 +10335,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/OkWrapper'
         '416':
-          description: Range 無法滿足（Content-Range: bytes */total）
+          description: 'Range 無法滿足（Content-Range: bytes */total）'
           content:
             application/json:
               schema:
@@ -10540,6 +10540,253 @@ paths:
               schema:
                 $ref: '#/components/schemas/OkWrapper'
       operationId: autonomyAnalyzeNow_get
+  /api/autonomy/kick_now:
+    get:
+      tags:
+      - autonomy
+      summary: Trigger an immediate kick action
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OkWrapper'
+      operationId: autonomyKickNow_get
+  /api/autonomy/kick_objects/set:
+    get:
+      tags:
+      - autonomy
+      summary: Enable or disable autonomous object kicking
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OkWrapper'
+      operationId: autonomyKickObjectsSet_get
+  /api/autonomy/life/set:
+    get:
+      tags:
+      - autonomy
+      summary: Configure autonomy life settings
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OkWrapper'
+      operationId: autonomyLifeSet_get
+  /api/autonomy/living_idle/set:
+    get:
+      tags:
+      - autonomy
+      summary: Enable or disable living idle behavior
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OkWrapper'
+      operationId: autonomyLivingIdleSet_get
+  /api/autonomy/look_up_legs/set:
+    get:
+      tags:
+      - autonomy
+      summary: Configure look-up legs setting
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OkWrapper'
+      operationId: autonomyLookUpLegsSet_get
+  /api/autonomy/people/delete:
+    get:
+      tags:
+      - autonomy
+      summary: Delete an enrolled person
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OkWrapper'
+      operationId: autonomyPeopleDelete_get
+  /api/autonomy/people/enroll:
+    get:
+      tags:
+      - autonomy
+      summary: Enroll a person for recognition
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OkWrapper'
+      operationId: autonomyPeopleEnroll_get
+  /api/autonomy/people/greet:
+    get:
+      tags:
+      - autonomy
+      summary: Greet an enrolled person
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OkWrapper'
+      operationId: autonomyPeopleGreet_get
+  /api/autonomy/people/list:
+    get:
+      tags:
+      - autonomy
+      summary: List enrolled people
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OkWrapper'
+      operationId: autonomyPeopleList_get
+  /api/autonomy/roaming/set:
+    get:
+      tags:
+      - autonomy
+      summary: Enable or disable autonomous roaming
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OkWrapper'
+      operationId: autonomyRoamingSet_get
+  /api/autonomy/think/spark:
+    get:
+      tags:
+      - autonomy
+      summary: Trigger a thinking spark
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OkWrapper'
+      operationId: autonomyThinkSpark_get
+  /api/autonomy/wall_sensor/set:
+    get:
+      tags:
+      - autonomy
+      summary: Enable or disable wall sensor avoidance
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OkWrapper'
+      operationId: autonomyWallSensorSet_get
+  /api/games/soccer/config:
+    get:
+      tags:
+      - core
+      summary: Configure soccer game settings
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OkWrapper'
+      operationId: gamesSoccerConfig_get
+  /api/games/soccer/start:
+    get:
+      tags:
+      - core
+      summary: Start soccer game
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OkWrapper'
+      operationId: gamesSoccerStart_get
+  /api/games/soccer/status:
+    get:
+      tags:
+      - core
+      summary: Get soccer game status
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OkWrapper'
+      operationId: gamesSoccerStatus_get
+  /api/games/soccer/stop:
+    get:
+      tags:
+      - core
+      summary: Stop soccer game
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OkWrapper'
+      operationId: gamesSoccerStop_get
+  /api/servo/power-on:
+    get:
+      tags:
+      - servo
+      summary: Power on servos
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OkWrapper'
+      operationId: servoPowerOn_get
+  /api/servo/slacken:
+    get:
+      tags:
+      - servo
+      summary: Slacken servos
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OkWrapper'
+      operationId: servoSlacken_get
+  /api/walk/mode:
+    get:
+      tags:
+      - walk
+      summary: Set or get walk mode
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OkWrapper'
+      operationId: walkMode_get
 components:
   parameters:
     TimeoutMs:
