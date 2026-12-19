@@ -109,6 +109,8 @@ public final class AutonomyCenter {
     private final LivingIdleController livingIdle;
     private volatile PolicyCenter policyCenter;
     private volatile FallRecoveryCenter fallRecoveryCenter;
+    private volatile SoccerCenter soccerCenter;
+    private volatile Thread wallSensorPollThread;
     private final ExecutorService photoExecutor = Executors.newSingleThreadExecutor();
     private final Random random = new Random();
 
@@ -248,12 +250,7 @@ public final class AutonomyCenter {
         this.livingIdleEnabled = prefs.getBoolean(PREF_LIVING_IDLE_ENABLED, true);
         this.kickObjectsEnabled = prefs.getBoolean(PREF_KICK_OBJECTS_ENABLED, true);
         this.wallSensorMode = normalizeWallSensorMode(prefs.getString(PREF_WALL_SENSOR_MODE, WALL_SENSOR_SONAR));
-        if (this.sonarCenter != null && usesPirForWalls()) {
-            this.sonarCenter.setPirEnabled(true);
-        }
-        if (this.sonarCenter != null && usesSonarForWalls()) {
-            ensureObstacleSonarConfigured(false);
-        }
+        applyWallSensorHardwareLocked();
         if (this.faceTrackCenter != null) {
             this.faceTrackCenter.setLookUpOnLegs(this.lookUpOnLegsEnabled);
         }
@@ -284,26 +281,92 @@ public final class AutonomyCenter {
         if (this.faceRecogEnabled || this.livingIdleEnabled) {
             startFaceMonitorLocked();
         }
+        syncWallSensorPollThread();
     }
 
     private static String normalizeWallSensorMode(String raw) {
         if (raw == null) return WALL_SENSOR_SONAR;
         String m = raw.trim().toLowerCase(Locale.US);
-        if (WALL_SENSOR_PIR.equals(m) || WALL_SENSOR_BOTH.equals(m)
-                || WALL_SENSOR_CAMERA.equals(m) || WALL_SENSOR_SONAR.equals(m)) {
+        if (WALL_SENSOR_BOTH.equals(m)) return WALL_SENSOR_SONAR;
+        if (WALL_SENSOR_PIR.equals(m) || WALL_SENSOR_CAMERA.equals(m) || WALL_SENSOR_SONAR.equals(m)) {
             return m;
         }
         return WALL_SENSOR_SONAR;
     }
 
     private boolean usesSonarForWalls() {
-        String m = wallSensorMode;
-        return WALL_SENSOR_SONAR.equals(m) || WALL_SENSOR_BOTH.equals(m);
+        return WALL_SENSOR_SONAR.equals(wallSensorMode);
     }
 
     private boolean usesPirForWalls() {
-        String m = wallSensorMode;
-        return WALL_SENSOR_PIR.equals(m) || WALL_SENSOR_BOTH.equals(m);
+        return WALL_SENSOR_PIR.equals(wallSensorMode);
+    }
+
+    private void shutOffSonarBestEffort() {
+        try {
+            if (sonarCenter != null) {
+                sonarCenter.applyAutoSonarThreshold(0);
+            }
+            if (DirectProbes.isChestReady(appContext)) {
+                HardwareDirectManager.get(appContext).chest().configureSonar(0);
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private void applyWallSensorHardwareLocked() {
+        if (sonarCenter == null) return;
+        if (usesPirForWalls()) {
+            shutOffSonarBestEffort();
+            sonarCenter.setPirEnabled(true);
+        } else if (usesSonarForWalls()) {
+            sonarCenter.setPirEnabled(false);
+            ensureObstacleSonarConfigured(false);
+        } else {
+            // Camera-only mode: explicitly shut BOTH sonar and PIR off
+            shutOffSonarBestEffort();
+            sonarCenter.setPirEnabled(false);
+        }
+    }
+
+    /** Polls the currently selected wall sensor (sonar or PIR) at 1 s; stops completely in camera-only mode. */
+    private synchronized void syncWallSensorPollThread() {
+        boolean needPoll = !shutdownRequested && (usesSonarForWalls() || usesPirForWalls());
+        if (!needPoll) {
+            Thread t = wallSensorPollThread;
+            wallSensorPollThread = null;
+            if (t != null) t.interrupt();
+            return;
+        }
+        if (wallSensorPollThread != null && wallSensorPollThread.isAlive()) {
+            return;
+        }
+        Thread t = new Thread(new Runnable() {
+            @Override public void run() {
+                while (!shutdownRequested && !Thread.currentThread().isInterrupted()) {
+                    String m = wallSensorMode;
+                    if (WALL_SENSOR_CAMERA.equals(m)) {
+                        break;
+                    }
+                    try {
+                        if (WALL_SENSOR_SONAR.equals(m)) {
+                            ensureObstacleSonarConfigured(false);
+                        } else if (WALL_SENSOR_PIR.equals(m) && sonarCenter != null) {
+                            if (!sonarCenter.isPirEnabled()) {
+                                sonarCenter.setPirEnabled(true);
+                            }
+                        }
+                    } catch (Throwable ignored) {}
+                    try {
+                        Thread.sleep(1000L);
+                    } catch (InterruptedException ie) {
+                        break;
+                    }
+                }
+            }
+        }, "WallSensorPoll1s");
+        t.setDaemon(true);
+        wallSensorPollThread = t;
+        t.start();
     }
 
     private boolean isPirWallTriggered(long nowMs) {
@@ -324,17 +387,12 @@ public final class AutonomyCenter {
             wallSensorMode = clean;
             appContext.getSharedPreferences(MainActivity.PREFS_NAME, Context.MODE_PRIVATE)
                     .edit().putString(PREF_WALL_SENSOR_MODE, clean).apply();
-            if (sonarCenter != null) {
-                sonarCenter.setPirEnabled(usesPirForWalls());
-            }
-            if (usesSonarForWalls()) {
-                ensureObstacleSonarConfigured(true);
-            }
+            applyWallSensorHardwareLocked();
             String label = WALL_SENSOR_PIR.equals(clean) ? "PIR + Camera"
-                    : (WALL_SENSOR_BOTH.equals(clean) ? "Sonar + PIR + Camera"
-                    : (WALL_SENSOR_CAMERA.equals(clean) ? "Camera Only" : "Sonar + Camera"));
+                    : (WALL_SENSOR_CAMERA.equals(clean) ? "Camera Only (Sonar & PIR off)" : "Sonar + Camera");
             recordThought(thinkingPhase, "action", "Wall detection sensor set to " + label + ".");
         }
+        syncWallSensorPollThread();
         publishAutonomyUpdate();
         notifyChanged();
     }
@@ -345,6 +403,14 @@ public final class AutonomyCenter {
 
     public void setFallRecoveryCenter(FallRecoveryCenter fallRecoveryCenter) {
         this.fallRecoveryCenter = fallRecoveryCenter;
+    }
+
+    public void setSoccerCenter(SoccerCenter soccerCenter) {
+        this.soccerCenter = soccerCenter;
+    }
+
+    public boolean isServosSlackened() {
+        return servosSlackened;
     }
 
     private boolean isServosBusyForLivingIdle() {
@@ -712,6 +778,9 @@ public final class AutonomyCenter {
 
     public void shutdown() {
         shutdownRequested = true;
+        Thread pollT = wallSensorPollThread;
+        wallSensorPollThread = null;
+        if (pollT != null) pollT.interrupt();
         actAudioPlayer.stop();
         livingIdle.shutdown();
         synchronized (modeLock) {
@@ -3890,6 +3959,19 @@ public final class AutonomyCenter {
      * the "Slacken Servos" warning modal.
      */
     public HttpServer.ApiResponse slackenServosNowResponse() {
+        // #1 PRIORITY: Latch slackened state and cancel fall recovery + soccer FIRST so nothing can fight it.
+        slackenGeneration++;
+        servosSlackened = true;
+        needStandUpOnWake = true;
+        thinkingPhase = "SLACKENED";
+        FallRecoveryCenter frc = this.fallRecoveryCenter;
+        if (frc != null) {
+            try { frc.cancelForManualSlacken(); } catch (Throwable ignored) {}
+        }
+        SoccerCenter sc = this.soccerCenter;
+        if (sc != null) {
+            try { sc.stopInternalWithoutStandUp("Slacken Servos"); } catch (Throwable ignored) {}
+        }
         synchronized (modeLock) {
             thinkingEnabled = false;
             try { ledCenter.setThinkingHeadLed(false); } catch (Throwable ignored) {}
@@ -3923,14 +4005,10 @@ public final class AutonomyCenter {
         StringBuilder failed = new StringBuilder();
         livingIdle.notifyExternalMotionYield();
         int slackened = ubxApi != null ? ubxApi.slackenAllServos(failed) : 0;
-        slackenGeneration++;
-        servosSlackened = true;
-        needStandUpOnWake = true;
-        thinkingPhase = "SLACKENED";
         consciousnessEngine.setResting(true);
         try { ledCenter.setHeadEyeLedLong(1, 2); } catch (Throwable ignored) {}
         recordThought("SLACKENED", "warn",
-                "Slacken Servos confirmed — power cut to all " + slackened + " servos.");
+                "Slacken Servos (#1 priority) — power cut to all " + slackened + " servos until Power Back On.");
         publishAutonomyUpdate();
         notifyChanged();
 

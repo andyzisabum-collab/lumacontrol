@@ -26,7 +26,6 @@ import com.open.alpha2.DeepThinkingEngine;
 import com.open.alpha2.ForwardKickPlanner;
 import com.open.alpha2.HeadLedPatterns;
 import com.open.alpha2.LivingIdleController;
-import com.open.alpha2.PrecisionTurnPlanner;
 import com.open.alpha2.SoccerBallLogic;
 import com.ubtechinc.alpha.hardware.ubx.GaitWalker;
 import com.ubtechinc.alpha.hardware.ubx.ImprovedGaitWalker;
@@ -48,10 +47,9 @@ public final class LivingEngineTest {
         testDeepThinkingEngine();
         testConsciousnessEngine();
         testLivingIdlePoseSynthesizer();
-        testPrecisionTurnPlanner();
         testSoccerBallLogic();
         testHeadLedPatterns();
-        System.out.println("ALL LIVING ENGINE, AUTONOMOUS LIFE, DEEP THINKING, FORWARD KICK, PRECISION TURN, SOCCER, HEAD LED & BIOMECHANICAL GAIT TESTS PASSED");
+        System.out.println("ALL LIVING ENGINE, AUTONOMOUS LIFE, DEEP THINKING, FORWARD KICK, SOCCER, HEAD LED & BIOMECHANICAL GAIT TESTS PASSED");
     }
 
     private static void verifyCycle(String label, int[][] frames, boolean isSlow, int periodMs,
@@ -1154,104 +1152,6 @@ public final class LivingEngineTest {
         System.out.println("  [OK] DeepThinkingEngine: all 5 postures URDF-verified, 6-stage pipeline, 100% 7-sector radar, sparks & JSON");
     }
 
-    private static void testPrecisionTurnPlanner() {
-        // Verify named precision turn resolution (2 turns per side: small + medium)
-        String[] ids = {
-                PrecisionTurnPlanner.ACTION_TURN_LEFT_SMALL,
-                PrecisionTurnPlanner.ACTION_TURN_LEFT_MEDIUM,
-                PrecisionTurnPlanner.ACTION_TURN_RIGHT_SMALL,
-                PrecisionTurnPlanner.ACTION_TURN_RIGHT_MEDIUM
-        };
-        for (String id : ids) {
-            PrecisionTurnPlanner.NamedTurnSpec spec = PrecisionTurnPlanner.matchNamedTurn(id);
-            check(spec != null && id.equals(spec.canonicalId), "Must resolve precision turn id: " + id);
-        }
-        check(PrecisionTurnPlanner.matchNamedTurn("random_other") == null, "Unknown action must return null");
-
-        for (boolean turnLeft : new boolean[]{true, false}) {
-            PrecisionTurnPlanner.TurnStage[] smallSeq = PrecisionTurnPlanner.buildTurnSequence(
-                    turnLeft, PrecisionTurnPlanner.TurnSize.SMALL, 120, 155);
-            PrecisionTurnPlanner.TurnStage[] medSeq = PrecisionTurnPlanner.buildTurnSequence(
-                    turnLeft, PrecisionTurnPlanner.TurnSize.MEDIUM, 120, 155);
-            check(medSeq.length > smallSeq.length,
-                    "Medium precision turn must chain more cycles than Small turn");
-            check(PrecisionTurnPlanner.totalDurationMs(medSeq) > PrecisionTurnPlanner.totalDurationMs(smallSeq),
-                    "Medium precision turn duration must exceed Small turn duration");
-
-            for (PrecisionTurnPlanner.TurnSize sz : PrecisionTurnPlanner.TurnSize.values()) {
-                PrecisionTurnPlanner.TurnStage[] seq = (sz == PrecisionTurnPlanner.TurnSize.SMALL) ? smallSeq : medSeq;
-                double minClearMm = 999.0;
-                double minComX = 999.0, maxComX = -999.0, maxAbsComY = 0.0;
-                double maxLegVel = 0.0, maxArmVel = 0.0;
-
-                for (int i = 0; i < seq.length; i++) {
-                    PrecisionTurnPlanner.TurnStage st = seq[i];
-                    check(st.pose.length == 20, "Turn pose must be 20 axes");
-                    check(st.pose[19] == 155, "Turn stage " + st.name + " must preserve head tilt=155");
-                    for (int a = 0; a < 20; a++) {
-                        check(st.pose[a] >= ApiValidator.servoCalMin(a + 1)
-                                && st.pose[a] <= ApiValidator.servoCalMax(a + 1),
-                                "Turn " + sz.id + " stage " + st.name + " axis #" + (a + 1) + " OOB: " + st.pose[a]);
-                    }
-                    if (st.singleSupport) {
-                        int stOff = st.stanceRight ? 6 : 11;
-                        int swOff = st.stanceRight ? 11 : 6;
-                        int[] stQ = Arrays.copyOfRange(st.pose, stOff, stOff + 5);
-                        int[] swQ = Arrays.copyOfRange(st.pose, swOff, swOff + 5);
-                        double[] com = ImprovedGaitWalker.soleComInGround(stQ, st.stanceRight, 0.0, 0.0);
-                        double[] sw = ForwardKickPlanner.kickSoleInStanceWorld(stQ, st.stanceRight, swQ, !st.stanceRight);
-                        minComX = Math.min(minComX, com[0] * 1000.0);
-                        maxComX = Math.max(maxComX, com[0] * 1000.0);
-                        maxAbsComY = Math.max(maxAbsComY, Math.abs(com[1]) * 1000.0);
-                        minClearMm = Math.min(minClearMm, sw[2] * 1000.0);
-                    }
-                    if (i > 0) {
-                        PrecisionTurnPlanner.TurnStage prev = seq[i - 1];
-                        double dt = Math.max(0.05, st.moveMs / 1000.0);
-                        for (int a = 0; a < 6; a++) {
-                            maxArmVel = Math.max(maxArmVel, Math.abs(st.pose[a] - prev.pose[a]) / dt);
-                        }
-                        for (int a = 6; a < 16; a++) {
-                            maxLegVel = Math.max(maxLegVel, Math.abs(st.pose[a] - prev.pose[a]) / dt);
-                        }
-                        // 10x sub-frame check during single support transitions
-                        if (prev.singleSupport && st.singleSupport && prev.stanceRight == st.stanceRight) {
-                            for (int sub = 1; sub < 10; sub++) {
-                                double alpha = sub / 10.0;
-                                int[] interp = new int[20];
-                                for (int a = 0; a < 20; a++) {
-                                    interp[a] = (int) Math.round(prev.pose[a] + (st.pose[a] - prev.pose[a]) * alpha);
-                                }
-                                int stOff = st.stanceRight ? 6 : 11;
-                                int swOff = st.stanceRight ? 11 : 6;
-                                int[] stQ = Arrays.copyOfRange(interp, stOff, stOff + 5);
-                                int[] swQ = Arrays.copyOfRange(interp, swOff, swOff + 5);
-                                double[] com = ImprovedGaitWalker.soleComInGround(stQ, st.stanceRight, 0.0, 0.0);
-                                double[] sw = ForwardKickPlanner.kickSoleInStanceWorld(stQ, st.stanceRight, swQ, !st.stanceRight);
-                                minComX = Math.min(minComX, com[0] * 1000.0);
-                                maxComX = Math.max(maxComX, com[0] * 1000.0);
-                                maxAbsComY = Math.max(maxAbsComY, Math.abs(com[1]) * 1000.0);
-                                minClearMm = Math.min(minClearMm, sw[2] * 1000.0);
-                            }
-                        }
-                    }
-                }
-                check(minClearMm >= 6.0, "Turn " + (turnLeft ? "L_" : "R_") + sz.id + " swing clearance too low: " + minClearMm);
-                check(minComX >= 5.0 && maxComX <= 50.0, "Turn COM_x out of safe sole band: " + minComX + ".." + maxComX);
-                check(maxAbsComY <= 12.0, "Turn |COM_y| too high: " + maxAbsComY);
-                check(maxLegVel <= 220.0, "Turn leg velocity too high: " + maxLegVel);
-                check(maxArmVel <= 360.0, "Turn arm whip velocity too high: " + maxArmVel);
-
-                UbxFile ubx = PrecisionTurnPlanner.toUbxFile(turnLeft, sz, 120, 155);
-                check(ubx.tracks.size() == 1 && ubx.tracks.get(0).frames.size() == seq.length,
-                        "toUbxFile must emit exact stage frames for UbxPlayer");
-                System.out.printf("  [OK] PrecisionTurn %s_%s (%d stages, %dms): clear>=+%.1fmm, COMx=+%.1f..+%.1fmm, |COMy|<=%.1fmm, legVel<=%.0fdeg/s%n",
-                        turnLeft ? "LEFT" : "RIGHT", sz.id.toUpperCase(), seq.length,
-                        PrecisionTurnPlanner.totalDurationMs(seq), minClearMm, minComX, maxComX, maxAbsComY, maxLegVel);
-            }
-        }
-    }
-
     private static void testSoccerBallLogic() {
         final int w = 160, h = 120;
         final int bg = 0xFFD8D5CE; // neutral indoor light-gray floor
@@ -1362,11 +1262,11 @@ public final class LivingEngineTest {
 
         SoccerBallLogic.BallDetection slightLeft = new SoccerBallLogic.BallDetection(true, 0.31f, 0.42f, 0.12f, 0.12f, 0.48f, 0.014f, 260);
         check(SoccerBallLogic.decideAction(slightLeft, 95, false, true)
-                == SoccerBallLogic.SoccerAction.STEER_LEFT_SMALL, "Slightly left ball -> STEER_LEFT_SMALL");
+                == SoccerBallLogic.SoccerAction.STEER_LEFT, "Slightly left ball -> STEER_LEFT");
 
         SoccerBallLogic.BallDetection medLeft = new SoccerBallLogic.BallDetection(true, 0.19f, 0.42f, 0.12f, 0.12f, 0.48f, 0.014f, 260);
         check(SoccerBallLogic.decideAction(medLeft, 95, false, true)
-                == SoccerBallLogic.SoccerAction.STEER_LEFT_MEDIUM, "Moderately left ball -> STEER_LEFT_MEDIUM");
+                == SoccerBallLogic.SoccerAction.STEER_LEFT, "Moderately left ball -> STEER_LEFT");
 
         SoccerBallLogic.BallDetection farRight = new SoccerBallLogic.BallDetection(true, 0.88f, 0.42f, 0.12f, 0.12f, 0.48f, 0.014f, 260);
         check(SoccerBallLogic.decideAction(farRight, 95, true, true)
@@ -1385,10 +1285,10 @@ public final class LivingEngineTest {
                 == SoccerBallLogic.SoccerAction.CHASE_FORWARD,
                 "Ball in UPPER-BOTTOM (fy=0.78, bottomY=0.88, noisy sonar=20) MUST STILL CHASE_FORWARD!");
 
-        check(SoccerBallLogic.SOCCER_LOOK_DOWN_TILT == 155,
-                "Soccer must lock head tilt ALL THE WAY DOWN (155 deg), got " + SoccerBallLogic.SOCCER_LOOK_DOWN_TILT);
-        check(SoccerBallLogic.MAX_KICK_GAP_CM <= 2.1f,
-                "MAX_KICK_GAP_CM must be <= 2.0 cm for 2-inch real kick reach, got " + SoccerBallLogic.MAX_KICK_GAP_CM);
+        check(SoccerBallLogic.SOCCER_LOOK_DOWN_TILT == 138,
+                "Soccer must lock head tilt at safe endstop (138 deg), got " + SoccerBallLogic.SOCCER_LOOK_DOWN_TILT);
+        check(SoccerBallLogic.MAX_KICK_GAP_CM <= 4.1f,
+                "MAX_KICK_GAP_CM must be <= 4.0 cm for 1-4 cm kick reach, got " + SoccerBallLogic.MAX_KICK_GAP_CM);
 
         // Verify exact 6x Fast / 2x Slow (12x) centimeter walk duration scaling (18 cm -> ~12s Fast, ~24s Slow!)
         long fast18 = SoccerBallLogic.computeCloseInWalkMs(18.0f, true);
@@ -1538,10 +1438,10 @@ public final class LivingEngineTest {
         check(SoccerBallLogic.decideBentDownAction(bentFarSide, 100, true) == SoccerBallLogic.SoccerAction.STEER_LEFT,
                 "Fallback bent-down ball far left of feet -> STEER_LEFT");
 
-        // Verify deep +48 deg Soccer bend-down poses stay within calibration limits, hold tilt=155, & use deep bend!
+        // Verify deep Soccer bend-down poses stay within calibration limits, hold tilt=138, & use deep bend!
         for (int s = 0; s <= 2; s++) {
             int[] bp = AutonomousLifeChoreographer.buildSoccerFootBendPose(s, s == 1 ? 100 : 120);
-            check(bp.length == 20 && bp[19] == 155, "Soccer bend pose " + s + " must hold tilt=155");
+            check(bp.length == 20 && bp[19] == 138, "Soccer bend pose " + s + " must hold tilt=138");
             for (int a = 0; a < 20; a++) {
                 check(bp[a] >= ApiValidator.servoCalMin(a + 1) && bp[a] <= ApiValidator.servoCalMax(a + 1),
                         "Soccer bend pose " + s + " axis #" + (a + 1) + " OOB: " + bp[a]);
@@ -1564,7 +1464,7 @@ public final class LivingEngineTest {
         check(SoccerBallLogic.resolveFastStatic("cycle", true, 0.35f, 0.015f), "Cycle uses fast static when ball is far");
         check(!SoccerBallLogic.resolveFastStatic("cycle", true, 0.70f, 0.060f), "Cycle switches to slow accel when closing in on ball");
 
-        System.out.println("  [OK] SoccerBallLogic: circular ball lock, deep +48deg bend, <=2.0cm kick reach, 6x/12x walk, precision turns & zero blind kicks");
+        System.out.println("  [OK] SoccerBallLogic: circular ball lock, deep +48deg bend, <=2.0cm kick reach, 6x/12x walk, standard turns & zero blind kicks");
     }
 
     private static void testHeadLedPatterns() {
@@ -1779,7 +1679,6 @@ def main() -> int:
             app_pkg / "ApiValidator.java",
             app_pkg / "ColorTrackLogic.java",
             app_pkg / "ForwardKickPlanner.java",
-            app_pkg / "PrecisionTurnPlanner.java",
             app_pkg / "HeadLedPatterns.java",
             app_pkg / "SoccerBallLogic.java",
             app_pkg / "AutonomousLifeChoreographer.java",

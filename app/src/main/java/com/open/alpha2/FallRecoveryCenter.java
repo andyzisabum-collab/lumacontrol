@@ -44,9 +44,12 @@ public final class FallRecoveryCenter implements FallMonitor {
     private static final String TAG = "FallRecovery";
     private static final String PREFS = "fall_recovery";
     private static final String KEY_ON = "on";
+    private static final String KEY_FALL_SLACKEN = "fall_slacken_on";
     private static final String KEY_DWELL = "dwell_ms";
     private static final String KEY_MAX = "max_attempts";
     private static final String KEY_AXES = "axes";
+    private static final double FALL_SLACKEN_TILT_DEG = 80.0;
+    private static final long FALL_SLACKEN_CONFIRM_MS = 120L;
 
     /**
      * 動作本身就會令機身傾角 ≥55° 超過 300ms（按 203 個官方動作逐格 FK 估算，只有「前伸展式」
@@ -117,6 +120,12 @@ public final class FallRecoveryCenter implements FallMonitor {
     private final FallRecoveryDetector detector;
 
     private volatile boolean enabled;
+    private volatile boolean fallSlackenEnabled;
+    private volatile boolean fallSlackenLatched;
+    private volatile boolean manualSlackenLatched;
+    private volatile boolean kickGuardActive;
+    private long fallSlackenTiltSinceMs = -1L;
+    private volatile Runnable fallSlackenHook;
     /** 今次跌倒已經放鬆過頭與雙手舵機（id 1–6、17–20；雙腳不放鬆）（回到 ARMED／DISARMED 或重新開啟後清除；同一次跌倒只放鬆一次）。 */
     private volatile boolean relaxed;
     private volatile long relaxedAtMs = -1;
@@ -168,17 +177,50 @@ public final class FallRecoveryCenter implements FallMonitor {
         this.axesOverride = validAxesOrEmpty(ax);
         this.detector = new FallRecoveryDetector(c);
         this.enabled = prefs.getBoolean(KEY_ON, false);
-        if (this.enabled) {
+        this.fallSlackenEnabled = prefs.getBoolean(KEY_FALL_SLACKEN, false);
+        if (this.enabled || this.fallSlackenEnabled) {
             if (!deviceStatus.hasAccelerometer()) {
                 this.enabled = false;
+                this.fallSlackenEnabled = false;
                 this.lastError = "no accelerometer sensor on this device";
-                prefs.edit().putBoolean(KEY_ON, false).apply();
-                Log.w(TAG, "fall recovery disabled: no accelerometer");
+                prefs.edit().putBoolean(KEY_ON, false).putBoolean(KEY_FALL_SLACKEN, false).apply();
+                Log.w(TAG, "fall watchdog disabled: no accelerometer");
             } else {
                 startWorker();
-                Log.i(TAG, "fall recovery auto-started from preferences");
+                Log.i(TAG, "fall watchdog auto-started from preferences (recovery="
+                        + this.enabled + " fallSlacken=" + this.fallSlackenEnabled + ")");
             }
         }
+    }
+
+    public void setFallSlackenHook(Runnable hook) {
+        this.fallSlackenHook = hook;
+    }
+
+    public void setKickGuardActive(boolean active) {
+        this.kickGuardActive = active;
+        if (active) {
+            earlyTiltSinceMs = -1L;
+            earlyFreefallSinceMs = -1L;
+            fallSlackenTiltSinceMs = -1L;
+        }
+    }
+
+    /** #1 priority override when user confirms Slacken Servos. */
+    public void cancelForManualSlacken() {
+        manualSlackenLatched = true;
+        relaxed = true;
+        earlyRelaxed = false;
+        fallEpisode = false;
+        episodeFell = false;
+        manualRecovery = false;
+        rerelaxAtMs = -1L;
+        earlyTiltSinceMs = -1L;
+        earlyFreefallSinceMs = -1L;
+        fallSlackenTiltSinceMs = -1L;
+        detector.reset();
+        lastEvent = "manual slacken active";
+        publish();
     }
 
     private static int clamp(int v, int lo, int hi) {
@@ -240,12 +282,40 @@ public final class FallRecoveryCenter implements FallMonitor {
             ensureAccel();
             startWorker();
         } else {
-            lastEvent = "disabled";
-            stopWorker();
+            if (!fallSlackenEnabled && sessionHolds == 0) {
+                lastEvent = "disabled";
+                stopWorker();
+            }
         }
         prefs.edit().putBoolean(KEY_ON, enabled).apply();
         publish();
         Log.i(TAG, "fall recovery " + (on ? "enabled" : "disabled"));
+        return null;
+    }
+
+    private synchronized String setFallSlackenEnabledInternal(boolean on) {
+        if (on && !deviceStatus.hasAccelerometer()) {
+            return "no accelerometer sensor on this device";
+        }
+        fallSlackenEnabled = on;
+        fallSlackenTiltSinceMs = -1L;
+        if (on) {
+            lastError = "";
+            ensureAccel();
+            if (worker == null) {
+                startWorker();
+            }
+            lastEvent = "fall slacken enabled (>80°)";
+        } else {
+            fallSlackenLatched = false;
+            if (!enabled && sessionHolds == 0) {
+                stopWorker();
+            }
+            lastEvent = "fall slacken disabled";
+        }
+        prefs.edit().putBoolean(KEY_FALL_SLACKEN, fallSlackenEnabled).apply();
+        publish();
+        Log.i(TAG, "fall slacken " + (on ? "enabled" : "disabled"));
         return null;
     }
 
@@ -256,13 +326,7 @@ public final class FallRecoveryCenter implements FallMonitor {
     private void setAccelOn(boolean on) {
         if (!deviceStatus.hasAccelerometer()) return;
         if (deviceStatus.isAccelerometerEnabled() == on) return;
-        if (Looper.myLooper() == Looper.getMainLooper()) {
-            deviceStatus.setAccelerometerEnabled(on);
-        } else {
-            Map<String, String> q = new HashMap<String, String>();
-            q.put("on", on ? "true" : "false");
-            deviceStatus.accelerometerSet(q);
-        }
+        deviceStatus.setAccelerometerEnabledTransientBlocking(on);
     }
 
     /**
@@ -344,11 +408,14 @@ public final class FallRecoveryCenter implements FallMonitor {
                 }
             }
 
-            // Clear stale fall-relax state so watchdog will not immediately re-relax servos
+            // Clear stale fall-relax & slacken latches so watchdog will not immediately re-relax servos
             relaxed = false;
             earlyRelaxed = false;
             fallEpisode = false;
             episodeFell = false;
+            fallSlackenLatched = false;
+            manualSlackenLatched = false;
+            fallSlackenTiltSinceMs = -1L;
             rerelaxAtMs = -1;
 
             double[] gravity = sampleGravityBase();
@@ -426,7 +493,7 @@ public final class FallRecoveryCenter implements FallMonitor {
             return new PowerOnResult(true, firstPosture, lastRunAction,
                     initialTilt, finalTilt, attempts, lastErr);
         } finally {
-            if (turnedAccelOn && !enabled && sessionHolds == 0) {
+            if (turnedAccelOn && !enabled && !fallSlackenEnabled && sessionHolds == 0) {
                 setAccelOn(false);
             }
         }
@@ -552,6 +619,10 @@ public final class FallRecoveryCenter implements FallMonitor {
         if (err.isEmpty()) err = lastError;
         StringBuilder sb = new StringBuilder("{\"ok\":true");
         sb.append(",\"enabled\":").append(enabled);
+        sb.append(",\"fallSlackenEnabled\":").append(fallSlackenEnabled);
+        sb.append(",\"fallSlackenLatched\":").append(fallSlackenLatched);
+        sb.append(",\"manualSlackenLatched\":").append(manualSlackenLatched);
+        sb.append(",\"fallSlackenThresholdDeg\":").append(num(FALL_SLACKEN_TILT_DEG));
         sb.append(",\"walkFollowHolds\":").append(sessionHolds);
         sb.append(",\"relaxed\":").append(relaxed);
         sb.append(",\"relaxedServos\":").append(relaxedServos);
@@ -580,11 +651,13 @@ public final class FallRecoveryCenter implements FallMonitor {
     }
 
     /**
-     * fall/set：{@code on}、{@code dwell_ms}（500–10000）、{@code max_attempts}（1–5）、
+     * fall/set：{@code on}、{@code fall_slacken}、{@code dwell_ms}（500–10000）、{@code max_attempts}（1–5）、
      * {@code axes}（留空則使用預設 {@code -y+x+z}，sensor y 為前後方向：+y 趴住，-y 仰躺）。全部為選填；未傳入則保持現值。
      */
     public synchronized HttpServer.ApiResponse setResponse(Map<String, String> query) {
         boolean on = ApiValidator.optionalBoolean(query, "on", enabled);
+        boolean hasFallSlackenParam = query != null && query.containsKey("fall_slacken");
+        boolean fallSlacken = ApiValidator.optionalBoolean(query, "fall_slacken", fallSlackenEnabled);
         int dwell = ApiValidator.optionalIntRange(query, "dwell_ms", 500, 10000, (int) detector.config().dwellMs);
         int max = ApiValidator.optionalIntRange(query, "max_attempts", 1, 5, detector.config().maxAttempts);
         String ax = ApiValidator.optional(query, "axes", axesOverride);
@@ -617,6 +690,10 @@ public final class FallRecoveryCenter implements FallMonitor {
 
         String err = setEnabledInternal(on);
         if (err != null) return HttpServer.ApiResponse.badRequest(err);
+        if (hasFallSlackenParam) {
+            err = setFallSlackenEnabledInternal(fallSlacken);
+            if (err != null) return HttpServer.ApiResponse.badRequest(err);
+        }
         publish();
         return statusResponse();
     }
@@ -755,7 +832,7 @@ public final class FallRecoveryCenter implements FallMonitor {
     private void loop(int gen) {
         String lastState = "";
         String lastPublishedEvent = "";
-        while (enabled && gen == generation) {
+        while ((enabled || fallSlackenEnabled) && gen == generation) {
             try {
                 ensureAccel();
                 long now = SystemClock.elapsedRealtime();
@@ -805,6 +882,47 @@ public final class FallRecoveryCenter implements FallMonitor {
                     }
                 }
                 boolean policyRunning = policyCenter.policyRunning();
+                double slowTiltEarly = (gravity != null)
+                        ? Math.toDegrees(Alpha2PolicyIo.tiltRad(gravity)) : Double.NaN;
+
+                // Dedicated Fall Slacken mode (>80 deg): slacken ALL servos until Home > Power Back On.
+                if (fallSlackenEnabled && !fallSlackenLatched && !manualSlackenLatched
+                        && !kickGuardActive && !tiltExemptActionPlaying()) {
+                    double checkTilt = !Double.isNaN(fastTilt) ? fastTilt : slowTiltEarly;
+                    if (!Double.isNaN(checkTilt) && checkTilt > FALL_SLACKEN_TILT_DEG) {
+                        if (fallSlackenTiltSinceMs < 0L) fallSlackenTiltSinceMs = now;
+                        if (now - fallSlackenTiltSinceMs >= FALL_SLACKEN_CONFIRM_MS) {
+                            fallSlackenTiltSinceMs = -1L;
+                            fallSlackenLatched = true;
+                            relaxed = true;
+                            earlyRelaxed = false;
+                            lastEvent = "fall slacken triggered (" + num(checkTilt) + "° > 80°) — all servos slackened until Power Back On";
+                            Log.w(TAG, lastEvent);
+                            Runnable hook = fallSlackenHook;
+                            if (hook != null) {
+                                try { hook.run(); } catch (Throwable t) { Log.w(TAG, "fallSlackenHook failed", t); }
+                            } else {
+                                stopPlayerAsync();
+                                StringBuilder failed = new StringBuilder();
+                                ubxApi.slackenAllServos(failed);
+                            }
+                            publish();
+                            Thread.sleep(POLL_MS);
+                            continue;
+                        }
+                    } else {
+                        fallSlackenTiltSinceMs = -1L;
+                    }
+                } else {
+                    fallSlackenTiltSinceMs = -1L;
+                }
+
+                // While latched in Fall Slacken / Manual Slacken or while Fall Recovery toggle is off,
+                // never auto-stand-up or fight the slackened state.
+                if (!enabled || fallSlackenLatched || manualSlackenLatched) {
+                    Thread.sleep(POLL_MS);
+                    continue;
+                }
                 // 起身途中如果有 policy 開始控制：放棄今次起身（PolicyCenter 會停了我們個動作），
                 // 等 policy 完結、機身站回直先重新武裝。
                 if (policyRunning && detector.state() == FallRecoveryDetector.State.RECOVERING) {
@@ -904,7 +1022,7 @@ public final class FallRecoveryCenter implements FallMonitor {
                 // 兩個條件任何一個撐夠時間就卸力：絕對傾角、失重。
                 // Intentional sit/bend guard keeps tilt protection active (>= 65 deg) while suppressing
                 // transient vertical deceleration freefall false alarms during controlled crouching.
-                if (ds == FallRecoveryDetector.State.ARMED && !relaxed) {
+                if (ds == FallRecoveryDetector.State.ARMED && !relaxed && !kickGuardActive) {
                     boolean postureGuarded = isIntentionalPostureGuarded(now);
                     double effEarlyTiltDeg = postureGuarded ? Math.max(EARLY_RELAX_TILT_DEG, 65.0) : EARLY_RELAX_TILT_DEG;
                     boolean byTilt = !Double.isNaN(fastTilt) && fastTilt >= effEarlyTiltDeg;

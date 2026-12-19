@@ -43,6 +43,9 @@ const I18N = {
 
   // -- 狀態分頁 --
   lang_switch_label:     { zh: "語言：", en: "Language:" },
+  theme_switch_label:    { zh: "外觀：", en: "Theme:" },
+  theme_dark:            { zh: "深色",   en: "Dark" },
+  theme_light:           { zh: "淺色",   en: "Light" },
   device_info_heading:   { zh: "裝置資訊",        en: "Device Info" },
   device_battery:        { zh: "🔋 電池",         en: "🔋 Battery" },
   device_overheat:       { zh: "🌡️ 過熱警示",    en: "🌡️ Overheat" },
@@ -499,6 +502,7 @@ const I18N = {
 
   // -- 跌倒復原（應用層看門狗；獨立於策略工作階段）--
   fall_toggle_label: { zh: "跌倒時放鬆頭同雙手（雙腳保持上力），並自動起身", en: "On a fall, relax the head and both arms (legs stay powered), then get up automatically" },
+  fall_slacken_label: { zh: "Fall Slacken（傾角 >80° 時放鬆所有舵機，直至主頁按「重新上電起身」）", en: "Fall Slacken (>80° tilt slackens all servos until Home > Power Back On)" },
   fall_axes_label: { zh: "加速度軸映射", en: "Accelerometer axis mapping" },
 
   tts_heading:           { zh: "語音 / TTS",       en: "Speech / TTS" },
@@ -1182,7 +1186,6 @@ const I18N = {
                             en: "Pick Sonar or PIR to work alongside the camera for wall detection" },
   autonomy_ws_sonar:      { zh: "聲納 + 相機", en: "Sonar + Cam" },
   autonomy_ws_pir:        { zh: "PIR + 相機", en: "PIR + Cam" },
-  autonomy_ws_both:       { zh: "兩者 + 相機", en: "Both + Cam" },
   autonomy_ws_camera:     { zh: "僅相機", en: "Cam Only" },
   autonomy_thoughts_disclosure: { zh: "思緒與空間記憶", en: "Thoughts & Memory" },
   autonomy_memory_h:      { zh: "記得的地方與物件", en: "Room Memory" },
@@ -1435,6 +1438,35 @@ function refreshFilePickers() {
     el.textContent = (!f || f.length === 0) ? t("file_none_chosen")
       : (f.length === 1 ? f[0].name : t("file_n_chosen", { n: f.length }));
   });
+}
+
+function getStoredUiTheme() {
+  try {
+    return localStorage.getItem("ui_theme") === "light" ? "light" : "dark";
+  } catch (e) {
+    return "dark";
+  }
+}
+
+let uiTheme = getStoredUiTheme();
+
+function applyUiTheme() {
+  const mode = uiTheme === "light" ? "light" : "dark";
+  document.documentElement.setAttribute("data-theme", mode);
+  if (document.body) {
+    document.body.classList.toggle("theme-light", mode === "light");
+    document.body.classList.toggle("theme-dark", mode !== "light");
+  }
+  document.querySelectorAll("[data-ui-theme-btn]").forEach(function (btn) {
+    btn.classList.toggle("active", btn.dataset.uiThemeBtn === mode);
+  });
+}
+
+function setUiTheme(theme) {
+  if (theme !== "dark" && theme !== "light") return;
+  uiTheme = theme;
+  try { localStorage.setItem("ui_theme", theme); } catch (e) {}
+  applyUiTheme();
 }
 
 function setUiLanguage(lang) {

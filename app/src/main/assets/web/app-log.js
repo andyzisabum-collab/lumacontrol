@@ -557,9 +557,13 @@ function appendLog(msg) {
   }
   if (msg.type === "sonar_obstacle" && msg.data) {
     sonarThresholdCm = msg.data.thresholdCm;
+    const dCm = typeof msg.data.distanceCm === "number" ? msg.data.distanceCm : -1;
+    const dMm = typeof msg.data.distanceMm === "number" ? msg.data.distanceMm : (dCm >= 0 ? dCm * 10 : -1);
     sonarHistory.push({
       triggered: !!msg.data.triggered,
-      distanceCm: typeof msg.data.distanceCm === "number" ? msg.data.distanceCm : -1
+      distanceCm: dCm,
+      distanceMm: dMm,
+      confidence: typeof msg.data.confidence === "number" ? msg.data.confidence : null
     });
     if (sonarHistory.length > SONAR_HISTORY_LEN) {
       sonarHistory.shift();
@@ -711,6 +715,7 @@ window.addEventListener("DOMContentLoaded", function () {
   // 實驗 tab 面板 token 狀態行（有卡先做；auth/status 永遠開放，不用驚 401）。
   if (typeof panelAuthRefreshStatus === "function") panelAuthRefreshStatus();
   applyUiLanguage();
+  if (typeof applyUiTheme === "function") applyUiTheme();
   refreshVolume();
   if (typeof gamepadInitPage === "function") gamepadInitPage();
   // 按鈕只識推不懂讀那幾組：入頁問回機身真態擺回個按鈕（mapping toggle 改過都會對回）。

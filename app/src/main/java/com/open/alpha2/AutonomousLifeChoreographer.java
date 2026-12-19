@@ -299,17 +299,18 @@ public final class AutonomousLifeChoreographer {
      * </ul>
      */
     public static int[] buildSoccerFootBendPose(int stageIdx, int headPanDeg) {
-        int pan = Math.max(92, Math.min(148, headPanDeg));
+        int pan = SoccerBallLogic.clampSoccerPan(headPanDeg);
+        int tilt = SoccerBallLogic.clampSoccerTilt(SoccerBallLogic.SOCCER_LOOK_DOWN_TILT);
         int[] armMidR  = {186, 195, 119};
         int[] armMidL  = {54,   45, 121};
         if (stageIdx == 0 || stageIdx == 2) {
             return composePose(armMidR, armMidL, LEG_SOCCER_MID_R, LEG_SOCCER_MID_L,
-                    116, 116, 120, SoccerBallLogic.SOCCER_LOOK_DOWN_TILT);
+                    116, 116, 120, tilt);
         }
         int[] armDeepR = {230, 196, 120};
         int[] armDeepL = {10,   44, 120};
         return composePose(armDeepR, armDeepL, LEG_SOCCER_DEEP_R, LEG_SOCCER_DEEP_L,
-                116, 116, pan, SoccerBallLogic.SOCCER_LOOK_DOWN_TILT);
+                116, 116, pan, tilt);
     }
 
     /** 4-stage natural human morning stretch (arms smoothly overhead + slight proud chest lift). */

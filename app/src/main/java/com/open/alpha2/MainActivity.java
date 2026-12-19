@@ -472,6 +472,15 @@ public class MainActivity extends Activity implements XiaozhiBridge.HostState, G
         soccerCenter = new SoccerCenter(this, cameraController, walkCenter, actionDirect,
                 ubxApi, ubxPlayer, ledCenter, sonarCenter);
         soccerCenter.setFallRecoveryCenter(fallRecoveryCenter);
+        soccerCenter.setAutonomyCenter(autonomyCenter);
+        autonomyCenter.setSoccerCenter(soccerCenter);
+        fallRecoveryCenter.setFallSlackenHook(new Runnable() {
+            @Override public void run() {
+                if (autonomyCenter != null) {
+                    try { autonomyCenter.slackenServosNowResponse(); } catch (Throwable ignored) {}
+                }
+            }
+        });
         soccerCenter.setOnStartExclusive(new Runnable() {
             @Override public void run() {
                 if (autonomyCenter != null) { try { autonomyCenter.stopAllMotion(); } catch (Throwable ignored) {} }

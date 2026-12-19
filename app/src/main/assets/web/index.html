@@ -5,7 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>Luma Control 3.1</title>
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3CradialGradient id='g' cx='34%25' cy='30%25' r='70%25'%3E%3Cstop offset='0%25' stop-color='%23ffffff'/%3E%3Cstop offset='42%25' stop-color='%23bfdbfe'/%3E%3Cstop offset='85%25' stop-color='%236366f1'/%3E%3Cstop offset='100%25' stop-color='%231e1b4b'/%3E%3C/radialGradient%3E%3C/defs%3E%3Ccircle cx='32' cy='32' r='26' fill='url(%23g)'/%3E%3Ccircle cx='32' cy='32' r='30' fill='none' stroke='%23bfdbfe' stroke-opacity='0.35' stroke-width='1.5'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="style.css?v=20261218c">
+<link rel="stylesheet" href="style.css?v=20261218e">
+<script>(function(){try{if(localStorage.getItem("ui_theme")==="light"){document.documentElement.setAttribute("data-theme","light");}}catch(e){}})();</script>
 </head>
 <body class="has-log-dock">
 
@@ -402,7 +403,6 @@
       <div class="autonomy-sensor-pills" role="group" aria-label="Wall detection sensor">
         <button type="button" class="autonomy-sensor-pill is-active" data-wall-sensor="sonar" onclick="autonomySetWallSensor('sonar')" data-i18n="autonomy_ws_sonar">聲納 + 相機</button>
         <button type="button" class="autonomy-sensor-pill" data-wall-sensor="pir" onclick="autonomySetWallSensor('pir')" data-i18n="autonomy_ws_pir">PIR + 相機</button>
-        <button type="button" class="autonomy-sensor-pill" data-wall-sensor="both" onclick="autonomySetWallSensor('both')" data-i18n="autonomy_ws_both">兩者 + 相機</button>
         <button type="button" class="autonomy-sensor-pill" data-wall-sensor="camera" onclick="autonomySetWallSensor('camera')" data-i18n="autonomy_ws_camera">僅相機</button>
       </div>
     </div>
@@ -427,13 +427,6 @@
       </div>
       <div class="row" style="margin-top:10px">
         <button type="button" onclick="autonomyAnalyzeNow('general')" data-i18n="autonomy_inspect_btn">看看周圍</button>
-        <label class="inline-soft-toggle" for="autonomyPhotoAiToggle">
-          <span data-i18n="autonomy_sw_photo_t">自動解析相片</span>
-          <span class="cyber-switch">
-            <input id="autonomyPhotoAiToggle" type="checkbox" checked onchange="autonomyTogglePhotoAi(this.checked)">
-            <span class="cyber-switch-track"></span>
-          </span>
-        </label>
       </div>
       <details class="soft-disclosure">
         <summary data-i18n="autonomy_thoughts_disclosure">思緒與空間記憶</summary>
@@ -709,6 +702,11 @@
           <button type="button" data-ui-lang-btn="zh" onclick="setUiLanguage('zh')">中文</button>
           <button type="button" data-ui-lang-btn="en" onclick="setUiLanguage('en')">English</button>
         </span>
+        <span class="backend-switch-label theme-switch-label" data-i18n="theme_switch_label" style="margin-left:10px">外觀：</span>
+        <span class="lang-toggle theme-toggle">
+          <button type="button" data-ui-theme-btn="dark" onclick="setUiTheme('dark')" data-i18n="theme_dark">深色</button>
+          <button type="button" data-ui-theme-btn="light" onclick="setUiTheme('light')" data-i18n="theme_light">淺色</button>
+        </span>
       </div>
       <div class="row volume-row">
         <span class="volume-icon">🔈</span>
@@ -845,6 +843,15 @@
           </span>
         </label>
         <span data-i18n="fall_toggle_label">跌倒時放鬆頭同雙手（雙腳保持上力），並自動起身</span>
+      </div>
+      <div class="row" style="margin-top:8px;">
+        <label class="switch-label">
+          <span class="toggle-switch">
+            <input type="checkbox" id="fallSlackenEnabled" onchange="fallSlackenToggle()">
+            <span class="toggle-track"></span>
+          </span>
+        </label>
+        <span data-i18n="fall_slacken_label">Fall Slacken（傾角超過 80° 放鬆所有舵機，直至主頁按「重新上電起身」）</span>
       </div>
       <div class="row" style="margin-top:4px;">
         <span data-i18n="fall_axes_label">加速度軸映射</span>
@@ -2418,9 +2425,9 @@
        3. 中間檔案之間沒有排序依賴（function hoisting），保持原 section 順序方便對照。
      尾段 inline <script> 會覆寫 window.onAccelSample，假設 app-accel.js 已定義原本版本——
      所以全部 <script src> 一定要行完才到那個 inline script。 -->
-<script src="app-core.js?v=20261218b"></script>
+<script src="app-core.js?v=20261218d"></script>
 <script src="api-client.js?v=20261218a"></script>
-<script src="app-status.js?v=20261218b"></script>
+<script src="app-status.js?v=20261218c"></script>
 <script src="app-actions.js?v=20261218b"></script>
 <script src="app-speech.js?v=20261117a"></script>
 <script src="app-vosk.js?v=20261001a"></script>
@@ -2434,17 +2441,17 @@
 <script src="app-radio.js?v=20261117a"></script>
 <script src="app-group.js?v=20261218b"></script>
 <script src="app-mic.js?v=20261017a"></script>
-<script src="app-accel.js?v=20261117a"></script>
+<script src="app-accel.js?v=20261218c"></script>
 <script src="app-qr.js?v=20261001a"></script>
 <script src="app-chest.js?v=20261017a"></script>
 <script src="app-actions-pack.js?v=20261218b"></script>
 <script src="app-apk.js?v=20261001a"></script>
 <script src="app-policy.js?v=20261106a"></script>
-<script src="app-fall.js?v=20261117a"></script>
-<script src="app-autonomy.js?v=20261218b"></script>
+<script src="app-fall.js?v=20261218a"></script>
+<script src="app-autonomy.js?v=20261218d"></script>
 <script src="app-games.js?v=20261218b"></script>
 <script src="app-chess.js?v=20261218b"></script>
-<script src="app-log.js?v=20261213a"></script>
+<script src="app-log.js?v=20261218d"></script>
 
 <!-- ============================================================
      Sample: 4角度傾側控制頭/眼 LED

@@ -57,8 +57,8 @@ public final class LedCenter {
     //   Row 2 (中 9:00/3:00): #7=64, #3=4
     //   Row 3 (下 7:30/4:30): #6=128, #4=2
     //   Row 4 (底 6:00): #5 = 1（眨眼全程常亮不滅！）
-    public static final int EYE_BLINK_COLOR = 7;          // 7 = 白 (white)
-    public static final int EYE_BLINK_BRIGHTNESS = 9;     // 9 = 最亮
+    public static final int EYE_BLINK_COLOR = 7;          // 預設 7 = 白 (white)，使用者改色後跟隨使用者選色
+    public static final int EYE_BLINK_BRIGHTNESS = 9;     // 預設 9 = 最亮
     public static final int EYE_MASK_ALL = 255;           // 全開
     public static final int EYE_MASK_BOTTOM_ROW = 1;      // #5 (6:00) 底行常亮
     public static final int[] EYE_BLINK_CLOSE_MASKS = {
@@ -73,10 +73,18 @@ public final class LedCenter {
     public static final int EYE_BLINK_COUNT = 2;
 
     private volatile boolean eyeBlinkRunning = false;
+    private volatile boolean eyeBlinkEnabled = true;
+    private volatile int eyeBlinkColor = EYE_BLINK_COLOR;
+    private volatile int eyeBlinkBrightness = EYE_BLINK_BRIGHTNESS;
+    private volatile int eyeBlinkBaseMaskP3 = EYE_MASK_ALL;
+    private volatile int eyeBlinkBaseMaskP4 = EYE_MASK_ALL;
     private volatile int currentEyeBlinkMask = EYE_MASK_ALL;
+    private volatile long nextEyeBlinkAtMs = 0L;
+    private final java.util.concurrent.atomic.AtomicInteger eyeBlinkGen =
+            new java.util.concurrent.atomic.AtomicInteger(0);
     private Thread eyeBlinkThread = null;
 
-    /** 啟動常亮白眼＋每 15 秒雙眨眼背景線程（冪等）。 */
+    /** 啟動常亮眼燈＋每 15 秒雙眨眼背景線程（冪等）。預設白眼，使用者改色後維持並以該色眨眼。 */
     public synchronized void startEyeBlinkLoop() {
         if (eyeBlinkRunning) return;
         eyeBlinkRunning = true;
@@ -100,17 +108,44 @@ public final class LedCenter {
         if (t != null) t.interrupt();
     }
 
-    private void applyWhiteEyesMask(int mask) {
-        currentEyeBlinkMask = mask;
+    /** 同步使用者選擇的眼燈狀態給眨眼線程：long/raw 保持眨眼並套用使用者色/亮度/遮罩，
+     *  stop/flash/chase/dual 則暫停眨眼以免覆蓋使用者效果。 */
+    private void syncEyeBlinkState(boolean enableBlink, int color, int brightness,
+                                   int p3, int p4, boolean triggerBlinkSoon) {
+        int prevColor = eyeBlinkColor;
+        eyeBlinkColor = color;
+        eyeBlinkBrightness = brightness;
+        eyeBlinkBaseMaskP3 = p3;
+        eyeBlinkBaseMaskP4 = p4;
+        eyeBlinkEnabled = enableBlink;
+        currentEyeBlinkMask = EYE_MASK_ALL;
+        eyeBlinkGen.incrementAndGet();
+        if (enableBlink && (triggerBlinkSoon || color != prevColor)) {
+            nextEyeBlinkAtMs = android.os.SystemClock.elapsedRealtime() + 220L;
+        } else if (enableBlink) {
+            nextEyeBlinkAtMs = android.os.SystemClock.elapsedRealtime() + EYE_BLINK_INTERVAL_MS;
+        }
+    }
+
+    private void applyEyeBlinkMask(int closeMask) {
+        if (!eyeBlinkEnabled) return;
+        currentEyeBlinkMask = closeMask;
         if (com.ubtechinc.alpha.hardware.MotionLock.isFull() || PowerControl.isInSavePower()) {
+            return;
+        }
+        int color = eyeBlinkColor;
+        int brightness = eyeBlinkBrightness;
+        int maskP3 = eyeBlinkBaseMaskP3 & closeMask;
+        int maskP4 = eyeBlinkBaseMaskP4 & closeMask;
+        if (maskP3 == 0 && maskP4 == 0 && closeMask == EYE_MASK_ALL) {
             return;
         }
         try {
             DirectLedController.setEye5MicRaw(
-                    EYE_BLINK_COLOR, EYE_BLINK_BRIGHTNESS,
-                    mask, mask, Integer.MAX_VALUE, 0, Integer.MAX_VALUE, 0);
+                    color, brightness,
+                    maskP3, maskP4, Integer.MAX_VALUE, 0, Integer.MAX_VALUE, 0);
         } catch (Throwable t) {
-            Log.w(TAG, "applyWhiteEyesMask failed: " + t.getMessage());
+            Log.w(TAG, "applyEyeBlinkMask failed: " + t.getMessage());
         }
     }
 
@@ -120,7 +155,7 @@ public final class LedCenter {
             long rem = deadline - android.os.SystemClock.elapsedRealtime();
             if (rem <= 0L) return true;
             try {
-                Thread.sleep(Math.min(rem, 400L));
+                Thread.sleep(Math.min(rem, 150L));
             } catch (InterruptedException e) {
                 return false;
             }
@@ -129,60 +164,75 @@ public final class LedCenter {
     }
 
     private void runEyeBlinkLoop() {
-        // 開機後立即點亮全白眼（並於 1.5 秒後再補一次，防止驅動初始化競態）
-        applyWhiteEyesMask(EYE_MASK_ALL);
+        // 開機後立即點亮預設眼燈（並於 1.5 秒後再補一次，防止驅動初始化競態）
+        applyEyeBlinkMask(EYE_MASK_ALL);
         if (!sleepBlinkInterruptible(1500L)) return;
-        applyWhiteEyesMask(EYE_MASK_ALL);
+        if (eyeBlinkEnabled) {
+            applyEyeBlinkMask(EYE_MASK_ALL);
+        }
 
-        long nextBlinkAt = android.os.SystemClock.elapsedRealtime() + EYE_BLINK_INTERVAL_MS;
+        nextEyeBlinkAtMs = android.os.SystemClock.elapsedRealtime() + EYE_BLINK_INTERVAL_MS;
         boolean wasPaused = false;
 
         while (eyeBlinkRunning) {
-            boolean paused = com.ubtechinc.alpha.hardware.MotionLock.isFull()
+            boolean paused = !eyeBlinkEnabled
+                    || com.ubtechinc.alpha.hardware.MotionLock.isFull()
                     || PowerControl.isInSavePower();
             if (paused) {
                 wasPaused = true;
-                if (!sleepBlinkInterruptible(500L)) return;
+                if (!sleepBlinkInterruptible(250L)) return;
                 continue;
             }
             if (wasPaused) {
                 wasPaused = false;
-                applyWhiteEyesMask(EYE_MASK_ALL);
-                nextBlinkAt = android.os.SystemClock.elapsedRealtime() + EYE_BLINK_INTERVAL_MS;
+                if (com.ubtechinc.alpha.hardware.MotionLock.isFull() || PowerControl.isInSavePower()) {
+                    continue;
+                }
+                applyEyeBlinkMask(EYE_MASK_ALL);
+                long nowResume = android.os.SystemClock.elapsedRealtime();
+                if (nextEyeBlinkAtMs <= nowResume) {
+                    nextEyeBlinkAtMs = nowResume + EYE_BLINK_INTERVAL_MS;
+                }
             }
 
             long now = android.os.SystemClock.elapsedRealtime();
-            if (now < nextBlinkAt) {
-                if (!sleepBlinkInterruptible(Math.min(500L, nextBlinkAt - now))) return;
+            long target = nextEyeBlinkAtMs;
+            if (now < target) {
+                if (!sleepBlinkInterruptible(Math.min(200L, target - now))) return;
                 continue;
             }
 
-            nextBlinkAt = now + EYE_BLINK_INTERVAL_MS;
+            nextEyeBlinkAtMs = now + EYE_BLINK_INTERVAL_MS;
+            int myGen = eyeBlinkGen.get();
 
             if (HardwareVersion.is2Mic()) {
-                // 2-mic 硬體無逐粒 mask：維持常亮白眼
-                applyWhiteEyesMask(EYE_MASK_ALL);
+                // 2-mic 硬體無逐粒 mask：維持使用者選定顏色常亮
+                applyEyeBlinkMask(EYE_MASK_ALL);
                 continue;
             }
 
-            // 經典雙眨眼：由上至下逐行熄滅（底行 #5 全程常亮），完畢瞬間恢復全白；共眨 2 次，約 1 秒
-            for (int b = 0; b < EYE_BLINK_COUNT && eyeBlinkRunning; b++) {
-                if (com.ubtechinc.alpha.hardware.MotionLock.isFull() || PowerControl.isInSavePower()) {
+            // 經典雙眨眼：以使用者目前選定的顏色與亮度由上至下逐行熄滅（底行 #5 常亮），共眨 2 次
+            for (int b = 0; b < EYE_BLINK_COUNT && eyeBlinkRunning && eyeBlinkEnabled; b++) {
+                if (eyeBlinkGen.get() != myGen
+                        || com.ubtechinc.alpha.hardware.MotionLock.isFull()
+                        || PowerControl.isInSavePower()) {
                     break;
                 }
-                for (int s = 0; s < EYE_BLINK_CLOSE_MASKS.length && eyeBlinkRunning; s++) {
-                    applyWhiteEyesMask(EYE_BLINK_CLOSE_MASKS[s]);
+                for (int s = 0; s < EYE_BLINK_CLOSE_MASKS.length && eyeBlinkRunning && eyeBlinkEnabled; s++) {
+                    if (eyeBlinkGen.get() != myGen) break;
+                    applyEyeBlinkMask(EYE_BLINK_CLOSE_MASKS[s]);
                     if (!sleepBlinkInterruptible(EYE_BLINK_STEP_MS[s])) return;
                 }
-                // 上面各行熄完後，瞬間恢復全白眼
-                applyWhiteEyesMask(EYE_MASK_ALL);
+                if (!eyeBlinkEnabled || eyeBlinkGen.get() != myGen) break;
+                // 上面各行熄完後，瞬間恢復為使用者目前選定的顏色／遮罩
+                applyEyeBlinkMask(EYE_MASK_ALL);
                 if (b + 1 < EYE_BLINK_COUNT) {
                     if (!sleepBlinkInterruptible(EYE_BLINK_DOUBLE_GAP_MS)) return;
                 }
             }
-            // 保底確保眨眼結束後保持全白眼
-            if (eyeBlinkRunning) {
-                applyWhiteEyesMask(EYE_MASK_ALL);
+            // 保底確保眨眼結束後保持使用者選定顏色與遮罩
+            if (eyeBlinkRunning && eyeBlinkEnabled && eyeBlinkGen.get() == myGen) {
+                applyEyeBlinkMask(EYE_MASK_ALL);
             }
         }
     }
@@ -499,10 +549,11 @@ public final class LedCenter {
             ops.add(DirectLedController.LedOp.head(h[0], h[1], h[2], h[3],
                     Integer.MAX_VALUE, 0, Integer.MAX_VALUE, 0));
         }
-        if (eyeBlinkRunning && !PowerControl.isInSavePower()) {
+        if (eyeBlinkRunning && eyeBlinkEnabled && !PowerControl.isInSavePower()) {
             int eyeMask = currentEyeBlinkMask;
-            ops.add(DirectLedController.LedOp.eye(EYE_BLINK_COLOR, EYE_BLINK_BRIGHTNESS,
-                    eyeMask, eyeMask, Integer.MAX_VALUE, 0, Integer.MAX_VALUE, 0));
+            ops.add(DirectLedController.LedOp.eye(eyeBlinkColor, eyeBlinkBrightness,
+                    eyeBlinkBaseMaskP3 & eyeMask, eyeBlinkBaseMaskP4 & eyeMask,
+                    Integer.MAX_VALUE, 0, Integer.MAX_VALUE, 0));
         } else {
             int[] e = DirectLedController.lastEyeParams();
             if (e != null) {
@@ -1382,6 +1433,8 @@ public final class LedCenter {
     public HttpServer.ApiResponse ledEyeSet(Map<String, String> query) {
         String preset = ApiValidator.requireLedEyePreset(query);
         if ("stop".equals(preset)) {
+            eyeBlinkEnabled = false;
+            eyeBlinkGen.incrementAndGet();
             boolean stopped = DirectLedController.stopEye5Mic();
             return MainActivity.sentReadyResponse(stopped, headerReady());
         }
@@ -1394,6 +1447,9 @@ public final class LedCenter {
         // 逐粒試燈：preset 跟住現在正在著的 mask（不帶＝全開，兼容舊客/Blockly）。
         int p3 = ApiValidator.optionalIntRange(query, "p3", 0, 255, 255);
         int p4 = ApiValidator.optionalIntRange(query, "p4", 0, 255, 255);
+        boolean isLong = "long".equals(preset);
+        boolean colorChanged = color != eyeBlinkColor;
+        syncEyeBlinkState(isLong && (p3 != 0 || p4 != 0), color, brightness, p3, p4, isLong && colorChanged);
         boolean sent = DirectLedController.setEye5MicRaw(color, brightness, p3, p4, p5, p6, Integer.MAX_VALUE, p8);
         return MainActivity.sentReadyResponse(sent, headerReady());
     }
@@ -1425,6 +1481,7 @@ public final class LedCenter {
         int brightness = ApiValidator.requireBrightness(query);
         int p3 = ApiValidator.requireIntRange(query, "p3", 0, 255);
         int p4 = ApiValidator.requireIntRange(query, "p4", 0, 255);
+        syncEyeBlinkState(p3 != 0 || p4 != 0, color, brightness, p3, p4, false);
         boolean sent = DirectLedController.setEye5MicRaw(color, brightness, p3, p4,
                 Integer.MAX_VALUE, 0, Integer.MAX_VALUE, 0);
         return MainActivity.sentReadyResponse(sent, headerReady());

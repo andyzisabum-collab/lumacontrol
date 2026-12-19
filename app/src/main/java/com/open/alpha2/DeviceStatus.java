@@ -53,6 +53,16 @@ public final class DeviceStatus implements SensorEventListener {
         sensorManager = (SensorManager) appContext.getSystemService(Context.SENSOR_SERVICE);
         accelerometerSensor = sensorManager != null
                 ? sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) : null;
+        // Restore user's saved accelerometer preference (strictly OFF by default).
+        final boolean savedAccel = appContext.getSharedPreferences(PREFS_ACCEL, Context.MODE_PRIVATE)
+                .getBoolean(KEY_ACCEL_ENABLED, false);
+        if (savedAccel && accelerometerSensor != null && mainHandler != null) {
+            mainHandler.post(new Runnable() {
+                @Override public void run() {
+                    setAccelerometerEnabledTransient(true);
+                }
+            });
+        }
     }
 
     public HttpServer.ApiResponse wifiStatus() {
@@ -238,24 +248,27 @@ public final class DeviceStatus implements SensorEventListener {
     }
 
     /**
-     * 胸板 0x8D 過熱警示（~5s 一幀，param[0] = level，實測 2）。
-     * 只在 level 變先 publish battery event；30 秒無新 frame 自動回落 0。
+     * 胸板 0x8D 過熱警示（~5s 一幀，param[0] = level；實測正常/資訊幀會報 2，只喺 level==1 先算真正過熱）。
+     * 只在有效警示狀態改變先 publish battery event；30 秒無新 frame 自動回落 0。
      */
     public void onChestTempBeyond(int level) {
         if (level < 0) return;
+        int effective = (level == 1) ? 1 : 0;
         boolean changed;
         synchronized (batteryLock) {
-            changed = chestTempBeyondLevel != level;
-            chestTempBeyondLevel = level;
-            chestTempBeyondAtMs = SystemClock.elapsedRealtime();
+            changed = chestTempBeyondLevel != effective;
+            chestTempBeyondLevel = effective;
+            chestTempBeyondAtMs = (effective == 1) ? SystemClock.elapsedRealtime() : 0L;
         }
         if (changed) {
-            Log.i(TAG, "chest temp beyond level=" + level);
+            Log.i(TAG, "chest temp beyond rawLevel=" + level + " effective=" + effective);
             publishBatteryEvent();
         }
         if (mainHandler != null) {
             mainHandler.removeCallbacks(tempBeyondClearCheck);
-            mainHandler.postDelayed(tempBeyondClearCheck, TEMP_BEYOND_TIMEOUT_MS + 1000L);
+            if (effective == 1) {
+                mainHandler.postDelayed(tempBeyondClearCheck, TEMP_BEYOND_TIMEOUT_MS + 1000L);
+            }
         }
     }
 
@@ -277,11 +290,11 @@ public final class DeviceStatus implements SensorEventListener {
         }
     };
 
-    /** 讀目前有效的過熱 level（0=正常；>0=警示）。必須在 batteryLock 內呼叫。 */
+    /** 讀目前有效的過熱 level（0=正常；1=警示）。必須在 batteryLock 內呼叫。 */
     private int currentTempBeyondLocked() {
-        if (chestTempBeyondLevel <= 0) return 0;
+        if (chestTempBeyondLevel != 1) return 0;
         if (SystemClock.elapsedRealtime() - chestTempBeyondAtMs > TEMP_BEYOND_TIMEOUT_MS) return 0;
-        return chestTempBeyondLevel;
+        return 1;
     }
 
     /**
@@ -490,6 +503,8 @@ public final class DeviceStatus implements SensorEventListener {
     // 度。預設關閉——只有在至少一個瀏覽器分頁透過下方「accelerator/set」端點
     // 將其開啟時才會註冊，使閒置的工作階段不必為無人觀看的感測器回呼／
     // WebSocket 流量付出代價。
+    private static final String PREFS_ACCEL = "device_status_prefs";
+    private static final String KEY_ACCEL_ENABLED = "accel_enabled";
     private SensorManager sensorManager;
     private Sensor accelerometerSensor;
     private volatile boolean accelerometerEnabled = false;
@@ -538,11 +553,52 @@ public final class DeviceStatus implements SensorEventListener {
      * MainActivity.registerGestureController() 中設定的方式一致。
      */
     public synchronized void setAccelerometerEnabled(boolean enabled) {
+        setAccelerometerEnabledInternal(enabled, true);
+    }
+
+    /** Temporarily enables/disables accelerometer without overwriting the user's persisted toggle. */
+    public synchronized void setAccelerometerEnabledTransient(boolean enabled) {
+        setAccelerometerEnabledInternal(enabled, false);
+    }
+
+    /** Thread-safe transient toggle (dispatches onto mainHandler when called from a worker thread). */
+    public void setAccelerometerEnabledTransientBlocking(final boolean enabled) {
+        if (onMainThread()) {
+            setAccelerometerEnabledTransient(enabled);
+            return;
+        }
+        if (mainHandler == null) return;
+        final CountDownLatch latch = new CountDownLatch(1);
+        mainHandler.post(new Runnable() {
+            @Override public void run() {
+                try {
+                    setAccelerometerEnabledTransient(enabled);
+                } finally {
+                    latch.countDown();
+                }
+            }
+        });
+        try {
+            latch.await(1500, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private void setAccelerometerEnabledInternal(boolean enabled, boolean persist) {
         if (sensorManager == null || accelerometerSensor == null) {
             accelerometerEnabled = false;
+            if (persist) {
+                appContext.getSharedPreferences(PREFS_ACCEL, Context.MODE_PRIVATE)
+                        .edit().putBoolean(KEY_ACCEL_ENABLED, false).apply();
+            }
             return;
         }
         if (enabled == accelerometerEnabled) {
+            if (persist) {
+                appContext.getSharedPreferences(PREFS_ACCEL, Context.MODE_PRIVATE)
+                        .edit().putBoolean(KEY_ACCEL_ENABLED, enabled).apply();
+            }
             return;
         }
         if (enabled) {
@@ -556,6 +612,10 @@ public final class DeviceStatus implements SensorEventListener {
             synchronized (accelEma) { accelEmaInit = false; accelFastInit = false; }
         }
         accelerometerEnabled = enabled;
+        if (persist) {
+            appContext.getSharedPreferences(PREFS_ACCEL, Context.MODE_PRIVATE)
+                    .edit().putBoolean(KEY_ACCEL_ENABLED, enabled).apply();
+        }
     }
 
     private final Object walkAccelLock = new Object();
@@ -579,7 +639,7 @@ public final class DeviceStatus implements SensorEventListener {
         if (needEnable) {
             mainHandler.post(new Runnable() {
                 @Override public void run() {
-                    setAccelerometerEnabled(true);
+                    setAccelerometerEnabledTransient(true);
                 }
             });
         }
@@ -600,7 +660,7 @@ public final class DeviceStatus implements SensorEventListener {
                     synchronized (walkAccelLock) {
                         if (walkAccelRefs > 0) return;
                     }
-                    setAccelerometerEnabled(false);
+                    setAccelerometerEnabledTransient(false);
                 }
             });
         }

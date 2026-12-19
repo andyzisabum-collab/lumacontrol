@@ -50,7 +50,13 @@ public final class SoccerCenter {
     private final LedCenter ledCenter;
     private final SonarCenter sonarCenter;
     private volatile FallRecoveryCenter fallRecoveryCenter;
+    private volatile AutonomyCenter autonomyCenter;
     private volatile Runnable onStartExclusive;
+
+    // Kick mutex + 1 s cooldown so accelerometer/fall checks never abort active kicks
+    private final Object kickLock = new Object();
+    private static final long KICK_COOLDOWN_MS = 1_000L;
+    private volatile boolean kickInProgress = false;
 
     private final Object stateLock = new Object();
     private volatile boolean running = false;
@@ -64,6 +70,11 @@ public final class SoccerCenter {
     private volatile int kickCount = 0;
     private volatile String lastKickLeg = "";
     private volatile long lastKickAtMs = 0L;
+
+    // Pan-only head lock-on & lost-ball search sequence state
+    private volatile int currentHeadPan = WalkFollower.PAN_HOME;
+    private int lostBallSearchStep = 0;
+    private boolean kickRecheckDone = false;
 
     // Live vision detection state (updated on camera sampling worker)
     private volatile SoccerBallLogic.BallDetection latestDet = SoccerBallLogic.BallDetection.none();
@@ -136,8 +147,17 @@ public final class SoccerCenter {
         this.fallRecoveryCenter = frc;
     }
 
+    public void setAutonomyCenter(AutonomyCenter ac) {
+        this.autonomyCenter = ac;
+    }
+
     public void setOnStartExclusive(Runnable hook) {
         this.onStartExclusive = hook;
+    }
+
+    private boolean isSlackened() {
+        AutonomyCenter ac = autonomyCenter;
+        return ac != null && ac.isServosSlackened();
     }
 
     public boolean isRunning() {
@@ -183,6 +203,9 @@ public final class SoccerCenter {
         if (MotionLock.isLocked()) {
             return HttpServer.ApiResponse.ok("{\"ok\":false,\"error\":\"low battery motion lock\"}");
         }
+        if (isSlackened()) {
+            return HttpServer.ApiResponse.ok("{\"ok\":false,\"error\":\"servos slackened — tap Power Back On first\"}");
+        }
         if (query != null && !query.isEmpty()) {
             setConfig(query);
         }
@@ -218,6 +241,9 @@ public final class SoccerCenter {
             sawBallWhileChasing = false;
             lastChaseSawBallAtMs = 0L;
             lastBallSeenAtMs = 0L;
+            currentHeadPan = WalkFollower.PAN_HOME;
+            lostBallSearchStep = 0;
+            kickRecheckDone = false;
             if (!subscribed) {
                 cameraController.subscribe(frameListener);
                 subscribed = true;
@@ -250,6 +276,15 @@ public final class SoccerCenter {
     }
 
     public void stopInternal(String reason) {
+        stopInternalImpl(reason, true);
+    }
+
+    /** #1 priority Slacken Servos stop: halts soccer immediately without sending any stand-up pose. */
+    public void stopInternalWithoutStandUp(String reason) {
+        stopInternalImpl(reason, false);
+    }
+
+    private void stopInternalImpl(String reason, boolean standUpAfter) {
         Thread vThread;
         Thread cThread;
         synchronized (stateLock) {
@@ -283,7 +318,7 @@ public final class SoccerCenter {
         try { ubxPlayer.stop(); } catch (Throwable ignored) {}
         try { ledCenter.setSoccerHeadLed(false); } catch (Throwable ignored) {}
         try {
-            if (actionDirect != null && !isFallBusy() && !MotionLock.isLocked()) {
+            if (standUpAfter && actionDirect != null && !isSlackened() && !MotionLock.isLocked()) {
                 actionDirect.standUp();
             }
         } catch (Throwable ignored) {}
@@ -478,15 +513,35 @@ public final class SoccerCenter {
     // ---- Autonomous Soccer Control Loop ----
 
     private boolean isFallBusy() {
-        FallRecoveryCenter frc = fallRecoveryCenter;
-        return frc != null && frc.isFallOrRecoveryActive();
+        // Active kicks hold KickLock + posture guard and are never aborted by accelerometer checks
+        if (kickInProgress) return false;
+        return isSlackened();
     }
 
     private void lookDownNow(int moveMs) {
-        if (ubxApi == null) return;
+        if (ubxApi == null || isSlackened()) return;
         try {
-            ubxApi.servoSendOneCode(WalkFollower.PAN_ID, WalkFollower.PAN_HOME, moveMs);
-            ubxApi.servoSendOneCode(WalkFollower.TILT_ID, SoccerBallLogic.SOCCER_LOOK_DOWN_TILT, moveMs);
+            int pan = SoccerBallLogic.clampSoccerPan(currentHeadPan);
+            int tilt = SoccerBallLogic.clampSoccerTilt(SoccerBallLogic.SOCCER_LOOK_DOWN_TILT);
+            ubxApi.servoSendOneCode(WalkFollower.PAN_ID, pan, moveMs);
+            ubxApi.servoSendOneCode(WalkFollower.TILT_ID, tilt, moveMs);
+        } catch (Throwable ignored) {}
+    }
+
+    /** Pan-only head lock-on: tracks ball X within safe endstops (100-140) while keeping tilt locked at 138. */
+    private void trackHeadPanOnly(SoccerBallLogic.BallDetection det) {
+        if (ubxApi == null || det == null || !det.found || isSlackened()) return;
+        float dx = det.fx - 0.50f;
+        if (Math.abs(dx) <= 0.06f) return;
+        int step = Math.round(dx * 16.0f);
+        if (step == 0) step = (dx > 0f) ? 1 : -1;
+        int nextPan = SoccerBallLogic.clampSoccerPan(currentHeadPan + step);
+        if (nextPan == currentHeadPan) return;
+        currentHeadPan = nextPan;
+        int tilt = SoccerBallLogic.clampSoccerTilt(SoccerBallLogic.SOCCER_LOOK_DOWN_TILT);
+        try {
+            ubxApi.servoSendOneCode(WalkFollower.PAN_ID, nextPan, 140);
+            ubxApi.servoSendOneCode(WalkFollower.TILT_ID, tilt, 140);
         } catch (Throwable ignored) {}
     }
 
@@ -535,25 +590,12 @@ public final class SoccerCenter {
                     stopInternal("Low battery motion lock — paused soccer.");
                     break;
                 }
-
-                // Yield cleanly to FallRecovery if the robot tips over, then resume soccer!
-                if (isFallBusy()) {
-                    phase = "FALL_RECOVERING";
-                    lastEvent = "Recovering balance before returning to soccer...";
-                    ubxPlayer.setForcedHeadTiltDeg(-1);
-                    try { walkCenter.setGazeOffset(0.0, 0.0); } catch (Throwable ignored) {}
-                    try { walkCenter.release(); } catch (Throwable ignored) {}
-                    while (running && !shutdownRequested && isFallBusy()) {
-                        if (!sleepInterruptibly(200)) break;
-                    }
-                    if (!running || shutdownRequested) break;
-                    ubxPlayer.setForcedHeadTiltDeg(SoccerBallLogic.SOCCER_LOOK_DOWN_TILT);
-                    lookDownNow(320);
-                    if (!sleepInterruptibly(450)) break;
-                    continue;
+                if (isSlackened()) {
+                    stopInternalWithoutStandUp("Servos slackened — stopped soccer.");
+                    break;
                 }
 
-                // After a proportional close-in walk or precision turn from a previous bend check,
+                // After a proportional close-in walk or turn from a previous bend check,
                 // IMMEDIATELY bend down deeply (+48 deg) again to verify ball is <= 2.0 cm from the white toes!
                 if (pendingCloseVerify) {
                     pendingCloseVerify = false;
@@ -576,6 +618,10 @@ public final class SoccerCenter {
                 // If we spotted the ball color cleanly and haven't done a bent-down precision lock yet
                 // (or our far-ball walk window expired / ball entered lower zone), BEND DOWN RIGHT AWAY!
                 long nowMs = System.currentTimeMillis();
+                if (fresh) {
+                    lostBallSearchStep = 0;
+                    trackHeadPanOnly(effectiveDet);
+                }
                 if (fresh && (needsBendOnSight
                         || (farChaseSuppressBendUntilMs > 0L && nowMs >= farChaseSuppressBendUntilMs)
                         || effectiveDet.fy >= 0.72f || effectiveDet.bottomY >= 0.85f)) {
@@ -643,28 +689,6 @@ public final class SoccerCenter {
                         break;
                     }
 
-                    case STEER_LEFT_SMALL:
-                    case STEER_RIGHT_SMALL: {
-                        boolean turnLeft = (act == SoccerBallLogic.SoccerAction.STEER_LEFT_SMALL);
-                        phase = "ALIGNING";
-                        lastEvent = "Micro-turning " + (turnLeft ? "left" : "right")
-                                + " (small) toward the " + ballColor.label.toLowerCase(Locale.US) + " ball...";
-                        executePrecisionTurn(turnLeft, PrecisionTurnPlanner.TurnSize.SMALL);
-                        needsBendOnSight = true;
-                        break;
-                    }
-
-                    case STEER_LEFT_MEDIUM:
-                    case STEER_RIGHT_MEDIUM: {
-                        boolean turnLeft = (act == SoccerBallLogic.SoccerAction.STEER_LEFT_MEDIUM);
-                        phase = "ALIGNING";
-                        lastEvent = "Precision-turning " + (turnLeft ? "left" : "right")
-                                + " (medium) toward the " + ballColor.label.toLowerCase(Locale.US) + " ball...";
-                        executePrecisionTurn(turnLeft, PrecisionTurnPlanner.TurnSize.MEDIUM);
-                        needsBendOnSight = true;
-                        break;
-                    }
-
                     case STEER_LEFT:
                     case STEER_RIGHT: {
                         boolean turnLeft = (act == SoccerBallLogic.SoccerAction.STEER_LEFT);
@@ -682,19 +706,32 @@ public final class SoccerCenter {
                     case SEARCH_TURN_LEFT:
                     case SEARCH_TURN_RIGHT:
                     default: {
-                        boolean turnLeft = (act == SoccerBallLogic.SoccerAction.SEARCH_TURN_LEFT);
+                        // Exact lost-ball search sequence:
+                        //   0: BEND, 1: LEFT, 2: BEND, 3: RIGHT, 4: RIGHT, 5: BEND, then loop (RIGHT, BEND)
                         phase = "SEARCHING";
                         sawBallWhileChasing = false;
                         pendingCloseVerify = false;
                         consecutiveCloseVerifySteps = 0;
+                        kickRecheckDone = false;
                         needsBendOnSight = true;
                         farChaseSuppressBendUntilMs = 0L;
-                        lastEvent = "Turning " + (turnLeft ? "left" : "right")
-                                + " looking down for the " + ballColor.label.toLowerCase(Locale.US) + " ball...";
                         stopWalkingIfActive();
                         if (!running || shutdownRequested || isFallBusy()) continue;
 
-                        executeResponsiveTurn(turnLeft, false);
+                        int step = lostBallSearchStep;
+                        boolean doBend = (step == 0 || step == 2 || step == 5)
+                                || (step > 5 && ((step - 6) % 2 == 1));
+                        boolean turnLeft = (step == 1);
+                        lostBallSearchStep++;
+
+                        if (doBend) {
+                            lastEvent = "Lost ball search — bending down to check feet...";
+                            executeBendDownBallCheck(null);
+                        } else {
+                            lastEvent = "Lost ball search — turning " + (turnLeft ? "left" : "right")
+                                    + " (step " + (step + 1) + ")...";
+                            executeResponsiveTurn(turnLeft, false);
+                        }
                         break;
                     }
                 }
@@ -783,41 +820,16 @@ public final class SoccerCenter {
      * so transitions between turns, chases, and kicks stay rock-solid and never lose sight of the ball.
      */
     private void sendSoccerReadyPose(int moveMs) {
-        if (ubxApi == null || MotionLock.isLocked() || isFallBusy()) return;
+        if (ubxApi == null || MotionLock.isLocked() || isSlackened()) return;
         int[] pose = {
                 120, 205, 120, 120, 35, 120, 120, 63, 145, 135,
                 120, 120, 177, 95, 105, 120, 120, 120,
-                WalkFollower.PAN_HOME, SoccerBallLogic.SOCCER_LOOK_DOWN_TILT
+                SoccerBallLogic.clampSoccerPan(WalkFollower.PAN_HOME),
+                SoccerBallLogic.clampSoccerTilt(SoccerBallLogic.SOCCER_LOOK_DOWN_TILT)
         };
         try {
             ubxApi.sendPose20(pose, moveMs);
         } catch (Throwable ignored) {}
-    }
-
-    /**
-     * Executes one of Alpha2's URDF-verified precision turning animations
-     * ({@link PrecisionTurnPlanner.TurnSize#SMALL} or {@link PrecisionTurnPlanner.TurnSize#MEDIUM})
-     * while keeping head locked ALL THE WAY DOWN (155 deg).
-     */
-    private void executePrecisionTurn(boolean turnLeft, PrecisionTurnPlanner.TurnSize size) {
-        stopWalkingIfActive();
-        if (!running || shutdownRequested || isFallBusy() || MotionLock.isLocked()) return;
-        try { ubxPlayer.stop(); } catch (Throwable ignored) {}
-
-        PrecisionTurnPlanner.TurnStage[] stages = PrecisionTurnPlanner.buildTurnSequence(
-                turnLeft, size, WalkFollower.PAN_HOME, SoccerBallLogic.SOCCER_LOOK_DOWN_TILT);
-        for (int i = 0; i < stages.length && running && !shutdownRequested; i++) {
-            if (MotionLock.isLocked() || isFallBusy()) return;
-            PrecisionTurnPlanner.TurnStage st = stages[i];
-            if (ubxApi != null) {
-                try {
-                    ubxApi.sendPose20(st.pose, st.moveMs);
-                } catch (Throwable ignored) {}
-            }
-            if (!sleepInterruptibly(st.pauseMs)) return;
-        }
-        // Brief settle pause so camera frames are sharp before bending down to re-measure
-        sleepInterruptibly(180L);
     }
 
     /**
@@ -830,9 +842,8 @@ public final class SoccerCenter {
      *   <li>If the ball is confirmed within {@link SoccerBallLogic#MAX_KICK_GAP_CM} ({@code <= 2.0 cm},
      *       tuned for Alpha2's ~2-inch real kick reach!) AND directly in front of the nearest white
      *       foot: stands cleanly up and immediately KICKS!</li>
-     *   <li>If the ball is slightly or moderately off-axis: runs our precision
-     *       {@link PrecisionTurnPlanner.TurnSize#SMALL} or {@link PrecisionTurnPlanner.TurnSize#MEDIUM}
-     *       turn and immediately bends down again to verify dead-on foot alignment!</li>
+     *   <li>If the ball is off-axis: performs a normal walking turn
+     *       ({@link #executeResponsiveTurn(boolean, boolean)}) and re-checks alignment.</li>
      *   <li>If the ball is straight ahead but {@code > 2.0 cm} away: walks forward for the
      *       6&times; Fast / 12&times; Slow centimeter duration
      *       ({@link SoccerBallLogic#computeCloseInWalkMs(float, boolean)}) with live camera
@@ -947,7 +958,7 @@ public final class SoccerCenter {
             }
         }
 
-        // 3) Measure exact centimeter distance from white feet to ball & decide kick / precision turn / 6x walk!
+        // 3) Measure exact centimeter distance from white feet to ball & decide kick / walk turn / 6x walk!
         SoccerBallLogic.BentDownDecision dec = SoccerBallLogic.decideBentDownAction(
                 foundDet, foundFeet, foundPan, lastFrameW, lastFrameH, preferLeftOnCenter);
         lastMeasuredGapCm = dec.gapCm;
@@ -955,23 +966,17 @@ public final class SoccerCenter {
         if (dec.action == null) {
             pendingCloseVerify = false;
             consecutiveCloseVerifySteps = 0;
+            kickRecheckDone = false;
             // Smart Far-Ball Fallback: if the ball was just spotted in the upper/mid upright frame
             // (so it was beyond the +48 deg bent-down FOV!), walk toward it cleanly instead of spinning away!
             if (preBendBall != null && preBendBall.found && preBendBall.fy < 0.75f) {
                 float dx = preBendBall.fx - 0.50f;
                 if (Math.abs(dx) > 0.14f) {
-                    SoccerBallLogic.SoccerAction steer = SoccerBallLogic.pickSteerActionFromDx(dx);
-                    boolean turnLeft = (steer == SoccerBallLogic.SoccerAction.STEER_LEFT_SMALL
-                            || steer == SoccerBallLogic.SoccerAction.STEER_LEFT_MEDIUM
-                            || steer == SoccerBallLogic.SoccerAction.STEER_LEFT);
-                    PrecisionTurnPlanner.TurnSize sz = (steer == SoccerBallLogic.SoccerAction.STEER_LEFT_SMALL
-                            || steer == SoccerBallLogic.SoccerAction.STEER_RIGHT_SMALL)
-                            ? PrecisionTurnPlanner.TurnSize.SMALL
-                            : PrecisionTurnPlanner.TurnSize.MEDIUM;
+                    boolean turnLeft = (dx < 0f);
                     phase = "ALIGNING";
-                    lastEvent = "Ball is farther ahead — precision " + sz.label + " turn "
+                    lastEvent = "Ball is farther ahead — turning "
                             + (turnLeft ? "left" : "right") + " before walking to it!";
-                    executePrecisionTurn(turnLeft, sz);
+                    executeResponsiveTurn(turnLeft, true);
                 }
                 farChaseSuppressBendUntilMs = System.currentTimeMillis() + 4500L;
                 needsBendOnSight = false;
@@ -983,7 +988,7 @@ public final class SoccerCenter {
                 return;
             }
             needsBendOnSight = true;
-            lastEvent = "Ball wasn't near feet — turning to search...";
+            lastEvent = "Ball wasn't near feet — continuing lost-ball search...";
             return;
         }
 
@@ -991,62 +996,48 @@ public final class SoccerCenter {
         switch (dec.action) {
             case KICK_LEFT:
             case KICK_RIGHT: {
+                // Single-pass bend-down re-check at <= 4.0 cm before firing kick!
+                if (!kickRecheckDone) {
+                    kickRecheckDone = true;
+                    pendingCloseVerify = true;
+                    consecutiveCloseVerifySteps++;
+                    lastEvent = String.format(Locale.US,
+                            "Ball at %.1f cm (<= %.1f cm) — single-pass bend re-check before kicking!",
+                            dec.gapCm, SoccerBallLogic.MAX_KICK_GAP_CM);
+                    Log.i(TAG, lastEvent);
+                    break;
+                }
+                kickRecheckDone = false;
                 boolean useLeft = (dec.action == SoccerBallLogic.SoccerAction.KICK_LEFT);
                 preferLeftOnCenter = !useLeft;
                 pendingCloseVerify = false;
                 consecutiveCloseVerifySteps = 0;
                 needsBendOnSight = true;
                 farChaseSuppressBendUntilMs = 0L;
+                lostBallSearchStep = 0;
                 lastEvent = String.format(Locale.US,
-                        "Ball is %.1f cm from %s (<= %.1f cm!) — KICKING with %s leg!",
+                        "Ball confirmed %.1f cm from %s (<= %.1f cm!) — KICKING with %s leg!",
                         dec.gapCm, refLabel, SoccerBallLogic.MAX_KICK_GAP_CM, useLeft ? "left" : "right");
                 Log.i(TAG, lastEvent);
                 executeSoccerKick(useLeft);
                 break;
             }
-            case STEER_LEFT_SMALL:
-            case STEER_RIGHT_SMALL: {
-                boolean turnLeft = (dec.action == SoccerBallLogic.SoccerAction.STEER_LEFT_SMALL);
-                phase = "ALIGNING";
-                lastEvent = String.format(Locale.US,
-                        "Ball is %.1f cm from %s — micro-turning %s (small) to line up foot!",
-                        dec.gapCm, refLabel, turnLeft ? "left" : "right");
-                Log.i(TAG, lastEvent);
-                executePrecisionTurn(turnLeft, PrecisionTurnPlanner.TurnSize.SMALL);
-                pendingCloseVerify = true;
-                consecutiveCloseVerifySteps++;
-                break;
-            }
-            case STEER_LEFT_MEDIUM:
-            case STEER_RIGHT_MEDIUM: {
-                boolean turnLeft = (dec.action == SoccerBallLogic.SoccerAction.STEER_LEFT_MEDIUM);
-                phase = "ALIGNING";
-                lastEvent = String.format(Locale.US,
-                        "Ball is %.1f cm from %s — precision-turning %s (medium) to line up foot!",
-                        dec.gapCm, refLabel, turnLeft ? "left" : "right");
-                Log.i(TAG, lastEvent);
-                executePrecisionTurn(turnLeft, PrecisionTurnPlanner.TurnSize.MEDIUM);
-                pendingCloseVerify = true;
-                consecutiveCloseVerifySteps++;
-                break;
-            }
             case STEER_LEFT:
             case STEER_RIGHT: {
+                kickRecheckDone = false;
                 boolean turnLeft = (dec.action == SoccerBallLogic.SoccerAction.STEER_LEFT);
                 phase = "ALIGNING";
                 lastEvent = String.format(Locale.US,
                         "Ball is %.1f cm from %s — turning %s to face ball before re-checking!",
                         dec.gapCm, refLabel, turnLeft ? "left" : "right");
                 Log.i(TAG, lastEvent);
-                executePrecisionTurn(turnLeft, PrecisionTurnPlanner.TurnSize.MEDIUM);
-                if (running && !shutdownRequested && !isFallBusy()) {
-                    executePrecisionTurn(turnLeft, PrecisionTurnPlanner.TurnSize.SMALL);
-                }
+                executeResponsiveTurn(turnLeft, true);
                 pendingCloseVerify = true;
                 consecutiveCloseVerifySteps++;
                 break;
             }
             case CHASE_FORWARD: {
+                kickRecheckDone = false;
                 boolean fastNow = SoccerBallLogic.resolveFastStatic(
                         soccerWalkMode, true, foundDet.fy, foundDet.coverage);
                 fastStaticEffective = fastNow;
@@ -1072,7 +1063,7 @@ public final class SoccerCenter {
                     if (!sleepInterruptibly(100L)) return;
 
                     // Live camera guard during long 6x / 12x walks:
-                    //   - Stop early to precision-turn if ball clearly drifts off-center while visible
+                    //   - Stop early to turn if ball clearly drifts off-center while visible
                     //   - Stop early to bend-check if ball reaches right up against the white toes
                     //   - Keep walking full duration once ball drops below upright bottom FOV!
                     long elapsed = System.currentTimeMillis() - walkStartMs;
@@ -1121,50 +1112,75 @@ public final class SoccerCenter {
 
     /**
      * Executes Alpha2's verified 10-stage straight-forward left or right leg kick
-     * ({@link ForwardKickPlanner}), keeping head tilted ALL THE WAY DOWN (155 deg) and resuming soccer immediately after!
+     * ({@link ForwardKickPlanner}) guarded by {@code kickLock} + 1 s cooldown + posture guard
+     * so accelerometer checks never abort an active kick!
      */
     private void executeSoccerKick(boolean useLeft) {
-        String sideWord = useLeft ? "left" : "right";
-        phase = "KICKING";
-        lastEvent = "Ball in range — kicking forward with " + sideWord + " leg!";
-
-        // 1) Clean phase-aligned walk stop before shifting onto stance foot
-        stopWalkingIfActive();
-        if (!running || shutdownRequested || isFallBusy()) return;
-
-        // 2) Execute all 10 URDF-balanced ForwardKickPlanner stages!
-        ForwardKickPlanner.KickStage[] stages = ForwardKickPlanner.buildKickSequence(
-                useLeft, WalkFollower.PAN_HOME, SoccerBallLogic.SOCCER_LOOK_DOWN_TILT);
-        for (int i = 0; i < stages.length && running && !shutdownRequested; i++) {
-            if (MotionLock.isLocked() || isFallBusy()) return;
-            ForwardKickPlanner.KickStage st = stages[i];
-            int[] pose = st.pose.clone();
-            // Keep head aimed ALL THE WAY DOWN toward the ball on the final boot landing too!
-            if (i == stages.length - 1) {
-                pose[19] = SoccerBallLogic.SOCCER_LOOK_DOWN_TILT;
+        synchronized (kickLock) {
+            long sinceLastKick = System.currentTimeMillis() - lastKickAtMs;
+            if (lastKickAtMs > 0L && sinceLastKick < KICK_COOLDOWN_MS) {
+                Log.i(TAG, "Kick cooldown active (" + sinceLastKick + "ms < " + KICK_COOLDOWN_MS + "ms)");
+                return;
             }
-            if (ubxApi != null) {
-                try {
-                    ubxApi.sendPose20(pose, st.moveMs);
-                } catch (Throwable ignored) {}
+            String sideWord = useLeft ? "left" : "right";
+            phase = "KICKING";
+            lastEvent = "Ball in range — kicking forward with " + sideWord + " leg!";
+
+            // 1) Clean phase-aligned walk stop before shifting onto stance foot
+            stopWalkingIfActive();
+            if (!running || shutdownRequested || isSlackened() || MotionLock.isLocked()) return;
+
+            kickInProgress = true;
+            FallRecoveryCenter frc = fallRecoveryCenter;
+            if (frc != null) {
+                try { frc.setKickGuardActive(true); } catch (Throwable ignored) {}
+                try { frc.setIntentionalPostureGuard(true); } catch (Throwable ignored) {}
             }
-            if (!sleepInterruptibly(st.pauseMs)) return;
+            try {
+                // 2) Execute all 10 URDF-balanced ForwardKickPlanner stages!
+                int safeTilt = SoccerBallLogic.clampSoccerTilt(SoccerBallLogic.SOCCER_LOOK_DOWN_TILT);
+                ForwardKickPlanner.KickStage[] stages = ForwardKickPlanner.buildKickSequence(
+                        useLeft, SoccerBallLogic.clampSoccerPan(WalkFollower.PAN_HOME), safeTilt);
+                for (int i = 0; i < stages.length && running && !shutdownRequested; i++) {
+                    if (MotionLock.isLocked() || isSlackened()) return;
+                    ForwardKickPlanner.KickStage st = stages[i];
+                    int[] pose = st.pose.clone();
+                    pose[18] = SoccerBallLogic.clampSoccerPan(pose[18]);
+                    pose[19] = SoccerBallLogic.clampSoccerTilt(i == stages.length - 1 ? safeTilt : pose[19]);
+                    if (ubxApi != null) {
+                        try {
+                            ubxApi.sendPose20(pose, st.moveMs);
+                        } catch (Throwable ignored) {}
+                    }
+                    if (!sleepInterruptibly(st.pauseMs)) return;
+                }
+
+                kickCount++;
+                lastKickLeg = sideWord;
+                lastKickAtMs = System.currentTimeMillis();
+            } finally {
+                kickInProgress = false;
+                if (frc != null) {
+                    try { frc.setKickGuardActive(false); } catch (Throwable ignored) {}
+                    try { frc.setIntentionalPostureGuard(false); } catch (Throwable ignored) {}
+                }
+            }
+
+            // Clear pre-kick detection so the robot only reacts to brand-new post-kick frames!
+            sawBallWhileChasing = false;
+            pendingCloseVerify = false;
+            consecutiveCloseVerifySteps = 0;
+            kickRecheckDone = false;
+            lostBallSearchStep = 0;
+            lastMeasuredGapCm = -1f;
+            latestDet = SoccerBallLogic.BallDetection.none();
+            consecutiveBallFrames = 0;
+            consecutiveMissFrames = 0;
+            currentHeadPan = WalkFollower.PAN_HOME;
+            lastEvent = "Kicked with " + sideWord + " leg (#" + kickCount + ")! Chasing the ball again!";
+            lookDownNow(200);
+            // Short pause so the kicked ball rolls forward and fresh frames decode before resuming chase
+            sleepInterruptibly(460L);
         }
-
-        kickCount++;
-        lastKickLeg = sideWord;
-        lastKickAtMs = System.currentTimeMillis();
-        // Clear pre-kick detection so the robot only reacts to brand-new post-kick frames!
-        sawBallWhileChasing = false;
-        pendingCloseVerify = false;
-        consecutiveCloseVerifySteps = 0;
-        lastMeasuredGapCm = -1f;
-        latestDet = SoccerBallLogic.BallDetection.none();
-        consecutiveBallFrames = 0;
-        consecutiveMissFrames = 0;
-        lastEvent = "Kicked with " + sideWord + " leg (#" + kickCount + ")! Chasing the ball again!";
-        lookDownNow(200);
-        // Short pause so the kicked ball rolls forward and fresh frames decode before resuming chase
-        sleepInterruptibly(460L);
     }
 }

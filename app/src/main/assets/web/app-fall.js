@@ -21,10 +21,18 @@ function fallApplyStatus(res) {
   if (!res || !res.ok) return;
   const el = fallEl("fallEnabled");
   if (el && !!el.checked !== !!res.enabled) el.checked = !!res.enabled;
+  const fs = fallEl("fallSlackenEnabled");
+  if (fs && res.fallSlackenEnabled != null && !!fs.checked !== !!res.fallSlackenEnabled) {
+    fs.checked = !!res.fallSlackenEnabled;
+  }
   const hint = fallEl("fallHint");
-  if (hint && res.relaxed) {
+  if (hint && res.fallSlackenLatched) {
+    hint.textContent = (typeof uiLang !== "undefined" && uiLang === "en")
+      ? "Fall Slacken triggered (>80°) — all servos slackened until Home > Power Back On."
+      : "已觸發 Fall Slacken（>80°）——所有舵機已放鬆，請到主頁按「重新上電起身」。";
+  } else if (hint && res.relaxed) {
     hint.textContent = "🪫 " + (res.relaxedServos || 0) + " 顆舵機（頭／雙手）已發出放鬆" + (res.relaxFailed ? "（失敗 id：" + res.relaxFailed + "）" : "");
-  } else if (hint && hint.textContent.indexOf("🪫") === 0) {
+  } else if (hint && (hint.textContent.indexOf("🪫") === 0 || hint.textContent.indexOf("Fall Slacken") >= 0)) {
     hint.textContent = "";
   }
   fallApplyAxes(res.axes);
@@ -82,6 +90,24 @@ function fallToggle() {
     }
     fallApplyStatus(res);
     // 開啟後會自動開啟加速度計：同步加速度計的開關狀態。
+    if (typeof syncAccelToggle === "function") syncAccelToggle();
+    return res;
+  });
+}
+
+function fallSlackenToggle() {
+  const el = fallEl("fallSlackenEnabled");
+  const hint = fallEl("fallHint");
+  if (!el) return Promise.resolve(null);
+  const on = !!el.checked;
+  if (hint) hint.textContent = "";
+  return Alpha2Api.fallSet({ fall_slacken: String(on) }).then(function (res) {
+    if (!res || !res.ok) {
+      el.checked = !on;
+      if (hint) hint.textContent = "❌ " + ((res && (res.error || res.message)) || "?");
+      return res;
+    }
+    fallApplyStatus(res);
     if (typeof syncAccelToggle === "function") syncAccelToggle();
     return res;
   });

@@ -4975,11 +4975,21 @@ body.has-log-dock main {
 .chess-captures {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   flex-wrap: wrap;
-  gap: 2px;
-  font-size: 16px;
+  flex: 1 1 auto;
+  min-width: 0;
+  gap: 1px;
+  font-size: 13px;
   line-height: 1;
   color: #e2e8f0;
+}
+.chess-captures .chess-piece-svg {
+  width: 15px;
+  height: 15px;
+  flex: 0 0 15px;
+  display: inline-block;
+  filter: drop-shadow(0 1px 1px rgba(2, 6, 23, 0.45));
 }
 .chess-mat-adv {
   margin-left: 6px;
@@ -5344,6 +5354,710 @@ body.has-log-dock main {
 .sync-speed-label input[type="range"] {
   width: 110px;
 }
+
+/* =====================================================================
+   LIQUID GLASS POLISH (Dark Mode Enhanced)
+   Preserves all logos, element positions, and font families verbatim.
+   ===================================================================== */
+:root {
+  --glass-spec-top: rgba(255, 255, 255, 0.22);
+  --glass-spec-soft: rgba(255, 255, 255, 0.08);
+  --glass-rim: rgba(255, 255, 255, 0.14);
+  --glass-depth: rgba(0, 0, 0, 0.38);
+}
+
+html:not([data-theme="light"]) body::before {
+  background:
+    radial-gradient(ellipse 56% 42% at 14% 10%, rgba(147, 197, 253, 0.18), transparent 62%),
+    radial-gradient(ellipse 48% 44% at 86% 20%, rgba(196, 181, 253, 0.14), transparent 60%),
+    radial-gradient(ellipse 58% 38% at 50% 94%, rgba(56, 189, 248, 0.10), transparent 64%),
+    radial-gradient(circle at 68% 58%, rgba(255, 255, 255, 0.04), transparent 36%);
+}
+
+html:not([data-theme="light"]) .card,
+html:not([data-theme="light"]) .cockpit-hero,
+html:not([data-theme="light"]) .thinking-cortex-card,
+html:not([data-theme="light"]) .chess-arena-card,
+html:not([data-theme="light"]) .games-coming-card,
+html:not([data-theme="light"]) .luma-modal-card,
+html:not([data-theme="light"]) .chess-promo-card {
+  background:
+    linear-gradient(155deg, rgba(255, 255, 255, 0.095) 0%, rgba(255, 255, 255, 0.028) 38%, rgba(15, 23, 42, 0.42) 100%);
+  backdrop-filter: blur(28px) saturate(165%);
+  -webkit-backdrop-filter: blur(28px) saturate(165%);
+  border: 1px solid var(--glass-rim);
+  box-shadow:
+    0 18px 46px rgba(0, 0, 0, 0.38),
+    0 2px 10px rgba(0, 0, 0, 0.24),
+    inset 0 1px 0 var(--glass-spec-top),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.04),
+    inset 1px 0 0 rgba(255, 255, 255, 0.06);
+}
+
+html:not([data-theme="light"]) .luma-mobile-header,
+html:not([data-theme="light"]) .tab-bar {
+  background: linear-gradient(180deg, rgba(20, 24, 36, 0.72), rgba(11, 14, 22, 0.66));
+  backdrop-filter: blur(30px) saturate(175%);
+  -webkit-backdrop-filter: blur(30px) saturate(175%);
+  border-color: rgba(255, 255, 255, 0.11);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    0 10px 30px rgba(0, 0, 0, 0.26);
+}
+
+@media (min-width: 900px) {
+  html:not([data-theme="light"]) .tab-bar {
+    background: linear-gradient(180deg, rgba(22, 26, 39, 0.68), rgba(10, 13, 21, 0.72));
+    box-shadow:
+      inset -1px 0 0 rgba(255, 255, 255, 0.08),
+      inset 0 1px 0 rgba(255, 255, 255, 0.14),
+      10px 0 36px rgba(0, 0, 0, 0.28);
+  }
+}
+
+html:not([data-theme="light"]) .device-tile,
+html:not([data-theme="light"]) .games-stat-tile,
+html:not([data-theme="light"]) .chess-status-box,
+html:not([data-theme="light"]) .chess-move-log,
+html:not([data-theme="light"]) .cortex-radar-panel,
+html:not([data-theme="light"]) .cortex-monologue-box,
+html:not([data-theme="light"]) .cortex-sector-inspector,
+html:not([data-theme="light"]) .cortex-trend-box,
+html:not([data-theme="light"]) .event-log-card,
+html:not([data-theme="light"]) .sync-dance-box {
+  background: linear-gradient(155deg, rgba(255, 255, 255, 0.075), rgba(15, 23, 42, 0.42));
+  backdrop-filter: blur(20px) saturate(155%);
+  -webkit-backdrop-filter: blur(20px) saturate(155%);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow:
+    0 10px 26px rgba(0, 0, 0, 0.26),
+    inset 0 1px 0 rgba(255, 255, 255, 0.16),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.03);
+}
+
+html:not([data-theme="light"]) .lang-toggle,
+html:not([data-theme="light"]) .telemetry-pill,
+html:not([data-theme="light"]) .autonomy-sensor-pill {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.10), rgba(255, 255, 255, 0.04));
+  backdrop-filter: blur(18px) saturate(160%);
+  -webkit-backdrop-filter: blur(18px) saturate(160%);
+  border-color: rgba(255, 255, 255, 0.14);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 4px 14px rgba(0, 0, 0, 0.18);
+}
+
+html:not([data-theme="light"]) .tab-btn.active {
+  background: linear-gradient(160deg, rgba(255, 255, 255, 0.18), rgba(147, 197, 253, 0.10));
+  border-color: rgba(255, 255, 255, 0.22);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    0 6px 18px rgba(0, 0, 0, 0.22);
+}
+
+html:not([data-theme="light"]) button:not(.secondary):not(.danger-btn):not(.reboot-btn):not(.tab-btn):not(.sub-tab-btn):not(.cortex-spark-btn):not(.games-btn-play):not(.games-btn-stop):not(.games-color-chip):not(.chess-sq):not(.chip):not(.eq-preset-sq):not(.servo-sw):not(.luma-modal-deny):not(.luma-modal-confirm):not(.autonomy-sensor-pill):not(.category-btn):not(.vosk-model-btn) {
+  background: linear-gradient(180deg, #ffffff 0%, #e5edfb 100%);
+  color: #0b1220;
+  border: 1px solid rgba(255, 255, 255, 0.65);
+  box-shadow:
+    0 8px 24px rgba(0, 0, 0, 0.28),
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    inset 0 -1px 0 rgba(148, 163, 184, 0.35);
+}
+
+html:not([data-theme="light"]) .lang-toggle button,
+html:not([data-theme="light"]) .lang-toggle button:hover {
+  background: transparent;
+  color: var(--muted);
+  border-color: transparent;
+  box-shadow: none;
+}
+html:not([data-theme="light"]) .lang-toggle button:hover {
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.08);
+}
+html:not([data-theme="light"]) .lang-toggle button.active {
+  background: linear-gradient(180deg, #ffffff, #e2ebfc);
+  color: #0b1220;
+  box-shadow:
+    0 3px 10px rgba(0, 0, 0, 0.24),
+    inset 0 1px 0 rgba(255, 255, 255, 0.95);
+}
+
+html:not([data-theme="light"]) button.secondary {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.11), rgba(255, 255, 255, 0.04));
+  backdrop-filter: blur(18px) saturate(155%);
+  -webkit-backdrop-filter: blur(18px) saturate(155%);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.20), 0 6px 18px rgba(0, 0, 0, 0.18);
+}
+
+html:not([data-theme="light"]) button.secondary:hover {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.17), rgba(255, 255, 255, 0.07));
+  border-color: rgba(255, 255, 255, 0.26);
+}
+
+/* =====================================================================
+   LIGHT MODE — WHITE & GOLDEN ORANGE LIQUID GLASS
+   Zero blue / dark-grey / black UI accents; logos, layout & fonts intact.
+   ===================================================================== */
+html[data-theme="light"],
+body.theme-light {
+  --bg: #fff9ef;
+  --bg-elevated: #fffdf8;
+  --card-bg: rgba(255, 255, 255, 0.56);
+  --card-bg-2: rgba(255, 250, 240, 0.68);
+  --border: rgba(245, 158, 11, 0.24);
+  --border-glow: rgba(255, 255, 255, 0.94);
+  --text: #3b2611;
+  --muted: #84603c;
+  --accent: #f59e0b;
+  --accent-hover: #ea580c;
+  --violet: #fb923c;
+  --ok: #c27803;
+  --warn: #d97706;
+  --err: #dc2626;
+  --track: rgba(245, 158, 11, 0.14);
+  color-scheme: light;
+}
+
+html[data-theme="light"] body,
+body.theme-light {
+  background: linear-gradient(145deg, #fffdf9 0%, #fff4e0 44%, #ffebd0 100%);
+  color: var(--text);
+}
+
+/* Lush sunlit golden-orange & pearl-white drifting ambient light behind glass */
+html[data-theme="light"] body::before,
+body.theme-light::before {
+  background:
+    radial-gradient(ellipse 52% 42% at 12% 8%, rgba(251, 146, 60, 0.30), transparent 60%),
+    radial-gradient(ellipse 48% 46% at 88% 18%, rgba(251, 191, 36, 0.32), transparent 58%),
+    radial-gradient(ellipse 56% 40% at 50% 94%, rgba(249, 115, 22, 0.22), transparent 62%),
+    radial-gradient(circle at 72% 52%, rgba(255, 255, 255, 0.88), transparent 38%),
+    radial-gradient(circle at 28% 66%, rgba(255, 255, 255, 0.72), transparent 34%);
+  opacity: 0.95;
+}
+
+/* Keep the exact original white LUMA logo 100% untouched & super legible
+   via a warm golden-orange liquid glass pill backdrop behind the lockup. */
+html[data-theme="light"] .luma-brand-lockup {
+  padding: 6px 12px 6px 8px;
+  border-radius: 18px;
+  background: linear-gradient(145deg, #fbbf24 0%, #f59e0b 48%, #ea580c 100%);
+  border: 1px solid rgba(255, 255, 255, 0.78);
+  box-shadow:
+    0 8px 22px rgba(234, 88, 12, 0.26),
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.65),
+    inset 0 -1.5px 0 rgba(194, 65, 12, 0.24);
+}
+html[data-theme="light"] .luma-emblem::before {
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.55), transparent 70%);
+}
+html[data-theme="light"] .luma-control-sub {
+  color: rgba(255, 251, 235, 0.95);
+}
+html[data-theme="light"] .luma-brand-lockup:hover .luma-control-sub {
+  color: #ffffff;
+}
+html[data-theme="light"] .luma-version-pill {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.88), rgba(255, 244, 224, 0.76));
+  color: #c2410c;
+  border: 1px solid rgba(245, 158, 11, 0.42);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.95), 0 4px 12px rgba(234, 88, 12, 0.14);
+}
+html[data-theme="light"] .side-brand {
+  border-bottom-color: rgba(245, 158, 11, 0.22);
+}
+html[data-theme="light"] .side-brand-sub {
+  color: #9a6c3f;
+}
+
+/* Header & Sidebar / Tab Bar */
+html[data-theme="light"] .luma-mobile-header,
+html[data-theme="light"] .tab-bar {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.72), rgba(255, 248, 235, 0.56));
+  backdrop-filter: blur(30px) saturate(180%);
+  -webkit-backdrop-filter: blur(30px) saturate(180%);
+  border-color: rgba(255, 255, 255, 0.88);
+  box-shadow:
+    0 10px 30px rgba(194, 100, 18, 0.10),
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    inset 0 -1px 0 rgba(245, 158, 11, 0.18);
+}
+
+@media (min-width: 900px) {
+  html[data-theme="light"] .tab-bar {
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.68), rgba(255, 247, 232, 0.54));
+    border-right: 1px solid rgba(255, 255, 255, 0.9);
+    box-shadow:
+      10px 0 34px rgba(194, 100, 18, 0.09),
+      inset -1px 0 0 rgba(245, 158, 11, 0.18),
+      inset 0 1px 0 rgba(255, 255, 255, 0.95);
+  }
+}
+
+html[data-theme="light"] .tab-btn {
+  color: #84603c;
+  background: transparent;
+  border-color: transparent;
+}
+html[data-theme="light"] .tab-btn:hover {
+  color: #b45309;
+  background: rgba(255, 255, 255, 0.62);
+  border-color: rgba(245, 158, 11, 0.24);
+}
+html[data-theme="light"] .tab-btn.active {
+  color: #9a3412;
+  background: linear-gradient(155deg, rgba(255, 255, 255, 0.92), rgba(254, 215, 170, 0.62));
+  border-color: rgba(245, 158, 11, 0.44);
+  box-shadow:
+    0 6px 18px rgba(234, 88, 12, 0.14),
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.98),
+    inset 0 -1px 0 rgba(245, 158, 11, 0.18);
+}
+
+/* Primary Liquid Glass Cards & Containers */
+html[data-theme="light"] .card,
+html[data-theme="light"] .cockpit-hero,
+html[data-theme="light"] .thinking-cortex-card,
+html[data-theme="light"] .chess-arena-card,
+html[data-theme="light"] .games-coming-card,
+html[data-theme="light"] .luma-modal-card,
+html[data-theme="light"] .chess-promo-card {
+  background: linear-gradient(
+    152deg,
+    rgba(255, 255, 255, 0.78) 0%,
+    rgba(255, 252, 245, 0.56) 44%,
+    rgba(255, 241, 214, 0.48) 100%
+  );
+  backdrop-filter: blur(30px) saturate(180%);
+  -webkit-backdrop-filter: blur(30px) saturate(180%);
+  border: 1px solid rgba(255, 255, 255, 0.92);
+  box-shadow:
+    0 16px 42px rgba(194, 100, 18, 0.12),
+    0 2px 10px rgba(245, 158, 11, 0.08),
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.98),
+    inset 0 -1px 0 rgba(245, 158, 11, 0.22),
+    inset 1px 0 0 rgba(255, 255, 255, 0.78);
+  color: var(--text);
+}
+
+html[data-theme="light"] .card h2,
+html[data-theme="light"] .games-eyebrow,
+html[data-theme="light"] .games-coming-card h2,
+html[data-theme="light"] .games-pvp-banner h3,
+html[data-theme="light"] .games-stat-val,
+html[data-theme="light"] .chess-head h2,
+html[data-theme="light"] .chess-status-main,
+html[data-theme="light"] .chess-promo-title,
+html[data-theme="light"] .sync-dance-head h3,
+html[data-theme="light"] .cortex-headline-line,
+html[data-theme="light"] .cortex-metric-top strong,
+html[data-theme="light"] .luma-modal-title {
+  color: #3b2611;
+}
+
+html[data-theme="light"] .card h3,
+html[data-theme="light"] .hint,
+html[data-theme="light"] .games-sub,
+html[data-theme="light"] .backend-switch-label,
+html[data-theme="light"] .sync-speed-label,
+html[data-theme="light"] .cortex-subline,
+html[data-theme="light"] .cortex-feed-text,
+html[data-theme="light"] .cortex-sector-inspector,
+html[data-theme="light"] .cortex-trend-head,
+html[data-theme="light"] .luma-modal-warning,
+html[data-theme="light"] .chess-seat-label,
+html[data-theme="light"] .chess-captures,
+html[data-theme="light"] .chess-log-san {
+  color: #6f4f30;
+}
+
+html[data-theme="light"] .cockpit-hero::after {
+  background: radial-gradient(circle at 82% 18%, rgba(251, 146, 60, 0.24), transparent 58%);
+}
+html[data-theme="light"] .cockpit-pulse-orb {
+  background: radial-gradient(circle at 35% 32%, #ffffff 0%, #fde68a 42%, #f59e0b 82%, #ea580c 100%);
+  box-shadow: 0 0 28px rgba(245, 158, 11, 0.48), inset 0 1px 4px rgba(255, 255, 255, 0.9);
+}
+
+/* Inner Frosted Glass Tiles & Sub-Cards */
+html[data-theme="light"] .device-tile,
+html[data-theme="light"] .games-stat-tile,
+html[data-theme="light"] .chess-status-box,
+html[data-theme="light"] .chess-move-log,
+html[data-theme="light"] .cortex-radar-panel,
+html[data-theme="light"] .cortex-monologue-box,
+html[data-theme="light"] .cortex-sector-inspector,
+html[data-theme="light"] .cortex-trend-box,
+html[data-theme="light"] .event-log-card,
+html[data-theme="light"] .sync-dance-box,
+html[data-theme="light"] .autonomy-switch-card,
+html[data-theme="light"] .music-track-row,
+html[data-theme="light"] .yt-suggest,
+html[data-theme="light"] .accel-chart,
+html[data-theme="light"] .crosshair-pad,
+html[data-theme="light"] .joystick-auto-return-wrap,
+html[data-theme="light"] pre {
+  background: linear-gradient(155deg, rgba(255, 255, 255, 0.80), rgba(255, 246, 228, 0.56));
+  backdrop-filter: blur(22px) saturate(170%);
+  -webkit-backdrop-filter: blur(22px) saturate(170%);
+  border: 1px solid rgba(255, 255, 255, 0.90);
+  box-shadow:
+    0 8px 24px rgba(194, 100, 18, 0.09),
+    inset 0 1px 0 rgba(255, 255, 255, 0.96),
+    inset 0 -1px 0 rgba(245, 158, 11, 0.16);
+  color: var(--text);
+}
+
+html[data-theme="light"] .event-log-card:hover,
+html[data-theme="light"] .event-log-card.open,
+html[data-theme="light"] .autonomy-switch-card:hover,
+html[data-theme="light"] .autonomy-switch-card.is-on {
+  background: linear-gradient(155deg, rgba(255, 255, 255, 0.90), rgba(254, 235, 200, 0.68));
+  border-color: rgba(245, 158, 11, 0.44);
+}
+html[data-theme="light"] .event-log-head h2,
+html[data-theme="light"] .event-log-chevron,
+html[data-theme="light"] .log-time {
+  color: #84603c;
+}
+
+/* Primary Buttons (Golden-Orange Liquid Glass) */
+html[data-theme="light"] button:not(.secondary):not(.danger-btn):not(.reboot-btn):not(.tab-btn):not(.sub-tab-btn):not(.cortex-spark-btn):not(.games-btn-stop):not(.games-color-chip):not(.chess-sq):not(.chip):not(.eq-preset-sq):not(.servo-sw):not(.luma-modal-deny):not(.luma-modal-confirm):not(.autonomy-sensor-pill):not(.category-btn):not(.vosk-model-btn) {
+  background: linear-gradient(160deg, #fbbf24 0%, #f59e0b 48%, #ea580c 100%);
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.72);
+  box-shadow:
+    0 8px 22px rgba(234, 88, 12, 0.24),
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.62),
+    inset 0 -1.5px 0 rgba(180, 83, 9, 0.22);
+}
+html[data-theme="light"] button:not(.secondary):not(.danger-btn):not(.reboot-btn):not(.tab-btn):not(.sub-tab-btn):not(.cortex-spark-btn):not(.games-btn-stop):not(.games-color-chip):not(.chess-sq):not(.chip):not(.eq-preset-sq):not(.servo-sw):not(.luma-modal-deny):not(.luma-modal-confirm):not(.autonomy-sensor-pill):not(.category-btn):not(.vosk-model-btn):hover {
+  background: linear-gradient(160deg, #fcd34d 0%, #fb923c 50%, #ea580c 100%);
+  box-shadow:
+    0 10px 26px rgba(234, 88, 12, 0.30),
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.78);
+}
+
+/* Secondary & Toggle Controls (Frosted Pearl White Glass) */
+html[data-theme="light"] button.secondary,
+html[data-theme="light"] .category-btn,
+html[data-theme="light"] .vosk-model-btn,
+html[data-theme="light"] .sub-tab-btn,
+html[data-theme="light"] .backend-btn,
+html[data-theme="light"] .luma-modal-deny,
+html[data-theme="light"] .games-color-chip,
+html[data-theme="light"] .cortex-filter-chip {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.86), rgba(255, 245, 226, 0.66));
+  color: #6b451f;
+  border: 1px solid rgba(245, 158, 11, 0.30);
+  backdrop-filter: blur(18px) saturate(165%);
+  -webkit-backdrop-filter: blur(18px) saturate(165%);
+  box-shadow:
+    0 5px 16px rgba(194, 100, 18, 0.08),
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.96);
+}
+html[data-theme="light"] button.secondary:hover,
+html[data-theme="light"] .category-btn:hover,
+html[data-theme="light"] .vosk-model-btn:hover,
+html[data-theme="light"] .sub-tab-btn:hover,
+html[data-theme="light"] .backend-btn:hover,
+html[data-theme="light"] .cortex-filter-chip:hover {
+  background: linear-gradient(180deg, #ffffff, rgba(254, 226, 178, 0.78));
+  color: #9a3412;
+  border-color: rgba(234, 88, 12, 0.45);
+}
+
+html[data-theme="light"] .sub-tab-btn.active,
+html[data-theme="light"] .backend-btn.active,
+html[data-theme="light"] .category-btn.active,
+html[data-theme="light"] .games-color-chip.is-selected,
+html[data-theme="light"] .cortex-filter-chip.is-active,
+html[data-theme="light"] .yt-filter-chip.active {
+  background: linear-gradient(155deg, #fbbf24 0%, #f59e0b 55%, #ea580c 100%);
+  color: #ffffff;
+  border-color: rgba(255, 255, 255, 0.78);
+  box-shadow:
+    0 6px 18px rgba(234, 88, 12, 0.24),
+    inset 0 1px 0 rgba(255, 255, 255, 0.65);
+}
+
+/* Language & Theme Pill Toggles */
+html[data-theme="light"] .lang-toggle {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.80), rgba(255, 243, 220, 0.64));
+  border: 1px solid rgba(245, 158, 11, 0.30);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.96), 0 4px 14px rgba(194, 100, 18, 0.08);
+}
+html[data-theme="light"] .lang-toggle button {
+  background: transparent;
+  color: #84603c;
+  border: none;
+  box-shadow: none;
+}
+html[data-theme="light"] .lang-toggle button:hover {
+  background: rgba(255, 255, 255, 0.68);
+  color: #b45309;
+}
+html[data-theme="light"] .lang-toggle button.active {
+  background: linear-gradient(160deg, #fbbf24 0%, #f59e0b 52%, #ea580c 100%);
+  color: #ffffff;
+  box-shadow:
+    0 4px 12px rgba(234, 88, 12, 0.24),
+    inset 0 1px 0 rgba(255, 255, 255, 0.65);
+}
+
+/* Inputs, Selects & Sliders */
+html[data-theme="light"] input:not([type="range"]):not([type="checkbox"]):not([type="radio"]),
+html[data-theme="light"] select,
+html[data-theme="light"] .sync-dance-select {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.88), rgba(255, 248, 236, 0.78));
+  color: #3b2611;
+  border: 1px solid rgba(245, 158, 11, 0.32);
+  box-shadow: inset 0 1px 3px rgba(194, 100, 18, 0.07), inset 0 1px 0 rgba(255, 255, 255, 0.95);
+  color-scheme: light;
+}
+html[data-theme="light"] input::placeholder {
+  color: rgba(132, 96, 60, 0.65);
+}
+html[data-theme="light"] input:focus,
+html[data-theme="light"] select:focus {
+  border-color: #f59e0b;
+  box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.20), inset 0 1px 0 rgba(255, 255, 255, 0.98);
+}
+html[data-theme="light"] select option,
+html[data-theme="light"] select optgroup {
+  background-color: #fffbf2;
+  color: #3b2611;
+}
+html[data-theme="light"] input[type="range"] {
+  accent-color: #f59e0b;
+}
+html[data-theme="light"] .toggle-switch .toggle-track {
+  background: rgba(217, 119, 6, 0.18);
+  border: 1px solid rgba(245, 158, 11, 0.32);
+}
+html[data-theme="light"] .toggle-switch input:checked + .toggle-track {
+  background: linear-gradient(90deg, #fbbf24, #ea580c);
+  border-color: rgba(234, 88, 12, 0.45);
+}
+html[data-theme="light"] .toggle-switch .toggle-track::before {
+  background: #ffffff;
+  box-shadow: 0 2px 6px rgba(180, 83, 9, 0.25);
+}
+
+/* Telemetry Pills, Sensor Pills & Badges */
+html[data-theme="light"] .telemetry-pill,
+html[data-theme="light"] .autonomy-sensor-pill,
+html[data-theme="light"] .group-robot-chip,
+html[data-theme="light"] .autonomy-memory-chip,
+html[data-theme="light"] .cortex-stage-pill,
+html[data-theme="light"] .cortex-spark-btn,
+html[data-theme="light"] .pairing-code-chip,
+html[data-theme="light"] .games-soon-pill,
+html[data-theme="light"] .pill-construction-tag {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.84), rgba(255, 243, 220, 0.66));
+  border-color: rgba(245, 158, 11, 0.32);
+  color: #7c4a12;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.96), 0 4px 12px rgba(194, 100, 18, 0.08);
+}
+html[data-theme="light"] .pill-cyan,
+html[data-theme="light"] .pill-violet,
+html[data-theme="light"] .pill-emerald,
+html[data-theme="light"] .pill-warn,
+html[data-theme="light"] .pill-rose,
+html[data-theme="light"] .autonomy-memory-chip.chip-person,
+html[data-theme="light"] .autonomy-memory-chip.chip-legs,
+html[data-theme="light"] .autonomy-memory-chip.chip-wall,
+html[data-theme="light"] .autonomy-memory-chip.chip-obj {
+  color: #6c3e0d;
+}
+html[data-theme="light"] .pill-cyan::before,
+html[data-theme="light"] .pill-violet::before,
+html[data-theme="light"] .pill-emerald::before,
+html[data-theme="light"] .pill-warn::before {
+  background: #f59e0b;
+  box-shadow: 0 0 10px rgba(245, 158, 11, 0.65);
+}
+html[data-theme="light"] .pill-rose::before {
+  background: #ea580c;
+  box-shadow: 0 0 10px rgba(234, 88, 12, 0.60);
+}
+html[data-theme="light"] .autonomy-sensor-pill.is-active,
+html[data-theme="light"] .cortex-stage-pill.is-active,
+html[data-theme="light"] .cortex-stage-pill.is-active[data-cortex-stage="EUREKA"] {
+  background: linear-gradient(155deg, rgba(251, 191, 36, 0.92), rgba(234, 88, 12, 0.88));
+  color: #ffffff;
+  border-color: rgba(255, 255, 255, 0.78);
+}
+html[data-theme="light"] .autonomy-sensor-pill.is-disabled,
+html[data-theme="light"] .autonomy-sensor-pill:disabled {
+  background: rgba(255, 250, 240, 0.56);
+  color: #a68a6a;
+  border-color: rgba(217, 119, 6, 0.20);
+}
+
+/* Neural Cortex accents in Light Mode */
+html[data-theme="light"] .cortex-sector-readout,
+html[data-theme="light"] .cortex-hypothesis,
+html[data-theme="light"] .cortex-feed-tag {
+  color: #c2410c;
+}
+html[data-theme="light"] .cortex-spark-btn.spark-cyan,
+html[data-theme="light"] .cortex-spark-btn.spark-violet,
+html[data-theme="light"] .cortex-spark-btn.spark-amber,
+html[data-theme="light"] .cortex-spark-btn.spark-emerald {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.86), rgba(255, 237, 213, 0.72));
+  color: #9a3412;
+  border-color: rgba(245, 158, 11, 0.36);
+}
+html[data-theme="light"] .cortex-bar-fill.bar-cyan,
+html[data-theme="light"] .cortex-bar-fill.bar-amber,
+html[data-theme="light"] .cortex-bar-fill.bar-violet,
+html[data-theme="light"] .cortex-bar-fill.bar-emerald {
+  background: linear-gradient(90deg, #fbbf24, #ea580c);
+}
+
+/* Banner & Alert tints */
+html[data-theme="light"] .autonomy-pairing-banner,
+html[data-theme="light"] .autonomy-stream-box.is-warn,
+html[data-theme="light"] .autonomy-kick-leg-banner.is-left,
+html[data-theme="light"] .autonomy-kick-leg-banner.is-right,
+html[data-theme="light"] .autonomy-greet-banner {
+  background: rgba(255, 243, 214, 0.82);
+  color: #9a3412;
+  border-color: rgba(245, 158, 11, 0.40);
+}
+html[data-theme="light"] .autonomy-kick-actions button.is-leg-target {
+  color: #ffffff;
+}
+html[data-theme="light"] .error-banner {
+  background: rgba(254, 226, 226, 0.88);
+  color: #991b1b;
+  border-bottom-color: rgba(220, 38, 38, 0.28);
+}
+
+/* Games & Chess — Ivory & Honey-Gold Luxury Board */
+html[data-theme="light"] .games-coming-card.accent-boxing,
+html[data-theme="light"] .games-coming-card.accent-chess {
+  background: linear-gradient(150deg, rgba(255, 255, 255, 0.84), rgba(255, 237, 200, 0.60));
+  border-color: rgba(245, 158, 11, 0.40);
+}
+html[data-theme="light"] .games-live-event {
+  color: #7c4a12;
+}
+html[data-theme="light"] .games-phase-badge[data-phase="kicking"] {
+  color: #b45309;
+}
+html[data-theme="light"] .games-phase-badge[data-phase="paused"] {
+  color: #be123c;
+}
+html[data-theme="light"] .games-btn-play {
+  color: #ffffff;
+}
+html[data-theme="light"] .games-btn-stop {
+  color: #fff1f2;
+}
+html[data-theme="light"] .chess-icon-badge {
+  color: #d97706;
+}
+html[data-theme="light"] .chess-mat-adv,
+html[data-theme="light"] .chess-reaction-line {
+  color: #c2410c;
+}
+html[data-theme="light"] .chess-player-bar {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.78), rgba(255, 244, 224, 0.62));
+  border-color: rgba(245, 158, 11, 0.26);
+}
+html[data-theme="light"] .chess-sq.is-light {
+  background: linear-gradient(145deg, #fffdf8, #ffefd2);
+  color: #5c3a14;
+}
+html[data-theme="light"] .chess-sq.is-dark {
+  background: linear-gradient(145deg, #e59a38, #c96f16);
+  color: #fffaf0;
+}
+html[data-theme="light"] .chess-sq.is-legal::after {
+  background: rgba(234, 88, 12, 0.46);
+}
+html[data-theme="light"] .chess-promo-modal,
+html[data-theme="light"] .luma-modal-backdrop {
+  background: rgba(255, 244, 222, 0.56);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+}
+html[data-theme="light"] .luma-modal-icon {
+  color: #ea580c;
+}
+html[data-theme="light"] .luma-modal-confirm {
+  color: #ffffff;
+}
+html[data-theme="light"] .slacken-btn {
+  background: rgba(255, 237, 213, 0.88);
+  color: #c2410c;
+  border-color: rgba(234, 88, 12, 0.35);
+}
+html[data-theme="light"] .slacken-btn.is-power-on {
+  background: linear-gradient(155deg, #fbbf24, #ea580c);
+  color: #ffffff;
+  border-color: rgba(255, 255, 255, 0.72);
+}
+html[data-theme="light"] .group-chip-rm {
+  color: #c2410c;
+}
+html[data-theme="light"] .xiaozhi-msg-user {
+  background: linear-gradient(155deg, #fbbf24, #ea580c);
+  color: #ffffff;
+}
+html[data-theme="light"] .xiaozhi-msg-assistant {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.86), rgba(255, 245, 226, 0.70));
+  border-color: rgba(245, 158, 11, 0.28);
+  color: #3b2611;
+}
+html[data-theme="light"] .chip:not([style*="--chip-color"]) {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.84), rgba(255, 243, 220, 0.66));
+  border-color: rgba(245, 158, 11, 0.32);
+  color: #7c4a12;
+}
+html[data-theme="light"] .autonomy-person-avatar-fallback {
+  color: #9a3412;
+  background: rgba(254, 215, 170, 0.62);
+}
+html[data-theme="light"] .pir-indicator.pir-indicator-clear {
+  background: rgba(255, 247, 237, 0.82);
+  border-color: rgba(245, 158, 11, 0.32);
+  color: #7c4a12;
+}
+html[data-theme="light"] .photo-9-btn {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.84), rgba(255, 243, 220, 0.66));
+  border-color: rgba(245, 158, 11, 0.30);
+  color: #6b451f;
+}
+html[data-theme="light"] .photo-9-btn:hover {
+  background: linear-gradient(180deg, #ffffff, rgba(254, 215, 170, 0.78));
+  color: #9a3412;
+}
+
+/* Keep camera resolution dropdown crisp over the dark live camera feed in Light Mode too */
+html[data-theme="light"] .camera-resolution-wrap select,
+html[data-theme="light"] .camera-top-bar select {
+  background: rgba(15, 23, 42, 0.86);
+  color: #f8fafc;
+  border-color: rgba(251, 191, 36, 0.55);
+  color-scheme: dark;
+}
+html[data-theme="light"] .camera-resolution-wrap select option,
+html[data-theme="light"] .camera-top-bar select option {
+  background-color: #1c1917;
+  color: #fff7ed;
+}
+html[data-theme="light"] .chess-captures .chess-piece-svg {
+  width: 15px;
+  height: 15px;
+  flex: 0 0 15px;
+}
+
 
 
 

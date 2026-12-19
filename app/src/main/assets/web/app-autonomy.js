@@ -146,7 +146,6 @@
     setSwitchUi("autonomyFaceRecogToggle", !!s.faceRecognition);
     setSwitchUi("autonomyLookUpLegsToggle", s.lookUpOnLegs !== false);
     setSwitchUi("autonomyLivingIdleToggle", s.livingIdle !== false);
-    setSwitchUi("autonomyPhotoAiToggle", s.autoPhotoAi !== false);
     setSwitchUi("autonomyAiMicToggle", !!(s.aiConnected || s.aiAutoMode));
     if (typeof s.improvedWalking === "boolean") {
       if (typeof walkImprovedApplyUi === "function") {
@@ -156,7 +155,8 @@
       }
     }
 
-    const wsMode = (s.wallSensorMode || "sonar").toLowerCase();
+    let wsMode = (s.wallSensorMode || "sonar").toLowerCase();
+    if (wsMode === "both") wsMode = "sonar";
     document.querySelectorAll("[data-wall-sensor]").forEach(function (btn) {
       btn.classList.toggle("is-active", btn.getAttribute("data-wall-sensor") === wsMode);
     });
@@ -170,10 +170,8 @@
         : (s.pirState === 0 ? (en ? "clear" : "正常") : (en ? "standby" : "待命"));
       if (wsMode === "pir") {
         wsReadout.textContent = "PIR: " + pirText + " · " + (en ? "Cam" : "相機");
-      } else if (wsMode === "both") {
-        wsReadout.textContent = "Sonar: " + sonarText + " · PIR: " + pirText;
       } else if (wsMode === "camera") {
-        wsReadout.textContent = en ? "Camera vision only" : "僅相機視覺";
+        wsReadout.textContent = en ? "Camera vision only (Sonar & PIR off)" : "僅相機視覺（聲納與 PIR 已關閉）";
       } else {
         wsReadout.textContent = "Sonar: " + sonarText + " · " + (en ? "Cam" : "相機");
       }
@@ -1420,7 +1418,7 @@
     if (!autonomyPollTimer) {
       autonomyPollTimer = setInterval(function () {
         if (!document.hidden) refreshAutonomyStatus();
-      }, 1500);
+      }, 1000);
     }
   };
 })();

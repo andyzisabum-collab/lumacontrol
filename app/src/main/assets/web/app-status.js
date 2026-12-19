@@ -20,7 +20,7 @@ function switchTab(tabId) {
 // UUID 見 app-accel.js requestUuid()，胸板固件見下面 refreshChestFw()；三者（連電池固件）由「更新」掣觸發，唔再入頁自動讀。
 // （WiFi 顯示已移除；wifi/status API 照在這裡。）
 
-/** 胸板 0x8D 過熱警示：0=正常、>0=過熱、null=未知。 */
+/** 胸板 0x8D 過熱警示：僅 level==1 算過熱、其餘（含 0/2）正常、null=未知。 */
 function renderOverheat(level) {
   const el = document.getElementById("overheatOut");
   if (!el) return;
@@ -30,7 +30,7 @@ function renderOverheat(level) {
     el.removeAttribute("title");
     return;
   }
-  if (level > 0) {
+  if (Number(level) === 1) {
     el.textContent = "⚠️ " + t("overheat_warning");
     el.classList.add("device-warn");
     el.title = "level " + level;
