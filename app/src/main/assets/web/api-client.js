@@ -726,6 +726,11 @@ const Alpha2Api = (function() {
     return api('games/soccer/config', params);
   }
 
+  function gamesSoccerLed(params) {
+    // Enable or disable soccer mode LED indication
+    return api('games/soccer/led', params);
+  }
+
   function gamesSoccerStart(params) {
     // Start soccer game
     return api('games/soccer/start', params);
@@ -1828,6 +1833,7 @@ const Alpha2Api = (function() {
     gamesChessGesture,
     gamesChessLed,
     gamesSoccerConfig,
+    gamesSoccerLed,
     gamesSoccerStart,
     gamesSoccerStatus,
     gamesSoccerStop,

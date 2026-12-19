@@ -18084,6 +18084,37 @@
         "operationId": "gamesSoccerConfig_get"
       }
     },
+    "/api/games/soccer/led": {
+      "get": {
+        "tags": [
+          "core"
+        ],
+        "summary": "Enable or disable soccer mode LED indication",
+        "parameters": [
+          {
+            "name": "enabled",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OkWrapper"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "gamesSoccerLed_get"
+      }
+    },
     "/api/games/soccer/start": {
       "get": {
         "tags": [
