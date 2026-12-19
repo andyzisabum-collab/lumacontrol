@@ -375,13 +375,14 @@ const I18N = {
   vosk_download_cancelled: { zh: "已取消下載", en: "Download cancelled" },
   // -- 實驗 tab 動作包下載卡（見 ActionsPackController，固定 actions.zip） --
   actions_pack_heading:   { zh: "⬇ 動作包下載", en: "⬇ Actions Pack Download" },
-  actions_pack_hint:      { zh: "更新包有 202 個動作，下載並自動解壓到 sdcard（舊 /sdcard/actions 會改名 /sdcard/actions-backup）。完成後去動作頁重新載入列表。",
-                             en: "The update pack contains 202 actions; downloads and auto-extracts to sdcard (old /sdcard/actions is renamed to /sdcard/actions-backup). Reload the action list in the Actions tab when done." },
+  actions_pack_hint:      { zh: "更新包包含 254 個動作與 actionInfo.txt，下載後會自動解壓到 /sdcard/actions（舊資料會備份至 /sdcard/actions-backup），完成後自動重新載入動作與同步舞蹈列表。",
+                             en: "The update pack contains 254 actions and actionInfo.txt; downloads and auto-extracts to /sdcard/actions (old files backed up to /sdcard/actions-backup), then automatically reloads actions and sync dances." },
   actions_pack_download_btn: { zh: "⬇ 下載 actions.zip", en: "⬇ Download actions.zip" },
   actions_pack_cancel_btn: { zh: "取消下載", en: "Cancel download" },
   actions_pack_downloading_prefix: { zh: "下載中", en: "Downloading" },
   actions_pack_unzipping_hint: { zh: "解壓＋安裝中…", en: "Extracting + installing…" },
-  actions_pack_done:      { zh: "✅ 下載＋解壓完成，舊動作已備份去 actions-backup（去動作頁重新載入列表）", en: "✅ Downloaded + extracted, old actions backed up to actions-backup (reload the list in the Actions tab)" },
+  actions_pack_done:      { zh: "✅ 下載＋解壓完成，舊動作已備份至 actions-backup，已自動重新載入列表", en: "✅ Downloaded + extracted, old actions backed up to actions-backup, list reloaded" },
+  actions_pack_done_count: { zh: "✅ 已安裝 {n} 個動作（{ubx} 個 .ubx，{info}），舊動作已備份至 actions-backup", en: "✅ Installed {n} actions ({ubx} .ubx, {info}); previous actions backed up to actions-backup" },
   actions_pack_fail_prefix: { zh: "❌ 下載失敗：", en: "❌ Download failed: " },
   actions_pack_cancelled: { zh: "已取消下載", en: "Download cancelled" },
   // -- 實驗 tab 資源下載卡（二合一：Vosk＋動作包，見 DownloadGate 單通道） --
@@ -1034,17 +1035,20 @@ const I18N = {
   panel_pw_show:         { zh: "顯示輸入",         en: "Show input" },
   panel_pw_hide:         { zh: "隱藏輸入",         en: "Hide input" },
 
-  // -- 群控鏡像（實驗 tab 新卡，見 app-group.js；開總開關先展開，Mirror 按鈕在內） --
-  group_heading:         { zh: "👯 群控鏡像",      en: "👯 Group Mirror" },
-  group_card_disabled_hint: { zh: "開啟後才會顯示群控鏡像設定", en: "Turn on to show group mirror settings" },
+  // -- 群控鏡像與同步舞蹈（實驗 tab，見 app-group.js） --
+  group_heading:         { zh: "👯 群控鏡像與同步舞蹈", en: "👯 Group Mirror & Sync Dance" },
+  group_card_disabled_hint: { zh: "開啟以搜尋其他機械人、啟用鏡像或進行 3-2-1 同步舞蹈", en: "Turn on to discover robots, mirror commands, or run 3-2-1 Sync Dance" },
   group_mirror_label:    { zh: "開＝自動搜尋＋跟隨，關＝停止", en: "On = auto-find + follow, Off = stop" },
-  group_hint:            { zh: "開啟後會自動搜尋同一網段內的機械人，完成後在本機執行的操作，其他機械人將同步執行（動作／舵機／LED／語音／音樂等）；查詢、韌體升級、下載、ID 寫入、拍照及錄影不會跟隨。關閉即停止。",
-                             en: "When enabled, robots on the same subnet are discovered automatically; operations performed on this robot are then mirrored to the followers (actions / servos / LEDs / speech / music, etc.). Queries, firmware upgrades, downloads, ID writes, photo and video capture are never mirrored. Turning it off stops mirroring." },
+  group_hint:            { zh: "開啟後可自動搜尋同一網段內的機械人。本機執行的動作、舵機、LED、語音、音樂等會同步至跟隨機械人；也可以使用下方同步舞蹈，依延遲補償進行 3-2-1 倒數同時起舞。查詢、韌體升級、下載、西洋棋與神經皮層狀態不會鏡像。",
+                             en: "Discover robots on the same subnet to mirror actions, servos, LEDs, speech, and music — or launch a latency-compensated 3-2-1 Sync Dance below. Queries, firmware upgrades, downloads, chess moves, and Neural Cortex state are never mirrored." },
   group_subnet_label:    { zh: "子網：",           en: "Subnet:" },
   group_subnet_placeholder: { zh: "例如 192.168.1.", en: "e.g. 192.168.1." },
   group_manual_placeholder: { zh: "手動新增（如設有口令）：192.168.1.105 token",
                               en: "Add manually (token if set): 192.168.1.105 token" },
   group_manual_add_btn:  { zh: "加入",             en: "Add" },
+  group_scan_btn:        { zh: "搜尋",             en: "Scan" },
+  group_ping_btn:        { zh: "測速",             en: "Ping" },
+  group_clear_btn:       { zh: "清空",             en: "Clear" },
   group_status_on:       { zh: "開（跟隨 {n} 部）", en: "On ({n} followers)" },
   group_status_off:      { zh: "關",               en: "Off" },
   group_scan_invalid:    { zh: "請輸入子網，例如 192.168.1.", en: "Please enter a subnet, e.g. 192.168.1." },
@@ -1052,9 +1056,19 @@ const I18N = {
                              en: "Scanning {subnet}0/24… ({done}/254, {found} found)" },
   group_scan_found:      { zh: "已找到 {n} 部機械人", en: "Found {n} robot(s)" },
   group_scan_failed:     { zh: "搜尋失敗：{err}",  en: "Scan failed: {err}" },
-  group_empty_list:      { zh: "跟隨名單為空——開啟鏡像後將自動搜尋",
-                             en: "Follower list is empty — turning the mirror on will auto-scan" },
+  group_empty_list:      { zh: "跟隨名單為空——按「搜尋」或手動輸入另一台機械人的 IP",
+                             en: "Follower list is empty — press Scan or add another robot's IP manually" },
   group_checking:        { zh: "正在檢測…",        en: "Checking…" },
+  sync_dance_heading:    { zh: "💃 同步舞蹈",       en: "💃 Sync Dance" },
+  sync_dance_refresh_btn:{ zh: "重新載入",          en: "Refresh" },
+  sync_dance_show_all:   { zh: "顯示全部 254 個動作", en: "Show all 254 actions" },
+  sync_dance_speed:      { zh: "速度：",            en: "Speed:" },
+  sync_dance_start_btn:  { zh: "3-2-1 同步起舞",    en: "3-2-1 Sync Dance" },
+  sync_dance_stop_btn:   { zh: "同步停止",          en: "Sync Stop" },
+  sync_dance_empty:      { zh: "尚未載入舞蹈動作（請確認已安裝動作包並按重新載入）", en: "No dance actions loaded yet (install the actions pack and press Refresh)" },
+  sync_dance_counting:   { zh: "同步倒數 {n}…（{robots} 台機械人）", en: "Sync countdown {n}… ({robots} robot(s))" },
+  sync_dance_launched:   { zh: "✅ 已同步啟動舞蹈（{robots} 台機械人）", en: "✅ Sync dance launched across {robots} robot(s)" },
+  sync_dance_stopped:    { zh: "■ 已同步停止（{robots} 台機械人）", en: "■ Sync stopped across {robots} robot(s)" },
 
   // -- 事件日誌 --
   event_log_heading:     { zh: "WebSocket", en: "WebSocket" },
@@ -1156,11 +1170,13 @@ const I18N = {
   autonomy_sw_ikwalk_d:   { zh: "擬人雙足動力步態：重心轉移、骨盆起伏、手腳協調與頭部穩定",
                             en: "Lifelike biomechanical gait with natural weight shift, arm swing & head stabilization" },
   autonomy_walk_mode_t:   { zh: "步行模式", en: "Walk Mode" },
-  autonomy_walk_mode_d:   { zh: "慢速直立高姿＋加速度計防前傾（165ms）、快速直立甩踝（105ms），或自動切換依牆距變換",
-                            en: "Slow (tall stance + back-lean accel, 165ms), Fast (tall ankle-flick, 105ms), or Cycle by SONAR/PIR" },
-  autonomy_wm_slow:       { zh: "慢速（加速度計）", en: "Slow (Accel)" },
+  autonomy_walk_mode_d:   { zh: "快速直立甩踝（105ms）或自動切換依牆距變換。安全步行目前施工中，暫時停用。",
+                            en: "Fast (tall ankle-flick, 105ms) or Cycle by SONAR/PIR. Safe Walk is temporarily under construction." },
+  autonomy_wm_slow:       { zh: "安全步行（加速度計）", en: "Safe Walk (Accel)" },
   autonomy_wm_fast:       { zh: "快速（靜態循環）", en: "Fast (Static)" },
+  autonomy_wm_fast_short: { zh: "快速", en: "Fast" },
   autonomy_wm_cycle:      { zh: "自動切換", en: "Cycle (Auto)" },
+  walk_safe_under_construction: { zh: "施工中", en: "Under construction" },
   autonomy_wall_sensor_t: { zh: "牆壁偵測感應器", en: "Wall Detection Sensor" },
   autonomy_wall_sensor_d: { zh: "選擇搭配相機偵測牆壁的感應器（依機身配備選擇）",
                             en: "Pick Sonar or PIR to work alongside the camera for wall detection" },
@@ -1219,19 +1235,111 @@ const I18N = {
   games_boxing_desc:      { zh: "自主閃避與出拳格鬥，並支援與另一台運行 Luma Control 的機械人即時對戰。",
                             en: "Autonomous sparring and head-to-head matches against another robot running Luma Control." },
   games_chess_title:      { zh: "西洋棋對弈", en: "Chess" },
-  games_chess_desc:       { zh: "透過鏡頭辨識棋盤與對手步法，讓你的機械人與你一局對弈。",
-                            en: "Camera-guided tabletop chess matches played right alongside your robot." },
+  games_chess_desc:       { zh: "螢幕虛擬西洋棋：選擇白棋、黑棋或隨機，對局時機械人頭燈會黃色呼吸並以無聲肢體動作回應每一手棋。",
+                            en: "Virtual on-screen chess — pick White, Black, or Random while your robot breathes yellow head LEDs and reacts with silent gestures." },
   games_phase_idle:       { zh: "待命", en: "Idle" },
   games_phase_searching:  { zh: "轉身尋球中", en: "Searching" },
   games_phase_aligning:   { zh: "對準球體中", en: "Aligning" },
   games_phase_chasing:    { zh: "追球前進中", en: "Chasing" },
   games_phase_kicking:    { zh: "起腳射門！", en: "Kicking!" },
+  games_phase_checking_feet: { zh: "低頭確認腳邊", en: "Checking Feet" },
+  games_phase_recovering: { zh: "恢復平衡中", en: "Recovering" },
   games_phase_paused:     { zh: "暫停（恢復平衡）", en: "Paused" },
+  games_wm_cycle_fast:    { zh: "自動切換 → 快速", en: "Cycle → Fast" },
+  games_wm_cycle_slow:    { zh: "自動切換 → 安全（施工中）", en: "Cycle → Safe (WIP)" },
+  games_kick_ready:       { zh: "準備射門", en: "Kick Ready" },
+  games_walk_closer:      { zh: "靠近球體中", en: "Walk Closer" },
   games_ball_locked:      { zh: "已鎖定", en: "Locked" },
   games_ball_scanning:    { zh: "掃描中", en: "Scanning" },
   games_leg_left:         { zh: "左腳", en: "Left Leg" },
   games_leg_right:        { zh: "右腳", en: "Right Leg" },
   games_leg_none:         { zh: "—", en: "—" },
+
+  // -- 神經皮層 (Neural Cortex) --
+  cortex_title:           { zh: "神經皮層", en: "Neural Cortex" },
+  cortex_subline:         { zh: "即時空間感知、內心獨白、思考趨勢與記憶流", en: "Live spatial perception, inner monologue, cognition trends & memory stream" },
+  cortex_led_idle:        { zh: "思考燈待機", en: "Yellow LED idle" },
+  cortex_stage_perceive:  { zh: "感知", en: "Perceive" },
+  cortex_stage_question:  { zh: "提問", en: "Question" },
+  cortex_stage_hypothesize: { zh: "假設", en: "Hypothesize" },
+  cortex_stage_synthesize: { zh: "整合", en: "Synthesize" },
+  cortex_stage_eureka:    { zh: "靈光", en: "Eureka" },
+  cortex_stage_memory:    { zh: "記憶", en: "Memory" },
+  cortex_leg_person:      { zh: "人物", en: "Person" },
+  cortex_leg_floor:       { zh: "地面", en: "Floor" },
+  cortex_leg_object:      { zh: "物件", en: "Object" },
+  cortex_leg_wall:        { zh: "牆壁", en: "Wall" },
+  cortex_inspector_hint:  { zh: "點選雷達方位可檢視該角度的空間記憶與觀察紀錄", en: "Tap any radar sector to inspect spatial memory and observations at that angle" },
+  cortex_trend_title:     { zh: "思考指標趨勢", en: "Cognition Trend" },
+  cortex_monologue_kicker:{ zh: "內心獨白", en: "Inner Monologue" },
+  cortex_m_focus:         { zh: "專注力", en: "Focus" },
+  cortex_m_curiosity:     { zh: "好奇心", en: "Curiosity" },
+  cortex_m_creativity:    { zh: "創造力", en: "Creativity" },
+  cortex_m_novelty:       { zh: "新奇度", en: "Novelty" },
+  cortex_m_map:           { zh: "空間記憶", en: "Mapped" },
+  cortex_spark_scan:      { zh: "掃描", en: "Scan" },
+  cortex_spark_ponder:    { zh: "沉思", en: "Ponder" },
+  cortex_spark_eureka:    { zh: "靈感", en: "Eureka" },
+  cortex_spark_floor:     { zh: "地面", en: "Floor" },
+  cortex_spark_focus:     { zh: "專注", en: "Focus" },
+  cortex_spark_memory:    { zh: "記憶", en: "Memory" },
+  cortex_export_btn:      { zh: "匯出快照", en: "Export" },
+  cortex_clear_btn:       { zh: "清除記憶", en: "Clear Memory" },
+  cortex_stream_title:    { zh: "思緒紀錄流", en: "Mind Stream" },
+  cortex_stream_meta:     { zh: "0 筆", en: "0 entries" },
+  cortex_f_all:           { zh: "全部", en: "All" },
+  cortex_f_vision:        { zh: "視覺", en: "Vision" },
+  cortex_f_reflect:       { zh: "反思", en: "Reflect" },
+  cortex_f_eureka:        { zh: "靈感", en: "Eureka" },
+  cortex_f_memory:        { zh: "記憶", en: "Memory" },
+  cortex_f_face:          { zh: "人物", en: "People" },
+  cortex_feed_empty:      { zh: "開啟思維模式後，機械人的即時觀察與思考會顯示在這裡。", en: "Turn on Thinking Mode to see live observations and reflections here." },
+
+  // -- 虛擬西洋棋 (Virtual Chess) --
+  chess_led_on:           { zh: "黃色呼吸燈：對局中", en: "Yellow LED: Breathing" },
+  chess_led_off:          { zh: "黃色呼吸燈：待機", en: "Yellow LED: Idle" },
+  chess_seat_robot:       { zh: "機械人", en: "Robot" },
+  chess_seat_you:         { zh: "你", en: "You" },
+  chess_promo_title:      { zh: "選擇升變棋子", en: "Promote Pawn" },
+  chess_status_your_turn: { zh: "輪到你下棋", en: "Your turn" },
+  chess_status_your_check:{ zh: "你被將軍！", en: "You are in check!" },
+  chess_status_robot_turn:{ zh: "輪到機械人", en: "Robot's turn" },
+  chess_status_robot_check:{ zh: "機械人被將軍！", en: "Robot is in check!" },
+  chess_status_thinking:  { zh: "機械人思考中…", en: "Robot is thinking…" },
+  chess_badge_done:       { zh: "對局結束", en: "Game Over" },
+  chess_react_ready:      { zh: "準備對弈——全程無聲肢體互動。", en: "Ready to play — silent robot gestures only." },
+  chess_react_start:      { zh: "開局致意！（無聲）", en: "Opening bow! (silent)" },
+  chess_react_thinking:   { zh: "歪頭思考中…（黃燈呼吸）", en: "Tilting head in thought… (yellow LED)" },
+  chess_react_robot_move: { zh: "機械人落子點頭。（無聲）", en: "Robot nods after moving. (silent)" },
+  chess_react_robot_capture: { zh: "高舉雙手無聲歡呼！", en: "Arms raised high — silent cheer!" },
+  chess_react_player_capture: { zh: "呀！機械人輕輕聳肩。（無聲）", en: "Oops! Robot shrugs silently." },
+  chess_react_check:      { zh: "警告姿勢：將軍！（無聲）", en: "Alert stance — Check! (silent)" },
+  chess_react_player_win: { zh: "你贏了！機械人鼓掌致敬。（無聲）", en: "You win! Robot salutes silently." },
+  chess_react_robot_win:  { zh: "機械人勝利歡呼！（無聲）", en: "Robot celebrates silently!" },
+  chess_react_draw:       { zh: "和棋——雙方致意。（無聲）", en: "Draw — respectful bow. (silent)" },
+  chess_side_label:       { zh: "執子陣營", en: "Play As" },
+  chess_side_white:       { zh: "白棋", en: "White" },
+  chess_side_black:       { zh: "黑棋", en: "Black" },
+  chess_side_random:      { zh: "隨機", en: "Random" },
+  chess_diff_label:       { zh: "難度", en: "Difficulty" },
+  chess_diff_casual:      { zh: "休閒", en: "Casual" },
+  chess_diff_club:        { zh: "進階", en: "Club" },
+  chess_diff_master:      { zh: "大師", en: "Master" },
+  chess_toggle_gestures:  { zh: "無聲機械人動作", en: "Silent Robot Gestures" },
+  chess_toggle_led:       { zh: "黃色呼吸頭燈", en: "Yellow Breathing LED" },
+  chess_new_btn:          { zh: "開新局", en: "New Game" },
+  chess_undo_btn:         { zh: "悔棋", en: "Undo" },
+  chess_resign_btn:       { zh: "認輸", en: "Resign" },
+  chess_cheer_btn:        { zh: "測試歡呼", en: "Test Cheer" },
+  chess_log_label:        { zh: "棋譜紀錄", en: "Move Log" },
+  chess_log_empty:        { zh: "尚未落子", en: "No moves yet" },
+  chess_stats_fmt:        { zh: "勝 {w} · 和 {d} · 敗 {l}", en: "W {w} · D {d} · L {l}" },
+  chess_result_win:       { zh: "將殺——你獲勝了！", en: "Checkmate — You win!" },
+  chess_result_lose:      { zh: "將殺——機械人獲勝！", en: "Checkmate — Robot wins!" },
+  chess_result_stalemate: { zh: "逼和（和局）", en: "Draw by stalemate" },
+  chess_result_50:        { zh: "五十步規則和局", en: "Draw by 50-move rule" },
+  chess_result_rep:       { zh: "三次重複局面和局", en: "Draw by repetition" },
+  chess_result_resign:    { zh: "你已認輸——機械人獲勝", en: "You resigned — Robot wins" },
 };
 
 /** 查詢目前 uiLang 的翻譯字串，若缺少鍵或語言則退回 zh。用於不屬於靜態
@@ -1411,6 +1519,8 @@ function setUiLanguage(lang) {
   try {
     if (typeof gamepadApplyUiLanguage === "function") gamepadApplyUiLanguage();
   } catch(e) {}
+  try { if (typeof gamesApplyUiLanguage === "function") gamesApplyUiLanguage(); } catch(e) {}
+  try { if (typeof chessApplyUiLanguage === "function") chessApplyUiLanguage(); } catch(e) {}
 }
 
 /** 為目前的 uiLang 重新套用舵機群組標題與 #id-name 滑桿標籤，不觸碰滑桿位
@@ -1551,13 +1661,16 @@ function showError(context, err) {
   if (typeof window !== "undefined" && window.__panelLocked) return;
   const banner = document.getElementById("errorBanner");
   const msg = (err && err.message) ? err.message : String(err);
-  banner.textContent = "⚠ " + context + ": " + msg;
-  banner.style.display = "block";
+  if (banner) {
+    banner.textContent = "⚠ " + context + ": " + msg;
+    banner.style.display = "block";
+  }
   console.error(context, err);
 }
 
 function clearError() {
   const banner = document.getElementById("errorBanner");
+  if (!banner) return;
   banner.style.display = "none";
   banner.textContent = "";
 }

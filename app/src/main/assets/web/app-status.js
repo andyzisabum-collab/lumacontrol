@@ -92,9 +92,11 @@ function refreshAppVersion() {
   return Alpha2Api.status().then(function (r) {
     if (r && r.ok && r.powerSave != null && !powerSaveTouched) powerSaveUi(r.powerSave);
     if (r && r.ok && r.appVersion && r.appVersion !== "?") {
-      el.textContent = r.appVersion;
-      document.title = "Open Alpha2 " + r.appVersion;
+      el.textContent = "3.1 · " + r.appVersion;
+    } else {
+      el.textContent = "3.1";
     }
+    document.title = "Luma Control 3.1";
   }).catch(function () {});
 }
 

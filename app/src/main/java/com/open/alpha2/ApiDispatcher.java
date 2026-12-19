@@ -68,6 +68,7 @@ public final class ApiDispatcher {
     private final FallRecoveryCenter fallRecoveryCenter;
     private volatile AutonomyCenter autonomyCenter;
     private volatile SoccerCenter soccerCenter;
+    private volatile ChessGestureCenter chessGestureCenter;
 
     public void setAutonomyCenter(AutonomyCenter center) {
         this.autonomyCenter = center;
@@ -75,6 +76,10 @@ public final class ApiDispatcher {
 
     public void setSoccerCenter(SoccerCenter center) {
         this.soccerCenter = center;
+    }
+
+    public void setChessGestureCenter(ChessGestureCenter center) {
+        this.chessGestureCenter = center;
     }
 
     public ApiDispatcher(Context context, Host host, XiaozhiBridge.HostState sensorState,
@@ -896,6 +901,8 @@ public final class ApiDispatcher {
                 return autonomyCenter != null ? autonomyCenter.thinkingSetResponse(query) : HttpServer.ApiResponse.error("autonomy not initialised");
             case "autonomy/think/spark":
                 return autonomyCenter != null ? autonomyCenter.thinkSparkResponse(query) : HttpServer.ApiResponse.error("autonomy not initialised");
+            case "autonomy/cortex/clear_memory":
+                return autonomyCenter != null ? autonomyCenter.clearCortexMemoryResponse() : HttpServer.ApiResponse.error("autonomy not initialised");
             case "autonomy/roaming/set":
             case "autonomy/life/set":
                 if (soccerCenter != null && "true".equalsIgnoreCase(query.get("enabled"))) {
@@ -940,6 +947,10 @@ public final class ApiDispatcher {
                 return soccerCenter != null ? soccerCenter.stop() : HttpServer.ApiResponse.error("soccer not initialised");
             case "games/soccer/config":
                 return soccerCenter != null ? soccerCenter.setConfig(query) : HttpServer.ApiResponse.error("soccer not initialised");
+            case "games/chess/led":
+                return chessGestureCenter != null ? chessGestureCenter.ledResponse(query) : HttpServer.ApiResponse.error("chess not initialised");
+            case "games/chess/gesture":
+                return chessGestureCenter != null ? chessGestureCenter.gestureResponse(query) : HttpServer.ApiResponse.error("chess not initialised");
 
             // 已移除：service_config/get|set（alpha2services 專用 config，機身已無此
             // 服務，對 open alpha2 無用）。reboot 亦已

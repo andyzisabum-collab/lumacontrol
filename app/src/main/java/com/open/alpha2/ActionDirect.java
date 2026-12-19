@@ -109,32 +109,36 @@ public final class ActionDirect {
         List<String[]> out = new ArrayList<>();
         try {
             java.io.File f = new java.io.File(ACTION_INFO);
-            // 先驗大小（不存在/空/超過 1MB 直接當空表）。
+            // Check size (missing/empty/>4MB treated as empty so we can fallback-scan .ubx files).
             long flen = f.length();
-            if (!f.isFile() || flen <= 0 || flen > 1024L * 1024L) {
-                Log.w(TAG, "loadActionInfo skip unusual file len=" + flen);
-                return out;
+            if (f.isFile() && flen > 0 && flen <= 4L * 1024L * 1024L) {
+                byte[] data = new byte[(int) flen];
+                java.io.FileInputStream in = new java.io.FileInputStream(f);
+                try {
+                    int off = 0;
+                    while (off < data.length) {
+                        int n = in.read(data, off, data.length - off);
+                        if (n < 0) break;
+                        off += n;
+                    }
+                    String text = decodeActionInfo(data, off);
+                    for (String line : text.split("\n")) {
+                        line = line.trim();
+                        if (line.isEmpty()) continue;
+                        String[] cols = line.split("##", -1);
+                        if (cols.length < 4) continue;
+                        String id = cols[0].trim();
+                        if (id.isEmpty()) continue;
+                        out.add(new String[]{id, cols[1].trim(), cols[2].trim(), cols[3].trim()});
+                    }
+                } finally {
+                    try { in.close(); } catch (Exception ignore) {}
+                }
+            } else {
+                Log.w(TAG, "loadActionInfo unusual or missing file len=" + flen);
             }
-            byte[] data = new byte[(int) flen];
-            java.io.FileInputStream in = new java.io.FileInputStream(f);
-            try {
-                int off = 0;
-                while (off < data.length) {
-                    int n = in.read(data, off, data.length - off);
-                    if (n < 0) break;
-                    off += n;
-                }
-                // 用實際讀到的 bytes（短讀會有 NUL 混入；UTF-8 strict 不得先 fallback GBK）。
-                String text = decodeActionInfo(data, off);
-                for (String line : text.split("\n")) {
-                    line = line.trim();
-                    if (line.isEmpty()) continue;
-                    String[] cols = line.split("##", -1);
-                    if (cols.length < 4) continue;
-                    out.add(new String[]{cols[0].trim(), cols[1].trim(), cols[2].trim(), cols[3].trim()});
-                }
-            } finally {
-                try { in.close(); } catch (Exception ignore) {}
+            if (out.isEmpty()) {
+                fallbackScanUbxDir(out);
             }
         } catch (Exception e) {
             Log.w(TAG, "loadActionInfo failed", e);
@@ -146,18 +150,55 @@ public final class ActionDirect {
         return out;
     }
 
-    /** actionInfo.txt 解碼：UTF-8 strict 得就用它，不得（GBK 中文）先 fallback
-     *  GBK。new String(bytes,"UTF-8") 從來不掟錯（爛 byte 變 U+FFFD），所以要用
-     *  REPORT 的 CharsetDecoder 先分得出。 */
-    private static String decodeActionInfo(byte[] data, int len) throws Exception {
+    /** Fallback when actionInfo.txt is absent: index /sdcard/actions/*.ubx using xiaozhi_actions.json metadata. */
+    private void fallbackScanUbxDir(List<String[]> out) {
+        java.io.File dir = new java.io.File(ACTION_DIR);
+        java.io.File[] fs = dir.listFiles();
+        if (fs == null || fs.length == 0) return;
+        java.util.Map<String, org.json.JSONObject> byId = new java.util.HashMap<>();
+        for (org.json.JSONObject a : loadXiaozhiActions()) {
+            String id = a.optString("id", "").trim();
+            if (!id.isEmpty()) byId.put(id, a);
+        }
+        java.util.Arrays.sort(fs, new java.util.Comparator<java.io.File>() {
+            @Override public int compare(java.io.File a, java.io.File b) {
+                return a.getName().compareTo(b.getName());
+            }
+        });
+        for (java.io.File f : fs) {
+            if (!f.isFile()) continue;
+            String nm = f.getName();
+            if (!nm.toLowerCase(java.util.Locale.US).endsWith(".ubx")) continue;
+            String id = nm.substring(0, nm.length() - 4);
+            org.json.JSONObject meta = byId.get(id);
+            if (meta != null) {
+                out.add(new String[]{
+                        id,
+                        meta.optString("nameCn", id),
+                        meta.optString("nameEn", id),
+                        meta.optString("type", "1")
+                });
+            } else {
+                out.add(new String[]{id, id, id, "1"});
+            }
+        }
+    }
+
+    /** actionInfo.txt 解碼：UTF-8 strict 得就用它（自動移除 UTF-8 BOM），不得（GBK 中文）先 fallback GBK。 */
+    static String decodeActionInfo(byte[] data, int len) throws Exception {
+        String s;
         try {
             java.nio.charset.CharsetDecoder dec = java.nio.charset.Charset.forName("UTF-8").newDecoder();
             dec.onMalformedInput(java.nio.charset.CodingErrorAction.REPORT);
             dec.onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT);
-            return dec.decode(java.nio.ByteBuffer.wrap(data, 0, len)).toString();
+            s = dec.decode(java.nio.ByteBuffer.wrap(data, 0, len)).toString();
         } catch (java.nio.charset.CharacterCodingException e) {
-            return new String(data, 0, len, "GBK");
+            s = new String(data, 0, len, "GBK");
         }
+        if (s.length() > 0 && s.charAt(0) == '\uFEFF') {
+            s = s.substring(1);
+        }
+        return s;
     }
 
     /** 讀 assets/web/xiaozhi_actions.json 做 catalog (MCP fuzzy、隨機池共用)。 */
@@ -486,7 +527,8 @@ public final class ActionDirect {
 
     public HttpServer.ApiResponse actionListDirect() {
         List<String[]> info = loadActionInfo();
-        StringBuilder sb = new StringBuilder("{\"ok\":true,\"actions\":[");
+        StringBuilder sb = new StringBuilder("{\"ok\":true,\"count\":");
+        sb.append(info.size()).append(",\"actions\":[");
         boolean first = true;
         for (String[] r : info) {
             if (!first) sb.append(',');

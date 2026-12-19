@@ -226,11 +226,12 @@ public final class SoccerBallLogic {
         }
     }
 
-    /** Normalizes Soccer's independent walk mode ("fast" default, "slow", or "cycle"). */
+    /** Normalizes Soccer's independent walk mode ("fast" default or "cycle"; "slow" under construction -> "fast"). */
     public static String normalizeSoccerWalkMode(String raw) {
         if (raw == null) return "fast";
         String m = raw.trim().toLowerCase(Locale.US);
-        if ("slow".equals(m) || "fast".equals(m) || "cycle".equals(m)) return m;
+        if ("slow".equals(m)) return "fast";
+        if ("fast".equals(m) || "cycle".equals(m)) return m;
         return "fast";
     }
 

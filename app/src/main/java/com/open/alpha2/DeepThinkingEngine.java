@@ -130,17 +130,27 @@ public final class DeepThinkingEngine {
     private static final int[] ARM_HOME_R    = {120, 205, 120};
     private static final int[] ARM_HOME_L    = {120, 35, 120};
 
+    private static final int TREND_MAX = 16;
+
     private final Random rng;
     private final Sector[] sectors = new Sector[SECTOR_COUNT];
+    private final int[] focusHist = new int[TREND_MAX];
+    private final int[] curiosityHist = new int[TREND_MAX];
+    private final int[] creativityHist = new int[TREND_MAX];
+    private int histCount = 0;
+    private int histHead = 0;
     private CognitiveStage currentStage = CognitiveStage.PERCEIVE;
     private ThinkingPosture currentPosture = ThinkingPosture.SURVEY_POISE;
     private int activeSectorIdx = 3;
     private int focusPct = 64;
     private int curiosityPct = 72;
     private int creativityPct = 58;
+    private int noveltyPct = 42;
     private int mapCoveragePct = 0;
     private int thoughtCount = 0;
+    private int sparkCount = 0;
     private int cycleStep = 0;
+    private boolean yellowLedActive = false;
     private String activeHypothesis = "Mapping the room's depth contours and watching for movement...";
     private String headlineThought = "Neural cortex awake — scanning the room to build a living spatial map.";
 
@@ -153,17 +163,35 @@ public final class DeepThinkingEngine {
         for (int i = 0; i < SECTOR_COUNT; i++) {
             sectors[i] = new Sector(i, SECTOR_PANS[i], SECTOR_TILTS[i], SECTOR_LABELS[i]);
         }
+        histCount = 0;
+        histHead = 0;
         currentStage = CognitiveStage.PERCEIVE;
         currentPosture = ThinkingPosture.SURVEY_POISE;
         activeSectorIdx = 3;
         focusPct = 66;
         curiosityPct = 74;
         creativityPct = 56;
+        noveltyPct = 42;
         mapCoveragePct = 0;
         thoughtCount = 0;
+        sparkCount = 0;
         cycleStep = 0;
+        yellowLedActive = false;
+        pushTrendSample(focusPct, curiosityPct, creativityPct);
         activeHypothesis = "Initializing 7-sector spatial radar across the room...";
         headlineThought = "Neural cortex awake — scanning the room to build a living spatial map.";
+    }
+
+    public synchronized void setYellowLedActive(boolean active) {
+        this.yellowLedActive = active;
+    }
+
+    private void pushTrendSample(int f, int cu, int cr) {
+        focusHist[histHead] = f;
+        curiosityHist[histHead] = cu;
+        creativityHist[histHead] = cr;
+        histHead = (histHead + 1) % TREND_MAX;
+        if (histCount < TREND_MAX) histCount++;
     }
 
     /** Picks the most compelling next sector (unscanned first, then highest curiosity/staleness). */
@@ -261,6 +289,9 @@ public final class DeepThinkingEngine {
         ThinkingPosture nextPosture;
         String kind;
 
+        if (forcedSpark != null && !forcedSpark.isEmpty()) {
+            sparkCount++;
+        }
         if ("eureka".equals(forcedSpark)) {
             nextStage = CognitiveStage.EUREKA;
             nextPosture = ThinkingPosture.EUREKA_SPARK;
@@ -269,6 +300,14 @@ public final class DeepThinkingEngine {
             nextStage = CognitiveStage.HYPOTHESIZE;
             nextPosture = ThinkingPosture.CHIN_PONDER;
             kind = "reflect";
+        } else if ("focus".equals(forcedSpark)) {
+            nextStage = CognitiveStage.SYNTHESIZE;
+            nextPosture = ThinkingPosture.LEAN_CURIOUS;
+            kind = "reflect";
+        } else if ("memory".equals(forcedSpark)) {
+            nextStage = CognitiveStage.MEMORY;
+            nextPosture = ThinkingPosture.ZEN_BREATHE;
+            kind = "memory";
         } else if ("scan".equals(forcedSpark)) {
             nextStage = CognitiveStage.PERCEIVE;
             nextPosture = ThinkingPosture.LEAN_CURIOUS;
@@ -311,28 +350,45 @@ public final class DeepThinkingEngine {
             }
         }
 
-        // Update 4 live neural metrics
+        // Update 5 live neural metrics + trend history ring buffer
         if (faceVisible) {
             focusPct = clampPct(focusPct + 14);
             curiosityPct = clampPct(curiosityPct + 8);
             creativityPct = clampPct(creativityPct + 6);
+            noveltyPct = clampPct(noveltyPct + 12);
+        } else if ("focus".equals(forcedSpark)) {
+            focusPct = clampPct(Math.max(focusPct + 18, 86));
+            curiosityPct = clampPct(curiosityPct + 3);
+            creativityPct = clampPct(creativityPct + 4);
+            noveltyPct = clampPct(noveltyPct + 2);
+        } else if ("memory".equals(forcedSpark)) {
+            focusPct = clampPct(focusPct + 4);
+            curiosityPct = clampPct(curiosityPct + 6);
+            creativityPct = clampPct(creativityPct + 5);
+            noveltyPct = clampPct(Math.max(22, noveltyPct - 8));
         } else if (nextStage == CognitiveStage.EUREKA) {
             focusPct = clampPct(focusPct + 10);
             curiosityPct = clampPct(curiosityPct + 6);
             creativityPct = clampPct(creativityPct + 18);
+            noveltyPct = clampPct(noveltyPct + 14);
         } else if (nextStage == CognitiveStage.HYPOTHESIZE || nextStage == CognitiveStage.SYNTHESIZE) {
             focusPct = clampPct(focusPct + 6);
             creativityPct = clampPct(creativityPct + 9);
             curiosityPct = clampPct(curiosityPct - 2 + (sonarChanged ? 12 : 0));
+            noveltyPct = clampPct(noveltyPct + (sonarChanged ? 18 : 2));
         } else if (nextStage == CognitiveStage.MEMORY) {
             focusPct = clampPct(focusPct - 4);
             creativityPct = clampPct(creativityPct - 3);
             curiosityPct = clampPct(curiosityPct + 5);
+            noveltyPct = clampPct(noveltyPct - 5);
         } else {
             focusPct = clampPct(62 + (mapped * 4) + rng.nextInt(10));
             curiosityPct = clampPct(64 + (sonarChanged ? 18 : 0) + (objLabel.isEmpty() ? 0 : 12) + rng.nextInt(8));
             creativityPct = clampPct(54 + (thoughtCount % 5) * 7 + rng.nextInt(8));
+            noveltyPct = clampPct(34 + (sonarChanged ? 32 : 0) + (sec.scanCount == 1 ? 26 : 0)
+                    + (objLabel.isEmpty() ? 0 : 12) + rng.nextInt(10));
         }
+        pushTrendSample(focusPct, curiosityPct, creativityPct);
 
         currentStage = nextStage;
         currentPosture = nextPosture;
@@ -510,7 +566,7 @@ public final class DeepThinkingEngine {
 
     /** Serializes live Neural Cortex &amp; 7-sector spatial radar telemetry as JSON string (pure Java, no Android deps). */
     public synchronized String toJsonString() {
-        StringBuilder sb = new StringBuilder(640);
+        StringBuilder sb = new StringBuilder(896);
         sb.append("{\"stage\":\"").append(currentStage.code).append('"')
           .append(",\"stageLabel\":\"").append(currentStage.label).append('"')
           .append(",\"stageIndex\":").append(currentStage.index)
@@ -521,11 +577,21 @@ public final class DeepThinkingEngine {
           .append(",\"focus\":").append(focusPct)
           .append(",\"curiosity\":").append(curiosityPct)
           .append(",\"creativity\":").append(creativityPct)
+          .append(",\"novelty\":").append(noveltyPct)
           .append(",\"mapCoverage\":").append(mapCoveragePct)
           .append(",\"thoughtCount\":").append(thoughtCount)
+          .append(",\"sparkCount\":").append(sparkCount)
+          .append(",\"yellowLedActive\":").append(yellowLedActive)
           .append(",\"hypothesis\":\"").append(esc(activeHypothesis)).append('"')
           .append(",\"headline\":\"").append(esc(headlineThought)).append('"')
-          .append(",\"sectors\":[");
+          .append(",\"trend\":{");
+        sb.append("\"focus\":[");
+        appendRing(sb, focusHist);
+        sb.append("],\"curiosity\":[");
+        appendRing(sb, curiosityHist);
+        sb.append("],\"creativity\":[");
+        appendRing(sb, creativityHist);
+        sb.append("]},\"sectors\":[");
         for (int i = 0; i < SECTOR_COUNT; i++) {
             Sector s = sectors[i];
             if (i > 0) sb.append(',');
@@ -540,6 +606,14 @@ public final class DeepThinkingEngine {
         }
         sb.append("]}");
         return sb.toString();
+    }
+
+    private void appendRing(StringBuilder sb, int[] arr) {
+        int start = (histCount < TREND_MAX) ? 0 : histHead;
+        for (int i = 0; i < histCount; i++) {
+            if (i > 0) sb.append(',');
+            sb.append(arr[(start + i) % TREND_MAX]);
+        }
     }
 
     public synchronized int getMapCoveragePct() { return mapCoveragePct; }

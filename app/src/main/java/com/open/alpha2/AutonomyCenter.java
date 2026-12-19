@@ -120,6 +120,8 @@ public final class AutonomyCenter {
     private volatile boolean livingIdleEnabled = true;
     private volatile String wallSensorMode = WALL_SENSOR_SONAR;
     private volatile String thinkingPhase = "IDLE";
+    private volatile boolean yellowLedThinking = false;
+    private int yellowLedStepCounter = 0;
     private volatile String pendingThinkSpark = "";
     private volatile int floorSweepsCount = 0;
     private volatile String lastThought = "Autonomous cortex ready. Toggle Autonomous Life or Thinking Mode to start.";
@@ -824,7 +826,12 @@ public final class AutonomyCenter {
 
     private void stopThinkingInternal() {
         thinkingEnabled = false;
-        try { ledCenter.setThinkingHeadLed(false); } catch (Throwable ignored) {}
+        yellowLedThinking = false;
+        deepThinking.setYellowLedActive(false);
+        try {
+            ledCenter.setThinkingYellowBreathe(false);
+            ledCenter.setThinkingHeadLed(false);
+        } catch (Throwable ignored) {}
         if (!roamingEnabled) thinkingPhase = "IDLE";
         if (thinkingThread != null) {
             thinkingThread.interrupt();
@@ -1080,6 +1087,17 @@ public final class AutonomyCenter {
                         || dec.stage == DeepThinkingEngine.CognitiveStage.SYNTHESIZE
                         ? "PONDERING" : "THINKING");
         lifePosture = dec.posture.id.toLowerCase();
+        // Occasionally breathe yellow head LEDs during deep thinking steps to signify pondering
+        yellowLedStepCounter++;
+        boolean isDeepStage = (dec.stage == DeepThinkingEngine.CognitiveStage.QUESTION
+                || dec.stage == DeepThinkingEngine.CognitiveStage.HYPOTHESIZE
+                || dec.stage == DeepThinkingEngine.CognitiveStage.SYNTHESIZE);
+        boolean breatheYellow = "ponder".equals(forcedSpark)
+                || "focus".equals(forcedSpark)
+                || (isDeepStage && (yellowLedStepCounter % 2 == 0));
+        yellowLedThinking = breatheYellow;
+        deepThinking.setYellowLedActive(breatheYellow);
+        try { ledCenter.setThinkingYellowBreathe(breatheYellow); } catch (Throwable ignored) {}
         if (dec.stage == DeepThinkingEngine.CognitiveStage.EUREKA) {
             try { ledCenter.triggerThinkingEurekaFlash(); } catch (Throwable ignored) {}
         }
@@ -3539,6 +3557,7 @@ public final class AutonomyCenter {
             o.put("headPanDeg", currentHeadPanDeg);
             o.put("headTiltDeg", currentHeadTiltDeg);
             o.put("floorSweepsCount", floorSweepsCount);
+            o.put("yellowLedThinking", yellowLedThinking);
             o.put("thinkingCortex", new JSONObject(deepThinking.toJsonString()));
             o.put("knownPeople", knownPeopleStore.toJsonArray());
             o.put("knownPeopleCount", knownPeopleStore.count());
@@ -3627,10 +3646,10 @@ public final class AutonomyCenter {
         return statusResponse();
     }
 
-    /** Instant interactive Neural Cortex trigger ("scan", "ponder", "eureka", "floor"). */
+    /** Instant interactive Neural Cortex trigger ("scan", "ponder", "eureka", "floor", "focus", "memory"). */
     public HttpServer.ApiResponse thinkSparkResponse(Map<String, String> query) {
         final String spark = ApiValidator.optionalEnum(query, "spark",
-                new String[]{"scan", "ponder", "eureka", "floor"}, "eureka");
+                new String[]{"scan", "ponder", "eureka", "floor", "focus", "memory"}, "eureka");
         if (thinkingEnabled) {
             pendingThinkSpark = spark;
             return HttpServer.ApiResponse.ok("{\"ok\":true,\"queued\":true,\"spark\":\"" + spark + "\"}");
@@ -3657,6 +3676,20 @@ public final class AutonomyCenter {
         }
         setThinkingMode(true);
         pendingThinkSpark = spark;
+        return statusResponse();
+    }
+
+    /** Clears Neural Cortex radar/thought metrics and spatial room memory on user request. */
+    public HttpServer.ApiResponse clearCortexMemoryResponse() {
+        synchronized (memoryLock) {
+            roomMemory.clear();
+            detectedObjects.clear();
+        }
+        yellowLedThinking = false;
+        deepThinking.reset();
+        try { ledCenter.setThinkingYellowBreathe(false); } catch (Throwable ignored) {}
+        recordThought(thinkingPhase, "memory", "Spatial room memory and Neural Cortex radar cleared — ready for a fresh map.");
+        publishAutonomyUpdate();
         return statusResponse();
     }
 

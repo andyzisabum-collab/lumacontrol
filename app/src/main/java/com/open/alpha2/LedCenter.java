@@ -937,12 +937,18 @@ public final class LedCenter {
     private final HeadLedPatterns.RainbowBeatSync rainbowBeatSync =
             new HeadLedPatterns.RainbowBeatSync();
 
+    private static final long CHESS_LED_STEP_MS = 180L;
+    private static final int CHESS_LED_EFFECT_MS = 520;
+
     private volatile boolean soccerHeadActive = false;
+    private volatile boolean chessHeadActive = false;
     private volatile boolean thinkingHeadActive = false;
+    private volatile boolean thinkingYellowBreathe = false;
     private volatile int musicSyncSources = 0;
     private volatile long thinkingEurekaUntilMs = 0L;
     private volatile long lastMusicPushMs = 0L;
     private Thread thinkingAnimThread = null;
+    private Thread chessAnimThread = null;
     private boolean musicPushQueued = false;
     private HeadLedPatterns.HeadFrame pendingMusicFrame = null;
 
@@ -954,27 +960,33 @@ public final class LedCenter {
 
     private void shutdownHeadStatusLed() {
         Thread anim;
+        Thread chessAnim;
         synchronized (headStatusLock) {
             soccerHeadActive = false;
+            chessHeadActive = false;
             thinkingHeadActive = false;
+            thinkingYellowBreathe = false;
             musicSyncSources = 0;
             pendingMusicFrame = null;
             musicPushQueued = false;
             anim = thinkingAnimThread;
             thinkingAnimThread = null;
+            chessAnim = chessAnimThread;
+            chessAnimThread = null;
         }
         if (anim != null) anim.interrupt();
+        if (chessAnim != null) chessAnim.interrupt();
         headStatusExecutor.shutdownNow();
     }
 
     /** True while any high-priority animated/special head pattern owns the top LED strip. */
     public boolean isSpecialHeadPatternActive() {
-        return soccerHeadActive || musicSyncSources != 0 || thinkingHeadActive;
+        return soccerHeadActive || chessHeadActive || musicSyncSources != 0 || thinkingHeadActive;
     }
 
     /** True while rainbow music-sync owns the top LED strip (songs, dances, or musical acts). */
     public boolean isMusicRainbowActive() {
-        return musicSyncSources != 0 && !soccerHeadActive;
+        return musicSyncSources != 0 && !soccerHeadActive && !chessHeadActive;
     }
 
     /**
@@ -1023,6 +1035,45 @@ public final class LedCenter {
         }
     }
 
+    /**
+     * Chess Mode head LEDs: smooth yellow breathing across slots #1..#4 signifying deep thought,
+     * leaving slot #5 (blue WiFi LED) untouched. Turns OFF cleanly when Chess stops!
+     */
+    public void setChessHeadLed(boolean active) {
+        Thread toInterrupt = null;
+        synchronized (headStatusLock) {
+            if (chessHeadActive == active) return;
+            chessHeadActive = active;
+            if (active) {
+                if (chessAnimThread == null || !chessAnimThread.isAlive()) {
+                    Thread t = new Thread(this::runChessYellowBreatheLoop, "Alpha2-ChessHeadLed");
+                    t.setDaemon(true);
+                    chessAnimThread = t;
+                    t.start();
+                }
+            } else {
+                toInterrupt = chessAnimThread;
+                chessAnimThread = null;
+            }
+        }
+        if (toInterrupt != null) toInterrupt.interrupt();
+        if (!active) {
+            postHeadStatus(() -> restoreAfterPriorityRelease());
+        }
+    }
+
+    /**
+     * Switches Thinking Mode head LEDs temporarily to smooth yellow breathing to signify
+     * deep pondering/thinking (automatically reverts to orbiting spinner when false).
+     */
+    public void setThinkingYellowBreathe(boolean yellow) {
+        thinkingYellowBreathe = yellow;
+    }
+
+    public boolean isThinkingYellowBreathe() {
+        return thinkingYellowBreathe;
+    }
+
     /** Briefly pulses gold/white on the head loading spinner during a Thinking Mode Eureka spark. */
     public void triggerThinkingEurekaFlash() {
         thinkingEurekaUntilMs = android.os.SystemClock.elapsedRealtime() + 700L;
@@ -1051,7 +1102,7 @@ public final class LedCenter {
      * Coalesced &amp; rate-limited (~95ms) so audio/Visualizer threads never block or flood the driver.
      */
     public void pushMusicRainbowSample(int sourceBit, double bass, double high, long nowMs) {
-        if (soccerHeadActive || (musicSyncSources & sourceBit) == 0) return;
+        if (soccerHeadActive || chessHeadActive || (musicSyncSources & sourceBit) == 0) return;
         if (com.ubtechinc.alpha.hardware.MotionLock.isFull() || PowerControl.isInSavePower()) return;
         if (lastMusicPushMs > 0L && (nowMs - lastMusicPushMs) < MUSIC_LED_MIN_INTERVAL_MS) {
             return;
@@ -1060,7 +1111,7 @@ public final class LedCenter {
         HeadLedPatterns.HeadFrame frame = rainbowBeatSync.update(bass, high, nowMs);
         boolean schedule = false;
         synchronized (headStatusLock) {
-            if (soccerHeadActive || (musicSyncSources & sourceBit) == 0) return;
+            if (soccerHeadActive || chessHeadActive || (musicSyncSources & sourceBit) == 0) return;
             pendingMusicFrame = frame;
             if (!musicPushQueued) {
                 musicPushQueued = true;
@@ -1104,7 +1155,7 @@ public final class LedCenter {
             synchronized (headStatusLock) {
                 frame = pendingMusicFrame;
                 pendingMusicFrame = null;
-                if (frame == null || soccerHeadActive || musicSyncSources == 0) {
+                if (frame == null || soccerHeadActive || chessHeadActive || musicSyncSources == 0) {
                     musicPushQueued = false;
                     return;
                 }
@@ -1119,6 +1170,9 @@ public final class LedCenter {
             pushHeadFrame(HeadLedPatterns.soccerCheckerboardFrame(), Integer.MAX_VALUE);
             return;
         }
+        if (chessHeadActive) {
+            return; // chess yellow breathing loop will push next frame within ~180ms
+        }
         if (musicSyncSources != 0) {
             return; // active music stream will push next frame within ~95ms
         }
@@ -1131,14 +1185,36 @@ public final class LedCenter {
         } catch (Throwable ignored) {}
     }
 
+    private void runChessYellowBreatheLoop() {
+        int step = 0;
+        while (chessHeadActive) {
+            if (!soccerHeadActive
+                    && !com.ubtechinc.alpha.hardware.MotionLock.isFull()
+                    && !PowerControl.isInSavePower()) {
+                HeadLedPatterns.HeadFrame frame = HeadLedPatterns.yellowBreatheFrame(step++);
+                pushHeadFrame(frame, CHESS_LED_EFFECT_MS);
+            }
+            try {
+                Thread.sleep(CHESS_LED_STEP_MS);
+            } catch (InterruptedException ie) {
+                if (!chessHeadActive) break;
+            }
+        }
+    }
+
     private void runThinkingLoadingLoop() {
         int step = 0;
         while (thinkingHeadActive) {
-            if (!soccerHeadActive && musicSyncSources == 0
+            if (!soccerHeadActive && !chessHeadActive && musicSyncSources == 0
                     && !com.ubtechinc.alpha.hardware.MotionLock.isFull()
                     && !PowerControl.isInSavePower()) {
                 boolean eureka = android.os.SystemClock.elapsedRealtime() < thinkingEurekaUntilMs;
-                HeadLedPatterns.HeadFrame frame = HeadLedPatterns.thinkingLoadingFrame(step++, eureka);
+                HeadLedPatterns.HeadFrame frame;
+                if (!eureka && thinkingYellowBreathe) {
+                    frame = HeadLedPatterns.yellowBreatheFrame(step++);
+                } else {
+                    frame = HeadLedPatterns.thinkingLoadingFrame(step++, eureka);
+                }
                 pushHeadFrame(frame, THINKING_LED_EFFECT_MS);
             }
             try {

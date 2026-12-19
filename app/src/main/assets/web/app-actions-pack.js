@@ -66,8 +66,9 @@ function actionsPackPollDownloadOnce() {
     actionsPackRenderStatus(res);
     if (res.state === "done") {
       if (actionsPackDlTimer) { clearInterval(actionsPackDlTimer); actionsPackDlTimer = null; }
-      const out = document.getElementById("actionsPackStatusOut");
-      if (out) out.textContent = t("actions_pack_done");
+      try { if (typeof loadActionList === "function") loadActionList(); } catch (e) {}
+      try { if (typeof groupRefreshDances === "function") groupRefreshDances(); } catch (e) {}
+      actionsPackRenderStatus(res);
       return res;
     }
     if (res.state === "error" || res.state === "cancelled" || res.state === "idle") {
@@ -91,7 +92,15 @@ function actionsPackRenderStatus(res) {
       const pct = (res.progress !== undefined && res.progress >= 0) ? " " + res.progress + "%" : "";
       out.textContent = t("actions_pack_downloading_prefix") + pct;
     } else if (res.state === "done") {
-      out.textContent = t("actions_pack_done");
+      if (typeof res.actionCount === "number" && res.actionCount > 0) {
+        out.textContent = t("actions_pack_done_count", {
+          n: res.actionCount,
+          ubx: (typeof res.ubxCount === "number" && res.ubxCount >= 0) ? res.ubxCount : res.actionCount,
+          info: res.hasActionInfo ? "actionInfo.txt ✓" : "actionInfo.txt"
+        });
+      } else {
+        out.textContent = t("actions_pack_done");
+      }
     } else if (res.state === "error") {
       out.textContent = t("actions_pack_fail_prefix") + (res.message || "?");
     } else if (res.state === "cancelled") {

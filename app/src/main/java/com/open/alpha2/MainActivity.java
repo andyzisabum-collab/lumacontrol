@@ -206,6 +206,7 @@ public class MainActivity extends Activity implements XiaozhiBridge.HostState, G
     private ColorTrackCenter colorTrackCenter;
     private ObjectTrackCenter objectTrackCenter;
     private SoccerCenter soccerCenter;
+    private ChessGestureCenter chessGestureCenter;
 
     // RobotEventReceiver 沒有 constructor/field 拿到 outer
     // MainActivity instance (它一直只經 EventBus 靜態方法送 event, 不認識
@@ -479,11 +480,15 @@ public class MainActivity extends Activity implements XiaozhiBridge.HostState, G
                 if (objectTrackCenter != null) { try { objectTrackCenter.stop(); } catch (Throwable ignored) {} }
             }
         });
+        chessGestureCenter = new ChessGestureCenter(this, ubxApi, ledCenter, actionDirect);
+        chessGestureCenter.setFallRecoveryCenter(fallRecoveryCenter);
+        chessGestureCenter.setAutonomyCenter(autonomyCenter);
         // 低電量兩級鎖的「全部停」動作（DeviceStatus 偵測電量，這裡負責停各個 Center）。
         // 全部 null-guard＋各自 try/catch；在 DeviceStatus 的 worker 線程跑，不是 main thread。
         deviceStatus.setLowBatteryHooks(new DeviceStatus.LowBatteryHooks() {
             @Override public void onMotionLock() {
                 // ≤10%：停追蹤／行路 follower／行路／policy（舵機層已被 MotionLock 擋住，這裡停埋上層迴圈）。
+                if (chessGestureCenter != null) { try { chessGestureCenter.stop(); } catch (Throwable ignored) {} }
                 if (soccerCenter != null) { try { soccerCenter.stopInternal("Low battery motion lock"); } catch (Throwable ignored) {} }
                 if (autonomyCenter != null) { try { autonomyCenter.stopAllMotion(); } catch (Throwable ignored) {} }
                 if (faceTrackCenter != null) { try { faceTrackCenter.stop(); } catch (Throwable ignored) {} }
@@ -534,6 +539,7 @@ public class MainActivity extends Activity implements XiaozhiBridge.HostState, G
                 apkDownloadController, gamepadCenter, walkCenter, policyCenter, fallRecoveryCenter);
         apiDispatcher.setAutonomyCenter(autonomyCenter);
         apiDispatcher.setSoccerCenter(soccerCenter);
+        apiDispatcher.setChessGestureCenter(chessGestureCenter);
         // YouTube Music MCP tool 與面板 HTTP 共用 dispatcher 內嗰個單例 controller。
         xiaozhiBridge.setYouTubeMusic(apiDispatcher.youTubeMusic());
 
@@ -1358,6 +1364,9 @@ public class MainActivity extends Activity implements XiaozhiBridge.HostState, G
         }
         // 逐個 null-guard（onCreate 中途炸/早退再 destroy）。
         mainHandler.removeCallbacks(bootVoiceRunnable);
+        if (chessGestureCenter != null) {
+            try { chessGestureCenter.shutdown(); } catch (Throwable ignored) {}
+        }
         if (soccerCenter != null) {
             try { soccerCenter.shutdown(); } catch (Throwable ignored) {}
         }

@@ -452,6 +452,7 @@ public class HttpServer implements Runnable {
             Map<String, String> h = new HashMap<String, String>();
             h.put("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
             h.put("Access-Control-Allow-Headers", "Authorization, Content-Type");
+            h.put("Access-Control-Allow-Private-Network", "true");
             h.put("Access-Control-Max-Age", "86400");
             writeResponse(out, new ApiResponse(200, "text/plain; charset=utf-8", "", h),
                     !clientWantsClose);

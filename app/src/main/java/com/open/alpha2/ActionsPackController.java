@@ -45,6 +45,9 @@ public final class ActionsPackController {
     private volatile long packTotal = -1;
     private volatile String packError;
     private volatile boolean packCancel = false;
+    private volatile int packActionCount = -1;
+    private volatile int packUbxCount = -1;
+    private volatile boolean packHasActionInfo = false;
     private Thread packThread;
 
     public ActionsPackController(Context context, ActionDirect actionDirect) {
@@ -128,6 +131,9 @@ public final class ActionsPackController {
         sb.append(",\"bytes\":").append(bytes);
         sb.append(",\"total\":").append(total);
         sb.append(",\"url\":\"").append(escape(PACK_URL)).append('"');
+        sb.append(",\"actionCount\":").append(packActionCount);
+        sb.append(",\"ubxCount\":").append(packUbxCount);
+        sb.append(",\"hasActionInfo\":").append(packHasActionInfo);
         if (err != null) sb.append(",\"message\":\"").append(escape(err)).append('"');
         sb.append('}');
         return sb.toString();
@@ -145,6 +151,9 @@ public final class ActionsPackController {
         StringBuilder sb = new StringBuilder("{\"state\":\"");
         sb.append(escape(st)).append('"');
         sb.append(",\"progress\":").append(prog);
+        sb.append(",\"actionCount\":").append(packActionCount);
+        sb.append(",\"ubxCount\":").append(packUbxCount);
+        sb.append(",\"hasActionInfo\":").append(packHasActionInfo);
         if (err != null) sb.append(",\"message\":\"").append(escape(err)).append('"');
         sb.append('}');
         try {
@@ -257,18 +266,16 @@ public final class ActionsPackController {
             } catch (Throwable ignore) {
             }
             unzipToDir(src, staging);
-            // 驗 staging：有頂層 actions/ 就用它，否則 staging 本身要有 actionInfo.txt。
-            File nested = new File(staging, ACTIONS_DIR_NAME);
-            File srcDir;
-            if (nested.isDirectory()
-                    && new File(nested, "actionInfo.txt").isFile()) {
-                srcDir = nested;
-            } else if (new File(staging, "actionInfo.txt").isFile()) {
-                srcDir = staging;
-            } else {
-                throw new java.io.IOException("unzip ok but actionInfo.txt not found"
-                        + " (need actions/actionInfo.txt in zip)");
+            // Locate extracted actions folder: actions/, root, or a single nested top-level folder
+            File srcDir = locateActionsSourceDir(staging);
+            if (srcDir == null) {
+                throw new java.io.IOException("unzip ok but no actionInfo.txt or .ubx actions found in zip");
             }
+            // Ensure actionInfo.txt exists and includes all bundled catalog (254) + extracted .ubx entries
+            int[] stats = ensureCompleteActionInfo(srcDir);
+            packActionCount = stats[0];
+            packUbxCount = stats[1];
+            packHasActionInfo = new File(srcDir, "actionInfo.txt").isFile();
             // 舊 actions 改名 backup（舊 backup 先整個刪走；改名失敗即死，不再 unzip 覆蓋）。
             if (actionsDir.exists()) {
                 deleteRecursive(backupDir);
@@ -298,9 +305,9 @@ public final class ActionsPackController {
                         deleteRecursive(staging);
                     }
                 } else {
-                    moved = nested.renameTo(actionsDir);
+                    moved = srcDir.renameTo(actionsDir);
                     if (!moved) {
-                        moved = moveDirContents(nested, actionsDir);
+                        moved = moveDirContents(srcDir, actionsDir);
                     }
                     deleteRecursive(staging);
                 }
@@ -311,6 +318,7 @@ public final class ActionsPackController {
                 throw new java.io.IOException("cannot install new actions"
                         + " (move staging -> actions failed)");
             }
+            packHasActionInfo = true;
             try {
                 src.delete();
             } catch (Throwable ignore) {
@@ -468,6 +476,136 @@ public final class ActionsPackController {
                 }
             }
         });
+    }
+
+    private static File locateActionsSourceDir(File staging) {
+        File nested = new File(staging, ACTIONS_DIR_NAME);
+        if (nested.isDirectory() && (new File(nested, "actionInfo.txt").isFile() || countUbxFiles(nested) > 0)) {
+            return nested;
+        }
+        if (new File(staging, "actionInfo.txt").isFile() || countUbxFiles(staging) > 0) {
+            return staging;
+        }
+        File[] children = staging.listFiles();
+        if (children != null) {
+            for (File c : children) {
+                if (c.isDirectory() && (new File(c, "actionInfo.txt").isFile() || countUbxFiles(c) > 0)) {
+                    return c;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static int countUbxFiles(File dir) {
+        File[] fs = dir.listFiles();
+        if (fs == null) return 0;
+        int n = 0;
+        for (File f : fs) {
+            if (f.isFile() && f.getName().toLowerCase(java.util.Locale.US).endsWith(".ubx")) n++;
+        }
+        return n;
+    }
+
+    /**
+     * Ensures {@code actionInfo.txt} exists in {@code srcDir} and preserves all existing entries
+     * while supplementing any missing IDs from {@code assets/web/xiaozhi_actions.json} (254 actions)
+     * and any extra {@code .ubx} files present in the directory.
+     *
+     * @return {@code {totalActionInfoEntries, ubxFileCount}}
+     */
+    private int[] ensureCompleteActionInfo(File srcDir) {
+        File infoFile = new File(srcDir, "actionInfo.txt");
+        java.util.LinkedHashMap<String, String[]> entries = new java.util.LinkedHashMap<String, String[]>();
+        boolean rewritten = false;
+
+        if (infoFile.isFile() && infoFile.length() > 0 && infoFile.length() <= 4L * 1024L * 1024L) {
+            java.io.FileInputStream in = null;
+            try {
+                byte[] data = new byte[(int) infoFile.length()];
+                in = new java.io.FileInputStream(infoFile);
+                int off = 0;
+                while (off < data.length) {
+                    int n = in.read(data, off, data.length - off);
+                    if (n < 0) break;
+                    off += n;
+                }
+                String text = ActionDirect.decodeActionInfo(data, off);
+                for (String rawLine : text.split("\n")) {
+                    String line = rawLine.trim();
+                    if (line.isEmpty()) continue;
+                    String[] cols = line.split("##", -1);
+                    if (cols.length < 4) continue;
+                    String id = cols[0].trim();
+                    if (id.isEmpty()) continue;
+                    entries.put(id, new String[]{id, cols[1].trim(), cols[2].trim(), cols[3].trim()});
+                }
+            } catch (Throwable t) {
+                Log.w(TAG, "read actionInfo.txt failed: " + t.getMessage());
+            } finally {
+                if (in != null) { try { in.close(); } catch (Throwable ignore) {} }
+            }
+        }
+
+        // Map all .ubx files in srcDir
+        java.util.Set<String> ubxIds = new java.util.LinkedHashSet<String>();
+        File[] files = srcDir.listFiles();
+        if (files != null) {
+            for (File f : files) {
+                if (!f.isFile()) continue;
+                String nm = f.getName();
+                if (nm.toLowerCase(java.util.Locale.US).endsWith(".ubx")) {
+                    ubxIds.add(nm.substring(0, nm.length() - 4));
+                }
+            }
+        }
+
+        // Supplement any missing entries from bundled xiaozhi_actions.json (254 actions)
+        if (actionDirect != null) {
+            try {
+                java.util.List<org.json.JSONObject> catalog = actionDirect.loadXiaozhiActions();
+                for (org.json.JSONObject a : catalog) {
+                    String id = a.optString("id", "").trim();
+                    if (id.isEmpty()) continue;
+                    if (!entries.containsKey(id) && ubxIds.contains(id)) {
+                        String cn = a.optString("nameCn", id).trim();
+                        String en = a.optString("nameEn", id).trim();
+                        String tp = a.optString("type", "1").trim();
+                        if (tp.isEmpty()) tp = "1";
+                        entries.put(id, new String[]{id, cn, en, tp});
+                        rewritten = true;
+                    }
+                }
+            } catch (Throwable t) {
+                Log.w(TAG, "supplement from xiaozhi_actions.json failed: " + t.getMessage());
+            }
+        }
+
+        // Include any remaining .ubx files not yet registered in actionInfo.txt
+        for (String id : ubxIds) {
+            if (!entries.containsKey(id)) {
+                entries.put(id, new String[]{id, id, id, "1"});
+                rewritten = true;
+            }
+        }
+
+        if (!infoFile.isFile() || rewritten) {
+            java.io.BufferedWriter w = null;
+            try {
+                w = new java.io.BufferedWriter(
+                        new java.io.OutputStreamWriter(new java.io.FileOutputStream(infoFile), "UTF-8"));
+                for (String[] row : entries.values()) {
+                    w.write(row[0] + "##" + row[1] + "##" + row[2] + "##" + row[3]);
+                    w.newLine();
+                }
+                w.flush();
+            } catch (Throwable t) {
+                Log.w(TAG, "write actionInfo.txt failed: " + t.getMessage());
+            } finally {
+                if (w != null) { try { w.close(); } catch (Throwable ignore) {} }
+            }
+        }
+        return new int[]{entries.size(), ubxIds.size()};
     }
 
     private static String escape(String s) {

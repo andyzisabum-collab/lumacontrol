@@ -1,4 +1,4 @@
-# Luma Control 3.0
+# Luma Control 3.1
 
 > Language: English (this file) | [繁體中文](README_zh-Hant.md)
 

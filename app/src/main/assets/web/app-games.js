@@ -97,9 +97,13 @@
 
   function walkModeReadout(mode, fastEffective) {
     const m = String(mode || "fast").toLowerCase();
-    if (m === "slow") return "Slow · Accel";
-    if (m === "cycle") return fastEffective ? "Cycle · Fast" : "Cycle · Slow";
-    return "Fast · Static";
+    if (m === "slow") return safeT("autonomy_wm_fast_short", "Fast · Static");
+    if (m === "cycle") {
+      return fastEffective
+        ? safeT("games_wm_cycle_fast", "Cycle · Fast")
+        : safeT("games_wm_cycle_slow", "Cycle · Slow");
+    }
+    return safeT("autonomy_wm_fast_short", "Fast · Static");
   }
 
   function buildCameraStreamUrl() {
@@ -531,7 +535,9 @@
       } else if (soccerState.found) {
         if (soccerState.feetFound && typeof soccerState.gapCm === "number" && soccerState.gapCm >= 0) {
           statBall.textContent = soccerState.gapCm.toFixed(1) + " cm"
-            + (soccerState.kickReady ? " · Kick Ready" : " · Walk Closer");
+            + (soccerState.kickReady
+              ? (" · " + safeT("games_kick_ready", "Kick Ready"))
+              : (" · " + safeT("games_walk_closer", "Walk Closer")));
         } else {
           statBall.textContent = safeT("games_ball_locked", "Locked")
             + " (" + Math.round((soccerState.coverage || 0) * 100) + "%)";
@@ -610,7 +616,9 @@
   };
 
   window.gamesSoccerSetWalkMode = function (mode) {
-    const m = String(mode || "fast").toLowerCase();
+    let m = String(mode || "fast").toLowerCase();
+    // Safe Walk ("slow") is disabled / under construction
+    if (m === "slow") m = "fast";
     soccerState.walkMode = m;
     soccerState.fastStaticEffective = (m !== "slow");
     renderSoccerUi();
@@ -653,17 +661,25 @@
 
   window.onGamesTabVisibilityChanged = function (visible) {
     gamesTabVisible = !!visible;
+    try {
+      if (typeof chessOnGamesVisibilityChanged === "function") {
+        chessOnGamesVisibilityChanged(gamesTabVisible);
+      }
+    } catch (e) {}
     if (gamesTabVisible) {
       ensureCameraAndStream();
       refreshSoccerStatus().finally(scheduleNextPoll);
     } else {
       disconnectGamesLiveFeed();
       if (!soccerState.running && cameraStartedByGames && typeof Alpha2Api !== "undefined" && typeof Alpha2Api.cameraStop === "function") {
-        // Leave camera running only if Camera tab took over; otherwise do not disrupt active camera tab.
         cameraStartedByGames = false;
       }
       scheduleNextPoll();
     }
+  };
+
+  window.gamesApplyUiLanguage = function () {
+    renderSoccerUi();
   };
 
   window.addEventListener("resize", function () {

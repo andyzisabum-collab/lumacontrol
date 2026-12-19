@@ -290,6 +290,9 @@ function renderActionChips(listElId, filtered, nameFn, onPick, emptyText, colorF
   });
 }
 
+var lastSelectedActionId = "";
+var lastSelectedActionLabel = "";
+
 function renderActionList() {
   const filtered = allActions.filter(function (a) {
     if (categoryOf(a.type) !== activeActionCategory) return false;
@@ -297,15 +300,19 @@ function renderActionList() {
     return true;
   });
   renderActionChips("actionList", filtered, displayNameOf, function (a) {
-    document.getElementById("actionName").value = a.nameEn || a.nameCn;
+    const label = a.nameEn || a.nameCn || a.id;
+    lastSelectedActionId = a.id || "";
+    lastSelectedActionLabel = label;
+    document.getElementById("actionName").value = label;
     playAction();
   }, t("actions_empty_hint"), actionChipColor);
 }
 
 function playAction() {
-  const name = document.getElementById("actionName").value.trim();
-  if (!name) { showError(t("action_play_ctx"), t("action_enter_name")); return; }
-  return Alpha2Api.actionPlay( { name: name });
+  const raw = document.getElementById("actionName").value.trim();
+  if (!raw) { showError(t("action_play_ctx"), t("action_enter_name")); return; }
+  const target = (lastSelectedActionId && raw === lastSelectedActionLabel) ? lastSelectedActionId : raw;
+  return Alpha2Api.actionPlay({ name: target });
 }
 
 function stopAction() {

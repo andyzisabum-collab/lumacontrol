@@ -179,7 +179,8 @@
       }
     }
 
-    const wMode = (s.walkMode || "fast").toLowerCase();
+    const rawWMode = (s.walkMode || "fast").toLowerCase();
+    const wMode = (rawWMode === "slow") ? "fast" : rawWMode;
     const activeStyle = (s.activeWalkStyle || (wMode === "fast" ? "fast" : "slow")).toLowerCase();
     document.querySelectorAll("[data-walk-mode]").forEach(function (btn) {
       btn.classList.toggle("is-active", btn.getAttribute("data-walk-mode") === wMode);
@@ -188,10 +189,7 @@
     if (wmReadout) {
       const en = isEn();
       const tilt = (typeof s.walkTiltDeg === "number") ? s.walkTiltDeg.toFixed(1) + "°" : "";
-      const mistakes = s.walkAccelMistakes || 0;
-      if (wMode === "fast") {
-        wmReadout.textContent = en ? "Fast · Static Loop (no accel)" : "快速 · 純靜態循環";
-      } else if (wMode === "cycle") {
+      if (wMode === "cycle") {
         if (activeStyle === "fast") {
           wmReadout.textContent = en ? "Cycle → Fast Static (open)" : "自動 → 快速靜態（空曠）";
         } else {
@@ -199,12 +197,7 @@
           wmReadout.textContent = (en ? "Cycle → Slow Accel" : "自動 → 慢速加速度計") + suffix;
         }
       } else {
-        if (s.walkAccelActive) {
-          const mTxt = mistakes > 0 ? (en ? (" · " + mistakes + " err") : (" · 偵錯 " + mistakes)) : "";
-          wmReadout.textContent = (en ? "Slow · Accel ON" : "慢速 · 加速度計運作中") + (tilt ? (" (" + tilt + ")") : "") + mTxt;
-        } else {
-          wmReadout.textContent = en ? "Slow · 165ms + Accel ready" : "慢速 · 165ms＋加速度計就緒";
-        }
+        wmReadout.textContent = en ? "Fast · Static Loop (no accel)" : "快速 · 純靜態循環";
       }
     }
 
@@ -578,6 +571,10 @@
     focus: 65,
     curiosity: 72,
     creativity: 58,
+    novelty: 42,
+    trend: null,
+    selectedSector: -1,
+    filter: "all",
     sectors: [
       { i: 0, pan: 86, label: "Far Left", sonarCm: -1, interest: 50, tag: "unscanned", scans: 0 },
       { i: 1, pan: 98, label: "Left", sonarCm: -1, interest: 55, tag: "unscanned", scans: 0 },
@@ -590,6 +587,108 @@
     lastHeadline: "",
     typeTimer: 0
   };
+
+  function localSectorLabel(label) {
+    if (isEn()) return label || "";
+    const map = {
+      "Far Left": "最左",
+      "Mid Left": "中左",
+      "Left": "左方",
+      "Near Left": "近左",
+      "Front-Left": "左前",
+      "Center": "中央",
+      "Near Right": "近右",
+      "Front-Right": "右前",
+      "Mid Right": "中右",
+      "Right": "右方",
+      "Far Right": "最右"
+    };
+    return map[label] || label || "";
+  }
+
+  function localPostureLabel(id, fallback) {
+    if (isEn()) return fallback || "Survey Poise";
+    const map = {
+      "SURVEY_POISE": "空間環視",
+      "CHIN_PONDER": "托腮沉思",
+      "LEAN_CURIOUS": "好奇前傾",
+      "EUREKA_SPARK": "頓悟靈光",
+      "ZEN_BREATHE": "靜心冥想"
+    };
+    return map[String(id || "").toUpperCase()] || fallback || "空間環視";
+  }
+
+  function localTagLabel(tag) {
+    if (isEn()) return tag || "unscanned";
+    const map = {
+      "unscanned": "未掃描",
+      "clear": "空曠",
+      "object": "物件",
+      "person": "人物",
+      "wall": "牆壁",
+      "floor": "地面物品"
+    };
+    return map[tag] || tag || "未掃描";
+  }
+
+  function drawCortexTrendChart(trend) {
+    const canvas = el("cortexTrendCanvas");
+    if (!canvas || !canvas.getContext) return;
+    const ctx = canvas.getContext("2d");
+    const w = canvas.width;
+    const h = canvas.height;
+    ctx.clearRect(0, 0, w, h);
+
+    // Subtle grid lines
+    ctx.strokeStyle = "rgba(148, 163, 184, 0.14)";
+    ctx.lineWidth = 1;
+    [0.25, 0.5, 0.75].forEach(function (f) {
+      const y = Math.round(h * f) + 0.5;
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(w, y);
+      ctx.stroke();
+    });
+
+    if (!trend) return;
+    const drawSeries = function (arr, color) {
+      if (!Array.isArray(arr) || arr.length < 2) return;
+      ctx.beginPath();
+      arr.forEach(function (v, idx) {
+        const x = (idx / Math.max(1, arr.length - 1)) * (w - 8) + 4;
+        const y = h - 6 - (Math.max(0, Math.min(100, v)) / 100) * (h - 12);
+        if (idx === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      });
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 2;
+      ctx.lineJoin = "round";
+      ctx.lineCap = "round";
+      ctx.stroke();
+    };
+    drawSeries(trend.focus, "#22d3ee");
+    drawSeries(trend.curiosity, "#fbbf24");
+    drawSeries(trend.creativity, "#a78bfa");
+  }
+
+  function renderSectorInspector() {
+    const box = el("cortexSectorInspector");
+    if (!box) return;
+    const idx = cortexAnim.selectedSector;
+    if (idx < 0 || !cortexAnim.sectors || !cortexAnim.sectors[idx]) {
+      box.textContent = isEn()
+        ? "Tap any wedge on the radar to inspect distance, scans & curiosity heat"
+        : "點擊雷達上的任意扇區以檢視距離、掃描次數與興趣熱度";
+      return;
+    }
+    const sec = cortexAnim.sectors[idx];
+    const lbl = localSectorLabel(sec.label);
+    const tag = localTagLabel(sec.tag);
+    const dist = sec.sonarCm > 0 ? (sec.sonarCm + " cm") : (isEn() ? "Open" : "空曠");
+    box.textContent = isEn()
+      ? (lbl + " (" + sec.pan + "°) · " + tag + " · " + dist + " · Heat " + sec.interest + "% · Scans " + (sec.scans || 0))
+      : (lbl + "（" + sec.pan + "°）· " + tag + " · " + dist + " · 熱度 " + sec.interest + "% · 掃描 " + (sec.scans || 0) + " 次");
+  }
 
   function typewriteHeadline(node, text) {
     if (!node) return;
@@ -846,6 +945,15 @@
       cortexAnim.targetPan = cortex.activePanDeg;
     }
 
+    const yellowBadge = el("cortexYellowLedBadge");
+    const yellowOn = !!(s.yellowLedThinking || (cortex && cortex.yellowLedActive));
+    if (yellowBadge) {
+      yellowBadge.classList.toggle("is-breathing", yellowOn);
+      yellowBadge.textContent = yellowOn
+        ? (isEn() ? "Yellow LED · Pondering" : "黃燈呼吸 · 沉思中")
+        : (isEn() ? "LED: Orbit" : "燈光：脈動");
+    }
+
     const sweepsBadge = el("cortexFloorSweepsBadge");
     if (sweepsBadge) {
       const fc = s.floorSweepsCount || 0;
@@ -864,13 +972,15 @@
       cortexAnim.focus = typeof cortex.focus === "number" ? cortex.focus : 65;
       cortexAnim.curiosity = typeof cortex.curiosity === "number" ? cortex.curiosity : 72;
       cortexAnim.creativity = typeof cortex.creativity === "number" ? cortex.creativity : 58;
+      cortexAnim.novelty = typeof cortex.novelty === "number" ? cortex.novelty : 42;
+      cortexAnim.trend = cortex.trend || null;
       const mapCov = typeof cortex.mapCoverage === "number" ? cortex.mapCoverage : 0;
 
       const postureBadge = el("cortexPostureBadge");
       if (postureBadge) {
         postureBadge.textContent = isSweeping
           ? (isEn() ? "Ground Floor Sweep" : "低頭地面巡檢")
-          : (cortex.postureLabel || "Survey Poise");
+          : localPostureLabel(cortex.posture, cortex.postureLabel);
       }
 
       const countBadge = el("cortexThoughtCount");
@@ -894,7 +1004,7 @@
         const panShow = Math.round(cortexAnim.targetPan);
         if (sec) {
           const sonarBit = sec.sonarCm > 0 ? (" · " + sec.sonarCm + " cm") : "";
-          sectorReadout.textContent = sec.label + " · " + panShow + "°" + sonarBit
+          sectorReadout.textContent = localSectorLabel(sec.label) + " · " + panShow + "°" + sonarBit
             + (sec.detail ? (" · " + sec.detail) : "");
         } else {
           sectorReadout.textContent = panShow + "°";
@@ -902,7 +1012,9 @@
       }
 
       const headlineText = isSweeping
-        ? (s.lastThought || "Bending down smoothly so my camera faces the ground, sweeping left and right around my feet for kickable objects!")
+        ? (s.lastThought || (isEn()
+          ? "Bending down smoothly to sweep left and right around my feet for kickable objects!"
+          : "平緩低頭讓相機朝向地面，左右巡檢雙腳周圍是否有可踢物品！"))
         : (cortex.headline || s.lastThought || "");
       typewriteHeadline(el("cortexHeadline"), headlineText);
 
@@ -921,23 +1033,32 @@
       setBar("cortexFocusVal", "cortexFocusBar", cortexAnim.focus);
       setBar("cortexCuriosityVal", "cortexCuriosityBar", cortexAnim.curiosity);
       setBar("cortexCreativityVal", "cortexCreativityBar", cortexAnim.creativity);
+      setBar("cortexNoveltyVal", "cortexNoveltyBar", cortexAnim.novelty);
       setBar("cortexMapVal", "cortexMapBar", mapCov);
+      drawCortexTrendChart(cortexAnim.trend);
+      renderSectorInspector();
     }
 
-    // Live scrolling Mind Stream feed (latest 6 thoughts)
+    // Live scrolling Mind Stream feed with filter chips
     const feed = el("cortexLiveFeed");
     if (feed) {
-      const entries = Array.isArray(s.thoughtLog) ? s.thoughtLog : [];
+      const allEntries = Array.isArray(s.thoughtLog) ? s.thoughtLog : [];
+      const flt = cortexAnim.filter || "all";
+      const entries = (flt === "all") ? allEntries : allEntries.filter(function (e) {
+        return String(e.kind || "").toLowerCase() === flt;
+      });
       feed.innerHTML = "";
       if (entries.length === 0) {
         const empty = document.createElement("div");
         empty.className = "cortex-feed-empty";
-        empty.textContent = isEn()
-          ? "Turn on Thinking Mode or tap a Neural Spark above to ignite the live Mind Stream."
-          : "開啟思維模式或點擊上方神經火花按鈕，即時觀看機械人的思考串流。";
+        empty.textContent = (allEntries.length > 0 && flt !== "all")
+          ? (isEn() ? "No thoughts match this filter yet." : "此分類暫無思緒紀錄。")
+          : (isEn()
+            ? "Turn on Thinking Mode or tap a Neural Spark above to ignite the live Mind Stream."
+            : "開啟思維模式或點擊上方神經火花按鈕，即時觀看機械人的思考串流。");
         feed.appendChild(empty);
       } else {
-        entries.slice(0, 6).forEach(function (entry) {
+        entries.slice(0, 8).forEach(function (entry) {
           const row = document.createElement("div");
           row.className = "cortex-feed-row kind-" + (entry.kind || "action");
           const tm = document.createElement("span");
@@ -1011,6 +1132,73 @@
     }
   };
 
+  window.autonomySetCortexFilter = function (filter) {
+    cortexAnim.filter = String(filter || "all").toLowerCase();
+    document.querySelectorAll("[data-cortex-filter]").forEach(function (btn) {
+      btn.classList.toggle("is-active", btn.getAttribute("data-cortex-filter") === cortexAnim.filter);
+    });
+    if (autonomyState) renderThinkingCortex(autonomyState);
+  };
+
+  window.autonomyClearCortexMemory = function () {
+    if (typeof api === "function") {
+      api("autonomy/cortex/clear_memory").then(function (res) {
+        cortexAnim.selectedSector = -1;
+        if (res && res.ok) renderAutonomyState(res);
+      }).catch(function () {
+        refreshAutonomyStatus();
+      });
+    }
+  };
+
+  window.autonomyExportCortexSnapshot = function () {
+    try {
+      const snap = {
+        exportedAt: new Date().toISOString(),
+        cortex: autonomyState && autonomyState.thinkingCortex ? autonomyState.thinkingCortex : null,
+        roomMemory: autonomyState && autonomyState.roomMemory ? autonomyState.roomMemory : [],
+        thoughtLog: autonomyState && autonomyState.thoughtLog ? autonomyState.thoughtLog : []
+      };
+      const blob = new Blob([JSON.stringify(snap, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "luma-cortex-snapshot.json";
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+    } catch (e) {}
+  };
+
+  function bindRadarInspectorClick() {
+    const canvas = el("thinkingRadarCanvas");
+    if (!canvas || canvas.dataset.inspectorBound === "1") return;
+    canvas.dataset.inspectorBound = "1";
+    canvas.style.cursor = "pointer";
+    canvas.addEventListener("click", function (ev) {
+      const rect = canvas.getBoundingClientRect();
+      const x = ((ev.clientX - rect.left) / rect.width) * canvas.width;
+      const y = ((ev.clientY - rect.top) / rect.height) * canvas.height;
+      const cx = canvas.width * 0.5;
+      const cy = canvas.height * 0.72;
+      const dx = x - cx;
+      const dy = y - cy;
+      if (dy > 10) return;
+      const ang = Math.atan2(dy, dx);
+      const norm = (ang + Math.PI * 0.5) / (Math.PI * 0.36);
+      const panEst = 120 + norm * 40;
+      let bestIdx = 0;
+      let bestDiff = 9999;
+      (cortexAnim.sectors || []).forEach(function (s, idx) {
+        const d = Math.abs((s.pan || 120) - panEst);
+        if (d < bestDiff) { bestDiff = d; bestIdx = idx; }
+      });
+      cortexAnim.selectedSector = bestIdx;
+      renderSectorInspector();
+    });
+  }
+
   window.autonomyToggleKickObjects = function (enabled) {
     Alpha2Api.autonomyKickObjectsSet({ enabled: String(!!enabled) }).then(function (res) {
       if (res && res.ok) renderAutonomyState(res);
@@ -1058,7 +1246,10 @@
   };
 
   window.autonomySetWalkMode = function (mode) {
-    Alpha2Api.walkMode({ mode: String(mode || "fast") }).then(function () {
+    let m = String(mode || "fast").toLowerCase();
+    // Safe Walk ("slow") is disabled / under construction
+    if (m === "slow") return;
+    Alpha2Api.walkMode({ mode: m }).then(function () {
       refreshAutonomyStatus();
     }).catch(function () {
       refreshAutonomyStatus();
@@ -1224,6 +1415,7 @@
   };
 
   window.autonomyInit = function () {
+    bindRadarInspectorClick();
     refreshAutonomyStatus();
     if (!autonomyPollTimer) {
       autonomyPollTimer = setInterval(function () {

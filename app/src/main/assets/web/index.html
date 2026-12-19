@@ -3,9 +3,9 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-<title>Luma Control</title>
+<title>Luma Control 3.1</title>
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3CradialGradient id='g' cx='34%25' cy='30%25' r='70%25'%3E%3Cstop offset='0%25' stop-color='%23ffffff'/%3E%3Cstop offset='42%25' stop-color='%23bfdbfe'/%3E%3Cstop offset='85%25' stop-color='%236366f1'/%3E%3Cstop offset='100%25' stop-color='%231e1b4b'/%3E%3C/radialGradient%3E%3C/defs%3E%3Ccircle cx='32' cy='32' r='26' fill='url(%23g)'/%3E%3Ccircle cx='32' cy='32' r='30' fill='none' stroke='%23bfdbfe' stroke-opacity='0.35' stroke-width='1.5'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="style.css?v=20261218a">
+<link rel="stylesheet" href="style.css?v=20261218c">
 </head>
 <body class="has-log-dock">
 
@@ -45,7 +45,7 @@
           <circle cx="167" cy="23.2" r="2.5" fill="#93c5fd"/>
         </svg>
       </span>
-      <span class="luma-control-sub">control</span>
+      <span class="luma-control-sub">control <span class="luma-version-pill">3.1</span></span>
     </span>
   </div>
   <span class="lang-toggle">
@@ -89,11 +89,11 @@
             <circle cx="167" cy="23.2" r="2.5" fill="#93c5fd"/>
           </svg>
         </span>
-        <span class="luma-control-sub">control</span>
+        <span class="luma-control-sub">control <span class="luma-version-pill">3.1</span></span>
       </span>
     </div>
     <!-- 版本字串：入頁由 /api/status 的 appVersion（= build.gradle versionName）自動填，見 app-status.js refreshAppVersion() -->
-    <span class="side-brand-sub" id="sideBrandVersion">-</span>
+    <span class="side-brand-sub" id="sideBrandVersion">3.1</span>
   </div>
   <button class="tab-btn active" data-tab="tab-autonomy" onclick="switchTab('tab-autonomy')" data-i18n="nav_autonomy">✨ 主頁</button>
   <button class="tab-btn" data-tab="tab-games" onclick="switchTab('tab-games')" data-i18n="nav_games">🏆 遊戲</button>
@@ -181,11 +181,12 @@
         <div class="cortex-title-wrap">
           <span class="cortex-pulse-dot" aria-hidden="true"></span>
           <div>
-            <h2 class="cortex-title">Neural Cortex · Live Mind</h2>
-            <div id="cortexSubline" class="cortex-subline">7-sector spatial radar · real-time cognitive stream</div>
+            <h2 class="cortex-title" data-i18n="cortex_title">神經皮層 · 即時心智</h2>
+            <div id="cortexSubline" class="cortex-subline" data-i18n="cortex_subline">7 扇區空間雷達 · 即時認知串流</div>
           </div>
         </div>
         <div class="cortex-badges">
+          <span id="cortexYellowLedBadge" class="telemetry-pill pill-amber cortex-yellow-pill" data-i18n="cortex_led_idle">燈光：待命</span>
           <span id="cortexPostureBadge" class="telemetry-pill pill-violet">Survey Poise</span>
           <span id="cortexFloorSweepsBadge" class="telemetry-pill pill-amber">Floor sweeps: 0</span>
           <span id="cortexThoughtCount" class="telemetry-pill pill-cyan">0 thoughts</span>
@@ -194,22 +195,22 @@
 
       <div class="cortex-pipeline" role="list" aria-label="Cognitive pipeline">
         <div class="cortex-stage-pill is-active" data-cortex-stage="PERCEIVE" role="listitem">
-          <span class="cortex-stage-num">01</span><span>Perceive</span>
+          <span class="cortex-stage-num">01</span><span data-i18n="cortex_stage_perceive">感知</span>
         </div>
         <div class="cortex-stage-pill" data-cortex-stage="QUESTION" role="listitem">
-          <span class="cortex-stage-num">02</span><span>Question</span>
+          <span class="cortex-stage-num">02</span><span data-i18n="cortex_stage_question">提問</span>
         </div>
         <div class="cortex-stage-pill" data-cortex-stage="HYPOTHESIZE" role="listitem">
-          <span class="cortex-stage-num">03</span><span>Hypothesize</span>
+          <span class="cortex-stage-num">03</span><span data-i18n="cortex_stage_hypothesize">假設</span>
         </div>
         <div class="cortex-stage-pill" data-cortex-stage="SYNTHESIZE" role="listitem">
-          <span class="cortex-stage-num">04</span><span>Synthesize</span>
+          <span class="cortex-stage-num">04</span><span data-i18n="cortex_stage_synthesize">整合</span>
         </div>
         <div class="cortex-stage-pill" data-cortex-stage="EUREKA" role="listitem">
-          <span class="cortex-stage-num">05</span><span>Eureka</span>
+          <span class="cortex-stage-num">05</span><span data-i18n="cortex_stage_eureka">頓悟</span>
         </div>
         <div class="cortex-stage-pill" data-cortex-stage="MEMORY" role="listitem">
-          <span class="cortex-stage-num">06</span><span>Memory</span>
+          <span class="cortex-stage-num">06</span><span data-i18n="cortex_stage_memory">記憶</span>
         </div>
       </div>
 
@@ -221,59 +222,90 @@
           <div class="cortex-radar-footer">
             <span id="cortexSectorReadout" class="cortex-sector-readout">Center · 120°</span>
             <div class="cortex-legend" aria-hidden="true">
-              <span class="leg-dot leg-person"></span><span>Person</span>
-              <span class="leg-dot leg-floor"></span><span>Floor</span>
-              <span class="leg-dot leg-object"></span><span>Object</span>
-              <span class="leg-dot leg-wall"></span><span>Wall</span>
+              <span class="leg-dot leg-person"></span><span data-i18n="cortex_leg_person">人物</span>
+              <span class="leg-dot leg-floor"></span><span data-i18n="cortex_leg_floor">地面</span>
+              <span class="leg-dot leg-object"></span><span data-i18n="cortex_leg_object">物件</span>
+              <span class="leg-dot leg-wall"></span><span data-i18n="cortex_leg_wall">牆壁</span>
             </div>
+          </div>
+          <div id="cortexSectorInspector" class="cortex-sector-inspector" data-i18n="cortex_inspector_hint">點擊雷達上的任意扇區以檢視距離、掃描次數與興趣熱度</div>
+          <div class="cortex-trend-box">
+            <div class="cortex-trend-head">
+              <span data-i18n="cortex_trend_title">神經動態趨勢</span>
+              <span class="cortex-trend-legend">
+                <i class="leg-dot" style="background:#22d3ee"></i><span data-i18n="cortex_m_focus">專注</span>
+                <i class="leg-dot" style="background:#fbbf24"></i><span data-i18n="cortex_m_curiosity">好奇</span>
+                <i class="leg-dot" style="background:#a78bfa"></i><span data-i18n="cortex_m_creativity">創意</span>
+              </span>
+            </div>
+            <canvas id="cortexTrendCanvas" width="380" height="72" aria-label="Neural trend chart"></canvas>
           </div>
         </div>
 
         <div class="cortex-mind-panel">
           <div class="cortex-monologue-box">
-            <div class="cortex-monologue-kicker">INNER MONOLOGUE</div>
+            <div class="cortex-monologue-kicker" data-i18n="cortex_monologue_kicker">內心獨白</div>
             <div class="cortex-headline-line">
-              <span id="cortexHeadline">Turn on Thinking Mode or trigger a Neural Spark to watch your robot map and reason about the room live.</span>
+              <span id="cortexHeadline"></span>
               <span class="cortex-caret" aria-hidden="true"></span>
             </div>
-            <div id="cortexHypothesis" class="cortex-hypothesis">Spatial radar ready · 7 sectors standing by.</div>
+            <div id="cortexHypothesis" class="cortex-hypothesis"></div>
           </div>
 
           <div class="cortex-metrics-grid">
             <div class="cortex-metric">
-              <div class="cortex-metric-top"><span>Focus</span><strong id="cortexFocusVal">65%</strong></div>
+              <div class="cortex-metric-top"><span data-i18n="cortex_m_focus">專注</span><strong id="cortexFocusVal">65%</strong></div>
               <div class="cortex-bar-track"><div id="cortexFocusBar" class="cortex-bar-fill bar-cyan" style="width:65%"></div></div>
             </div>
             <div class="cortex-metric">
-              <div class="cortex-metric-top"><span>Curiosity</span><strong id="cortexCuriosityVal">72%</strong></div>
+              <div class="cortex-metric-top"><span data-i18n="cortex_m_curiosity">好奇</span><strong id="cortexCuriosityVal">72%</strong></div>
               <div class="cortex-bar-track"><div id="cortexCuriosityBar" class="cortex-bar-fill bar-amber" style="width:72%"></div></div>
             </div>
             <div class="cortex-metric">
-              <div class="cortex-metric-top"><span>Creativity</span><strong id="cortexCreativityVal">58%</strong></div>
+              <div class="cortex-metric-top"><span data-i18n="cortex_m_creativity">創意</span><strong id="cortexCreativityVal">58%</strong></div>
               <div class="cortex-bar-track"><div id="cortexCreativityBar" class="cortex-bar-fill bar-violet" style="width:58%"></div></div>
             </div>
             <div class="cortex-metric">
-              <div class="cortex-metric-top"><span>Room Map</span><strong id="cortexMapVal">0%</strong></div>
+              <div class="cortex-metric-top"><span data-i18n="cortex_m_novelty">新奇度</span><strong id="cortexNoveltyVal">42%</strong></div>
+              <div class="cortex-bar-track"><div id="cortexNoveltyBar" class="cortex-bar-fill bar-rose" style="width:42%"></div></div>
+            </div>
+            <div class="cortex-metric cortex-metric-wide">
+              <div class="cortex-metric-top"><span data-i18n="cortex_m_map">空間地圖</span><strong id="cortexMapVal">0%</strong></div>
               <div class="cortex-bar-track"><div id="cortexMapBar" class="cortex-bar-fill bar-emerald" style="width:0%"></div></div>
             </div>
           </div>
 
           <div class="cortex-spark-row" role="group" aria-label="Neural Sparks">
-            <button type="button" class="cortex-spark-btn spark-cyan" data-spark="scan" onclick="autonomyThinkSpark('scan')">Deep Scan</button>
-            <button type="button" class="cortex-spark-btn spark-violet" data-spark="ponder" onclick="autonomyThinkSpark('ponder')">Ponder</button>
-            <button type="button" class="cortex-spark-btn spark-amber" data-spark="eureka" onclick="autonomyThinkSpark('eureka')">Spark Eureka</button>
-            <button type="button" class="cortex-spark-btn spark-emerald" data-spark="floor" onclick="autonomyThinkSpark('floor')">Check Feet</button>
+            <button type="button" class="cortex-spark-btn spark-cyan" data-spark="scan" onclick="autonomyThinkSpark('scan')" data-i18n="cortex_spark_scan">深度掃描</button>
+            <button type="button" class="cortex-spark-btn spark-violet" data-spark="ponder" onclick="autonomyThinkSpark('ponder')" data-i18n="cortex_spark_ponder">沉思</button>
+            <button type="button" class="cortex-spark-btn spark-amber" data-spark="eureka" onclick="autonomyThinkSpark('eureka')" data-i18n="cortex_spark_eureka">觸發頓悟</button>
+            <button type="button" class="cortex-spark-btn spark-emerald" data-spark="floor" onclick="autonomyThinkSpark('floor')" data-i18n="cortex_spark_floor">檢查腳下</button>
+            <button type="button" class="cortex-spark-btn spark-cyan" data-spark="focus" onclick="autonomyThinkSpark('focus')" data-i18n="cortex_spark_focus">深度專注</button>
+            <button type="button" class="cortex-spark-btn spark-violet" data-spark="memory" onclick="autonomyThinkSpark('memory')" data-i18n="cortex_spark_memory">回想記憶</button>
+          </div>
+
+          <div class="cortex-tool-row">
+            <button type="button" class="secondary cortex-tool-btn" onclick="autonomyExportCortexSnapshot()" data-i18n="cortex_export_btn">匯出思緒紀錄</button>
+            <button type="button" class="secondary cortex-tool-btn" onclick="autonomyClearCortexMemory()" data-i18n="cortex_clear_btn">清除空間記憶</button>
           </div>
         </div>
       </div>
 
       <div class="cortex-stream-wrap">
         <div class="cortex-stream-head">
-          <span>LIVE MIND STREAM</span>
-          <span id="cortexStreamMeta" class="autonomy-subtle-meta">Synced to sensors &amp; vision</span>
+          <span data-i18n="cortex_stream_title">即時心智串流</span>
+          <span id="cortexStreamMeta" class="autonomy-subtle-meta" data-i18n="cortex_stream_meta">同步感測器與視覺感知</span>
+        </div>
+        <div class="cortex-filter-row" role="group" aria-label="Filter thoughts">
+          <button type="button" class="cortex-filter-chip is-active" data-cortex-filter="all" onclick="autonomySetCortexFilter('all')" data-i18n="cortex_f_all">全部</button>
+          <button type="button" class="cortex-filter-chip" data-cortex-filter="vision" onclick="autonomySetCortexFilter('vision')" data-i18n="cortex_f_vision">視覺</button>
+          <button type="button" class="cortex-filter-chip" data-cortex-filter="reflect" onclick="autonomySetCortexFilter('reflect')" data-i18n="cortex_f_reflect">反思</button>
+          <button type="button" class="cortex-filter-chip" data-cortex-filter="eureka" onclick="autonomySetCortexFilter('eureka')" data-i18n="cortex_f_eureka">頓悟</button>
+          <button type="button" class="cortex-filter-chip" data-cortex-filter="memory" onclick="autonomySetCortexFilter('memory')" data-i18n="cortex_f_memory">記憶</button>
+          <button type="button" class="cortex-filter-chip" data-cortex-filter="face" onclick="autonomySetCortexFilter('face')" data-i18n="cortex_f_face">人臉</button>
         </div>
         <div id="cortexLiveFeed" class="cortex-live-feed">
-          <div class="cortex-feed-empty">Waiting for the next thought impulse…</div>
+          <div class="cortex-feed-empty" data-i18n="cortex_feed_empty">等待下一個思考脈衝…</div>
         </div>
       </div>
     </section>
@@ -353,7 +385,7 @@
         <span id="autonomyWalkModeReadout" class="autonomy-subtle-meta">Fast · Static</span>
       </div>
       <div class="autonomy-sensor-pills" role="group" aria-label="Walk mode">
-        <button type="button" class="autonomy-sensor-pill" data-walk-mode="slow" onclick="autonomySetWalkMode('slow')" data-i18n="autonomy_wm_slow">慢速（加速度計）</button>
+        <button type="button" class="autonomy-sensor-pill is-disabled" data-walk-mode="slow" disabled aria-disabled="true" title="Under construction"><span data-i18n="autonomy_wm_slow">安全步行（加速度計）</span> <span class="pill-construction-tag" data-i18n="walk_safe_under_construction">施工中</span></button>
         <button type="button" class="autonomy-sensor-pill is-active" data-walk-mode="fast" onclick="autonomySetWalkMode('fast')" data-i18n="autonomy_wm_fast">快速（靜態循環）</button>
         <button type="button" class="autonomy-sensor-pill" data-walk-mode="cycle" onclick="autonomySetWalkMode('cycle')" data-i18n="autonomy_wm_cycle">自動切換</button>
       </div>
@@ -537,7 +569,7 @@
               <span id="soccerWalkModeReadout" class="autonomy-subtle-meta">Fast · Static</span>
             </div>
             <div class="autonomy-sensor-pills" role="group" aria-label="Soccer walk mode">
-              <button type="button" class="autonomy-sensor-pill" data-soccer-walk-mode="slow" onclick="gamesSoccerSetWalkMode('slow')" data-i18n="autonomy_wm_slow">慢速（加速度計）</button>
+              <button type="button" class="autonomy-sensor-pill is-disabled" data-soccer-walk-mode="slow" disabled aria-disabled="true" title="Under construction"><span data-i18n="autonomy_wm_slow">安全步行（加速度計）</span> <span class="pill-construction-tag" data-i18n="walk_safe_under_construction">施工中</span></button>
               <button type="button" class="autonomy-sensor-pill is-active" data-soccer-walk-mode="fast" onclick="gamesSoccerSetWalkMode('fast')" data-i18n="autonomy_wm_fast">快速（靜態循環）</button>
               <button type="button" class="autonomy-sensor-pill" data-soccer-walk-mode="cycle" onclick="gamesSoccerSetWalkMode('cycle')" data-i18n="autonomy_wm_cycle">自動切換</button>
             </div>
@@ -571,15 +603,97 @@
       </div>
     </section>
 
-    <!-- 3. Chess — Coming Soon (underneath Boxing) -->
-    <section class="card games-coming-card accent-chess">
-      <div class="games-coming-icon" aria-hidden="true">♟️</div>
-      <div class="games-coming-copy">
-        <div class="games-coming-title-row">
-          <h2 data-i18n="games_chess_title">西洋棋對弈</h2>
-          <span class="games-soon-pill" data-i18n="games_coming_soon_tag">即將推出</span>
+    <!-- 3. Virtual Chess Arena (underneath Boxing) -->
+    <section id="chessArenaCard" class="card chess-arena-card">
+      <div class="chess-head">
+        <div class="chess-title-wrap">
+          <div class="games-coming-icon chess-icon-badge" aria-hidden="true">♞</div>
+          <div>
+            <h2 data-i18n="games_chess_title">西洋棋對弈</h2>
+            <p class="chess-sub" data-i18n="games_chess_desc">螢幕虛擬棋盤，機械人會以無聲肢體動作與黃色呼吸頭燈回應每一步。</p>
+          </div>
         </div>
-        <p data-i18n="games_chess_desc">透過鏡頭辨識棋盤與對手步法，讓你的機械人與你一局對弈。</p>
+        <div class="chess-head-badges">
+          <span id="chessLedBadge" class="telemetry-pill pill-amber chess-led-badge" data-i18n="chess_led_on">黃燈呼吸 · 思考中</span>
+          <span id="chessTurnBadge" class="telemetry-pill pill-cyan">White</span>
+        </div>
+      </div>
+
+      <div class="chess-layout">
+        <div class="chess-board-col">
+          <div class="chess-player-bar">
+            <span class="chess-seat-label" data-i18n="chess_seat_robot">🤖 機械人</span>
+            <div id="chessCapturesTop" class="chess-captures"></div>
+          </div>
+          <div class="chess-board-frame">
+            <div id="chessBoard" class="chess-board" role="grid" aria-label="Chess board"></div>
+            <div id="chessPromoModal" class="chess-promo-modal" hidden>
+              <div class="chess-promo-card">
+                <div class="chess-promo-title" data-i18n="chess_promo_title">升變兵種</div>
+                <div id="chessPromoChoices" class="chess-promo-choices"></div>
+              </div>
+            </div>
+          </div>
+          <div class="chess-player-bar">
+            <span class="chess-seat-label" data-i18n="chess_seat_you">👤 你</span>
+            <div id="chessCapturesBottom" class="chess-captures"></div>
+          </div>
+        </div>
+
+        <div class="chess-side-col">
+          <div class="chess-status-box">
+            <div id="chessStatusText" class="chess-status-main" data-i18n="chess_status_your_turn">輪到你下棋</div>
+            <div id="chessRobotReaction" class="chess-reaction-line" data-i18n="chess_react_ready">機械人已就緒，全程靜音肢體回應。</div>
+            <div id="chessStatsLine" class="chess-stats-line">W 0 · D 0 · L 0</div>
+          </div>
+
+          <div class="chess-control-block">
+            <div class="games-section-label" data-i18n="chess_side_label">選擇執子</div>
+            <div class="autonomy-sensor-pills" role="group" aria-label="Choose color">
+              <button type="button" class="autonomy-sensor-pill is-active" data-chess-side="w" onclick="chessSelectSide('w')" data-i18n="chess_side_white">白子</button>
+              <button type="button" class="autonomy-sensor-pill" data-chess-side="b" onclick="chessSelectSide('b')" data-i18n="chess_side_black">黑子</button>
+              <button type="button" class="autonomy-sensor-pill" data-chess-side="r" onclick="chessSelectSide('r')" data-i18n="chess_side_random">隨機</button>
+            </div>
+          </div>
+
+          <div class="chess-control-block">
+            <div class="games-section-label" data-i18n="chess_diff_label">難度</div>
+            <div class="autonomy-sensor-pills" role="group" aria-label="Difficulty">
+              <button type="button" class="autonomy-sensor-pill" data-chess-diff="casual" onclick="chessSelectDifficulty('casual')" data-i18n="chess_diff_casual">休閒</button>
+              <button type="button" class="autonomy-sensor-pill is-active" data-chess-diff="club" onclick="chessSelectDifficulty('club')" data-i18n="chess_diff_club">進階</button>
+              <button type="button" class="autonomy-sensor-pill" data-chess-diff="master" onclick="chessSelectDifficulty('master')" data-i18n="chess_diff_master">大師</button>
+            </div>
+          </div>
+
+          <div class="chess-toggles">
+            <label class="inline-soft-toggle" for="chessGesturesToggle">
+              <span data-i18n="chess_toggle_gestures">無聲肢體回應</span>
+              <span class="cyber-switch">
+                <input id="chessGesturesToggle" type="checkbox" checked onchange="chessToggleGestures(this.checked)">
+                <span class="cyber-switch-track"></span>
+              </span>
+            </label>
+            <label class="inline-soft-toggle" for="chessLedToggle">
+              <span data-i18n="chess_toggle_led">黃色呼吸頭燈</span>
+              <span class="cyber-switch">
+                <input id="chessLedToggle" type="checkbox" checked onchange="chessToggleLed(this.checked)">
+                <span class="cyber-switch-track"></span>
+              </span>
+            </label>
+          </div>
+
+          <div class="chess-action-row">
+            <button type="button" onclick="chessNewGame()" data-i18n="chess_new_btn">新對局</button>
+            <button type="button" id="chessUndoBtn" class="secondary" onclick="chessUndoMove()" data-i18n="chess_undo_btn">悔棋</button>
+            <button type="button" id="chessResignBtn" class="secondary" onclick="chessResign()" data-i18n="chess_resign_btn">認輸</button>
+            <button type="button" class="secondary" onclick="chessTestCheer()" data-i18n="chess_cheer_btn">測試舉手歡呼</button>
+          </div>
+
+          <div class="chess-log-wrap">
+            <div class="games-section-label" data-i18n="chess_log_label">棋譜紀錄</div>
+            <div id="chessMoveLog" class="chess-move-log"></div>
+          </div>
+        </div>
       </div>
     </section>
   </div>
@@ -1828,7 +1942,7 @@
         </div>
         <p class="hint" style="margin-top:6px" id="voskCatStatusOut">—</p>
         <h4 data-i18n="actions_pack_heading" style="margin:8px 0 4px">⬇ 動作包下載</h4>
-        <p class="hint" data-i18n="actions_pack_hint">更新包有 202 個動作，下載並自動解壓到 sdcard（舊 /sdcard/actions 會改名 /sdcard/actions-backup）。完成後去動作頁重新載入列表。</p>
+        <p class="hint" data-i18n="actions_pack_hint">完整動作包包含 254 個動作與 actionInfo.txt，下載並自動解壓到 /sdcard/actions（舊資料夾會備份到 /sdcard/actions-backup）。完成後會自動重新載入動作列表。</p>
         <div class="row" style="margin-top:6px">
           <button id="actionsPackDlBtn" onclick="actionsPackDownload()" data-i18n="actions_pack_download_btn">⬇ 下載 actions.zip</button>
           <button class="secondary" id="actionsPackCancelBtn" onclick="actionsPackCancel()" data-i18n="actions_pack_cancel_btn" style="display:none">取消下載</button>
@@ -1981,9 +2095,9 @@
          app-group.js 照樣載入，mirrorFanout 照樣掛在 api()/sysApi()/directApi()，
          localStorage（mirror_on、group_ips）與自動搜機全部照舊。
          要恢復顯示：刪走下面 section 的 style="display:none" 即可。 -->
-    <section class="card" style="display:none">
+    <section class="card group-sync-card" id="groupMirrorCard">
       <div class="row" style="justify-content:space-between;align-items:center">
-        <h2 style="margin:0" data-i18n="group_heading">👯 群控鏡像</h2>
+        <h2 style="margin:0" data-i18n="group_heading">👯 群控鏡像與同步跳舞</h2>
         <label class="switch-label">
           <span class="toggle-switch">
             <input type="checkbox" id="groupCardEnabled" onchange="groupCardToggle()">
@@ -1991,7 +2105,7 @@
           </span>
         </label>
       </div>
-      <p id="groupCardDisabledHint" class="hint" data-i18n="group_card_disabled_hint">開啟後才會顯示群控鏡像設定</p>
+      <p id="groupCardDisabledHint" class="hint" data-i18n="group_card_disabled_hint">開啟後才會顯示群控鏡像與同步跳舞設定</p>
       <div id="groupCardBody" style="display:none">
       <div class="row">
         <label class="switch-label"><span data-i18n="group_mirror_label">開＝自動搜尋＋跟隨，關＝停止</span>
@@ -2006,6 +2120,9 @@
       <div class="row">
         <label data-i18n="group_subnet_label">子網：</label>
         <input id="groupSubnet" placeholder="例如 192.168.1." data-i18n="group_subnet_placeholder" data-i18n-attr="placeholder" style="width:130px">
+        <button class="secondary" onclick="groupScanSubnet()" data-i18n="group_scan_btn">搜尋</button>
+        <button class="secondary" onclick="groupCheckOnline()" data-i18n="group_ping_btn">檢測連線</button>
+        <button class="secondary" onclick="groupClearList()" data-i18n="group_clear_btn">清除名單</button>
         <span id="groupScanStatus" class="hint"></span>
       </div>
       <div class="row">
@@ -2013,6 +2130,36 @@
         <button class="secondary" onclick="groupManualAdd()" data-i18n="group_manual_add_btn">加入</button>
       </div>
       <div id="groupRobotList" class="chip-list">-</div>
+
+      <div class="sync-dance-box">
+        <div class="sync-dance-head">
+          <h3 data-i18n="sync_dance_heading">💃 多機同步跳舞</h3>
+          <span id="syncDanceCountdown" class="telemetry-pill pill-amber" hidden>3</span>
+        </div>
+        <div class="row sync-dance-row">
+          <select id="syncDanceSelect" class="sync-dance-select" aria-label="Dance selection"></select>
+          <button class="secondary" type="button" onclick="groupRefreshDances()" data-i18n="sync_dance_refresh_btn">重新整理舞步</button>
+        </div>
+        <div class="row sync-dance-opts">
+          <label class="inline-soft-toggle" for="syncDanceShowAll">
+            <span data-i18n="sync_dance_show_all">顯示全部動作</span>
+            <span class="cyber-switch">
+              <input id="syncDanceShowAll" type="checkbox" onchange="groupRefreshDances()">
+              <span class="cyber-switch-track"></span>
+            </span>
+          </label>
+          <label class="sync-speed-label">
+            <span data-i18n="sync_dance_speed">速度</span>
+            <input id="syncDanceSpeed" type="range" min="0.6" max="1.5" step="0.1" value="1.0" oninput="groupUpdateDanceSpeedLabel()">
+            <strong id="syncDanceSpeedVal">1.0x</strong>
+          </label>
+        </div>
+        <div class="row">
+          <button type="button" id="syncDanceStartBtn" onclick="groupStartSyncDance()" data-i18n="sync_dance_start_btn">▶ 3-2-1 同步跳舞</button>
+          <button type="button" class="secondary" onclick="groupStopSyncDance()" data-i18n="sync_dance_stop_btn">■ 同步停止</button>
+          <span id="syncDanceStatus" class="hint"></span>
+        </div>
+      </div>
       </div>
     </section>
 
@@ -2271,10 +2418,10 @@
        3. 中間檔案之間沒有排序依賴（function hoisting），保持原 section 順序方便對照。
      尾段 inline <script> 會覆寫 window.onAccelSample，假設 app-accel.js 已定義原本版本——
      所以全部 <script src> 一定要行完才到那個 inline script。 -->
-<script src="app-core.js?v=20261218a"></script>
+<script src="app-core.js?v=20261218b"></script>
 <script src="api-client.js?v=20261218a"></script>
-<script src="app-status.js?v=20261218a"></script>
-<script src="app-actions.js?v=20261117a"></script>
+<script src="app-status.js?v=20261218b"></script>
+<script src="app-actions.js?v=20261218b"></script>
 <script src="app-speech.js?v=20261117a"></script>
 <script src="app-vosk.js?v=20261001a"></script>
 <script src="app-servo.js?v=20261025b"></script>
@@ -2285,17 +2432,18 @@
 <script src="app-xiaozhi.js?v=20261017a"></script>
 <script src="app-music.js?v=20261212a"></script>
 <script src="app-radio.js?v=20261117a"></script>
-<script src="app-group.js?v=20261001a"></script>
+<script src="app-group.js?v=20261218b"></script>
 <script src="app-mic.js?v=20261017a"></script>
 <script src="app-accel.js?v=20261117a"></script>
 <script src="app-qr.js?v=20261001a"></script>
 <script src="app-chest.js?v=20261017a"></script>
-<script src="app-actions-pack.js?v=20261001a"></script>
+<script src="app-actions-pack.js?v=20261218b"></script>
 <script src="app-apk.js?v=20261001a"></script>
 <script src="app-policy.js?v=20261106a"></script>
 <script src="app-fall.js?v=20261117a"></script>
-<script src="app-autonomy.js?v=20261218a"></script>
-<script src="app-games.js?v=20261218a"></script>
+<script src="app-autonomy.js?v=20261218b"></script>
+<script src="app-games.js?v=20261218b"></script>
+<script src="app-chess.js?v=20261218b"></script>
 <script src="app-log.js?v=20261213a"></script>
 
 <!-- ============================================================

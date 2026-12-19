@@ -106,6 +106,22 @@ public final class HeadLedPatterns {
                 SOCCER_CHECKERBOARD_P4);
     }
 
+    /** Smooth 16-step yellow breathing brightness wave (2..9) for Chess & Thinking Mode. */
+    private static final int[] YELLOW_BREATHE_LEVELS = {
+            2, 3, 4, 5, 7, 8, 9, 9, 9, 8, 7, 5, 4, 3, 2, 2
+    };
+
+    /**
+     * Returns a smooth yellow breathing frame across slots #1..#4 (slot #5 WiFi blue LED untouched).
+     * Used while playing Chess and occasionally during Thinking Mode to signify deep thought.
+     */
+    public static HeadFrame yellowBreatheFrame(int stepIndex) {
+        int s = ((stepIndex % YELLOW_BREATHE_LEVELS.length) + YELLOW_BREATHE_LEVELS.length)
+                % YELLOW_BREATHE_LEVELS.length;
+        return new HeadFrame(COLOR_YELLOW, YELLOW_BREATHE_LEVELS[s],
+                RIGHT_SAFE_MASK_ALL, LEFT_SAFE_MASK_ALL);
+    }
+
     /**
      * Returns the Thinking Mode loading spinner frame for {@code stepIndex} (0, 1, 2, ...).
      * When {@code eurekaFlash} is true, pulses bright gold/yellow across all 2x4 controllable LEDs.

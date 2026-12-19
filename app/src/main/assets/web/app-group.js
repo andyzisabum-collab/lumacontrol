@@ -125,6 +125,8 @@ function mirrorShouldSend(prefix, path) {
   if (/\/get/.test(full)) return false;                        // /get、/get_xxx、get_default_grammar（純讀；寫入類無一個含 /get，已驗）
   if (/(voices|languages|engines|status|search|sizes|request_uuid)$/.test(full)) return false; // 各類查詢尾
   if (/\/(list|verify|info|catalog|models|supported|fps|spectrum|probe|page)$/.test(full)) return false; // 各類查詢尾
+  if (/games\/chess\//.test(full)) return false;               // 棋局本地手勢與燈效不跟隨
+  if (/autonomy\/(think|cortex)\//.test(full)) return false;   // 神經皮層單機操作不跟隨
   return true;
 }
 
@@ -171,11 +173,16 @@ function groupCardToggle() {
   const on = !!(enabled && enabled.checked);
   if (body) body.style.display = on ? "block" : "none";
   if (hint) hint.style.display = on ? "none" : "block";
+  if (on) {
+    try { groupRefreshDances(); } catch (e) {}
+    try { groupCheckOnlineQuiet(); } catch (e) {}
+  }
 }
 
 // 語言切換重標（setUiLanguage 經這裡呼叫，與其他卡的 *ApplyUiLanguage 一致）。
 function groupApplyUiLanguage() {
   try { mirrorRefreshLabel(); } catch (e) {}
+  try { groupUpdateDanceSpeedLabel(); } catch (e) {}
 }
 
 function mirrorRefreshLabel() {
@@ -203,25 +210,37 @@ function groupDefaultSubnet() {
 }
 
 function groupProbeOne(prefix, i, selfIp, selfUuid) {
-  const url = "http://" + prefix + i + ":8888/api/system/discover";
-  const headers = {};
-  try {
-    const tok = (typeof panelTokenGet === "function") ? panelTokenGet() : "";
-    if (tok) headers["Authorization"] = "Bearer " + tok;
-  } catch (e) {}
-  const ctrl = new AbortController();
-  const timer = setTimeout(function () { try { ctrl.abort(); } catch (e) {} }, 1500);
-  return fetch(url, { headers: headers, signal: ctrl.signal }).then(function (res) {
-    clearTimeout(timer);
+  const ip = prefix + i;
+  if (ip === selfIp) return Promise.resolve(null);
+  const url = "http://" + ip + ":8888/api/system/discover";
+  const doFetch = function (headers) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(function () { try { ctrl.abort(); } catch (e) {} }, 1500);
+    return fetch(url, { headers: headers, signal: ctrl.signal }).then(function (res) {
+      clearTimeout(timer);
+      return res;
+    }).catch(function () { clearTimeout(timer); return null; });
+  };
+  // First probe WITHOUT leaking host panel token (avoids unnecessary preflight & 401 mismatch).
+  // Only retry with host token if the target explicitly replies 401.
+  return doFetch({}).then(function (res) {
+    if (!res) return null;
+    if (res.status === 401) {
+      let tok = "";
+      try { tok = (typeof panelTokenGet === "function") ? panelTokenGet() : ""; } catch (e) {}
+      if (!tok) return null;
+      return doFetch({ Authorization: "Bearer " + tok });
+    }
+    return res;
+  }).then(function (res) {
+    if (!res || !res.ok) return null;
     return res.json().catch(function () { return null; }).then(function (json) {
       if (!json || !json.ok) return null;
-      const ip = prefix + i;
       const uuid = (json.robot && json.robot.chestUuid) || null;
-      if (ip === selfIp) return null;                        // 自己不入名單
       if (uuid && selfUuid && uuid === selfUuid) return null; // adb forward 時 IP 認不到，用 UUID 認
       return { ip: ip, uuid: uuid };
     });
-  }).catch(function () { clearTimeout(timer); return null; });
+  }).catch(function () { return null; });
 }
 
 function groupScanSubnet() {
@@ -277,26 +296,217 @@ function groupScanSubnet() {
   });
 }
 
-// ---------------- 在線檢測 ----------------
+// ---------------- 在線檢測 + 延遲 / 移除 / 清除 ----------------
+var groupLastRttByBase = {};
+var syncDanceTimer = 0;
+
+function groupRemoveEntry(baseToRemove) {
+  const lines = groupGetSavedText().split("\n").filter(function (line) {
+    const parsed = groupParseText(line);
+    return !(parsed.length > 0 && parsed[0].base === baseToRemove);
+  });
+  groupSetSavedText(lines.join("\n"));
+  groupCheckOnlineQuiet();
+}
+
+function groupClearList() {
+  groupSetSavedText("");
+  groupLastRttByBase = {};
+  const out = document.getElementById("groupRobotList");
+  if (out) out.textContent = "-";
+}
+
+function groupCheckOnlineQuiet() {
+  const list = groupParseList();
+  const out = document.getElementById("groupRobotList");
+  if (list.length === 0) {
+    if (out) out.textContent = "-";
+    return Promise.resolve([]);
+  }
+  return groupCheckOnlineInternal(list);
+}
+
 function groupCheckOnline() {
   const list = groupNeedList();
-  if (list.length === 0) return;
+  if (list.length === 0) return Promise.resolve([]);
+  return groupCheckOnlineInternal(list);
+}
+
+function groupCheckOnlineInternal(list) {
   const out = document.getElementById("groupRobotList");
   if (out) out.textContent = t("group_checking");
-  Promise.all(list.map(function (e) { return groupFetchSystem(e, "discover"); })).then(function (results) {
-    if (!out) return;
+  return Promise.all(list.map(function (e) {
+    const t0 = performance.now();
+    return groupFetchSystem(e, "discover").then(function (r) {
+      r.rttMs = Math.round(performance.now() - t0);
+      if (r.ok) groupLastRttByBase[r.base] = r.rttMs;
+      return r;
+    });
+  })).then(function (results) {
+    if (!out) return results;
     out.innerHTML = "";
     results.forEach(function (r) {
       const chip = document.createElement("div");
-      chip.className = "chip";
+      chip.className = "chip group-robot-chip";
       let text = (r.ok ? "✓ " : "✗ ") + r.label;
-      if (r.ok && r.data && r.data.robot && r.data.robot.chestUuid) text += " (" + r.data.robot.chestUuid + ")";
+      if (r.ok && r.data && r.data.robot && r.data.robot.chestUuid) {
+        text += " (" + String(r.data.robot.chestUuid).slice(-6) + ")";
+      }
+      if (r.ok && typeof r.rttMs === "number") {
+        text += " · " + r.rttMs + "ms";
+      }
       if (!r.ok && r.data && r.data.error) text += " — " + r.data.error;
-      chip.textContent = text;
+      const span = document.createElement("span");
+      span.textContent = text;
+      chip.appendChild(span);
+      const rm = document.createElement("button");
+      rm.type = "button";
+      rm.className = "group-chip-rm";
+      rm.textContent = "×";
+      rm.setAttribute("aria-label", "Remove " + r.label);
+      rm.onclick = function (ev) {
+        ev.stopPropagation();
+        groupRemoveEntry(r.base);
+      };
+      chip.appendChild(rm);
       chip.style.setProperty("--chip-color", r.ok ? "#16a34a" : "#dc2626");
       out.appendChild(chip);
     });
+    return results;
   });
+}
+
+// ---------------- 多機同步跳舞 (3-2-1 倒數 + RTT 補償) ----------------
+function groupUpdateDanceSpeedLabel() {
+  const s = document.getElementById("syncDanceSpeed");
+  const v = document.getElementById("syncDanceSpeedVal");
+  if (s && v) v.textContent = parseFloat(s.value || "1.0").toFixed(1) + "x";
+}
+
+function groupRefreshDances() {
+  const sel = document.getElementById("syncDanceSelect");
+  const showAll = !!(document.getElementById("syncDanceShowAll") && document.getElementById("syncDanceShowAll").checked);
+  if (!sel) return Promise.resolve();
+  const prev = sel.value;
+  return Alpha2Api.actionList().then(function (res) {
+    const actions = (res && res.ok && Array.isArray(res.actions)) ? res.actions : [];
+    const list = showAll ? actions : actions.filter(function (a) {
+      return String(a.type) === "2" || /dance|舞/i.test((a.nameEn || "") + " " + (a.nameCn || ""));
+    });
+    sel.innerHTML = "";
+    if (list.length === 0) {
+      const opt = document.createElement("option");
+      opt.value = "";
+      opt.textContent = t("sync_dance_empty");
+      sel.appendChild(opt);
+      return;
+    }
+    list.forEach(function (a) {
+      const opt = document.createElement("option");
+      opt.value = a.id;
+      const label = (uiLang === "zh")
+        ? (a.nameCn || a.nameEn || a.id)
+        : (a.nameEn || a.nameCn || a.id);
+      opt.textContent = label + " (" + a.id + ")";
+      sel.appendChild(opt);
+    });
+    if (prev && Array.prototype.some.call(sel.options, function (o) { return o.value === prev; })) {
+      sel.value = prev;
+    }
+  }).catch(function () {});
+}
+
+function groupStartSyncDance() {
+  const sel = document.getElementById("syncDanceSelect");
+  const st = document.getElementById("syncDanceStatus");
+  const cd = document.getElementById("syncDanceCountdown");
+  const speedEl = document.getElementById("syncDanceSpeed");
+  const actionId = sel ? sel.value : "";
+  if (!actionId) {
+    if (st) st.textContent = t("sync_dance_empty");
+    return;
+  }
+  if (syncDanceTimer) {
+    clearInterval(syncDanceTimer);
+    syncDanceTimer = 0;
+  }
+  const speed = speedEl ? (Math.round(parseFloat(speedEl.value || "1.0") * 10) / 10) : 1.0;
+  const followers = groupParseList().filter(function (e) { return !groupIsSelfEntry(e); });
+
+  // Pre-set playback speed on host + all followers before countdown ends
+  try {
+    api("ubx/speed", { value: speed }).catch(function () {});
+  } catch (e) {}
+  followers.forEach(function (f) {
+    try { groupFetchPrefix(f, "alpha2", "ubx/speed", { value: speed }); } catch (e) {}
+  });
+
+  let count = 3;
+  if (cd) { cd.hidden = false; cd.textContent = String(count); }
+  if (st) st.textContent = t("sync_dance_counting", { n: count, robots: followers.length + 1 });
+
+  syncDanceTimer = setInterval(function () {
+    count--;
+    if (count > 0) {
+      if (cd) cd.textContent = String(count);
+      if (st) st.textContent = t("sync_dance_counting", { n: count, robots: followers.length + 1 });
+      return;
+    }
+    clearInterval(syncDanceTimer);
+    syncDanceTimer = 0;
+    if (cd) cd.hidden = true;
+
+    // RTT-compensated fire: launch slower-latency robots slightly ahead so everyone starts together
+    const hostDelay = 0;
+    let maxHalfRtt = hostDelay;
+    const followerHalf = followers.map(function (f) {
+      const rtt = groupLastRttByBase[f.base] || 20;
+      const half = Math.min(250, Math.round(rtt / 2));
+      if (half > maxHalfRtt) maxHalfRtt = half;
+      return { entry: f, half: half };
+    });
+
+    // Fire followers
+    followerHalf.forEach(function (item) {
+      const waitMs = Math.max(0, maxHalfRtt - item.half);
+      setTimeout(function () {
+        groupFetchPrefix(item.entry, "alpha2", "action/play", { name: actionId });
+      }, waitMs);
+    });
+    // Fire host (direct fetch without mirrorFanout so we don't double-trigger followers!)
+    setTimeout(function () {
+      const headers = {};
+      try {
+        const tok = (typeof panelTokenGet === "function") ? panelTokenGet() : "";
+        if (tok) headers["Authorization"] = "Bearer " + tok;
+      } catch (e) {}
+      fetch("/api/alpha2/action/play?name=" + encodeURIComponent(actionId), { headers: headers })
+        .catch(function () {});
+    }, Math.max(0, maxHalfRtt - hostDelay));
+
+    if (st) st.textContent = t("sync_dance_launched", { robots: followers.length + 1 });
+  }, 850);
+}
+
+function groupStopSyncDance() {
+  if (syncDanceTimer) {
+    clearInterval(syncDanceTimer);
+    syncDanceTimer = 0;
+  }
+  const cd = document.getElementById("syncDanceCountdown");
+  if (cd) cd.hidden = true;
+  const st = document.getElementById("syncDanceStatus");
+  const followers = groupParseList().filter(function (e) { return !groupIsSelfEntry(e); });
+  followers.forEach(function (f) {
+    try { groupFetchPrefix(f, "alpha2", "action/stop", null); } catch (e) {}
+  });
+  const headers = {};
+  try {
+    const tok = (typeof panelTokenGet === "function") ? panelTokenGet() : "";
+    if (tok) headers["Authorization"] = "Bearer " + tok;
+  } catch (e) {}
+  fetch("/api/alpha2/action/stop", { headers: headers }).catch(function () {});
+  if (st) st.textContent = t("sync_dance_stopped", { robots: followers.length + 1 });
 }
 
 // 入頁：子網預設＋鏡像按鈕狀態；如果上次鏡像開住，立即重掃一次（DHCP 換 IP 都跟得回）。
@@ -306,5 +516,6 @@ document.addEventListener("DOMContentLoaded", function () {
     if (s && !s.value) s.value = groupDefaultSubnet();
   } catch (e) {}
   try { mirrorRefreshLabel(); } catch (e) {}
+  try { groupUpdateDanceSpeedLabel(); } catch (e) {}
   try { if (mirrorEnabled()) groupScanSubnet(); } catch (e) {}
 });

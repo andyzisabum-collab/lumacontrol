@@ -96,7 +96,11 @@ final class SafeUnzip {
                 if (++entries > lim.maxEntries) {
                     throw new IOException("zip has too many entries (> " + lim.maxEntries + ")");
                 }
-                File f = new File(dir, e.getName());
+                String entryName = e.getName() == null ? "" : e.getName().replace('\\', '/');
+                if (entryName.isEmpty()) {
+                    continue;
+                }
+                File f = new File(dir, entryName);
                 String canon = f.getCanonicalPath();
                 if (!canon.equals(dirCanon) && !canon.startsWith(dirCanon + File.separator)) {
                     // 擋絕對路徑／.. 跳出：不寫，但解壓出來的 byte 照計（防止用被跳過的 entry 吃 CPU）。
