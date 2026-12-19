@@ -1549,6 +1549,11 @@ const Alpha2Api = (function() {
     return sysApi('discover', params);
   }
 
+  function systemUiTheme(params) {
+    // Sync web panel light/dark theme with the native on-robot Luma Control screen
+    return sysApi('ui/theme', params);
+  }
+
   function systemMusicList(params) {
     // (system) 列出 /sdcard/Music 音樂清單 (MusicController)
     return sysApi('music/list', params);
@@ -1989,6 +1994,7 @@ const Alpha2Api = (function() {
     systemAuthStatus,
     systemAuthVerify,
     systemDiscover,
+    systemUiTheme,
     systemMusicList,
     systemMusicPause,
     systemMusicPlay,

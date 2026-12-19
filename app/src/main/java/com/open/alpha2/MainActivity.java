@@ -60,6 +60,68 @@ public class MainActivity extends Activity implements XiaozhiBridge.HostState, G
     private static final String TAG = "MainActivity";
 
     static final String PREFS_NAME = "robotpanel";
+    static final String PREF_UI_THEME = "ui_theme";
+
+    static String normalizeUiTheme(String theme) {
+        return "light".equalsIgnoreCase(theme == null ? "" : theme.trim()) ? "light" : "dark";
+    }
+
+    static String getSavedUiTheme(Context context) {
+        if (context == null) return "dark";
+        try {
+            return normalizeUiTheme(context.getApplicationContext()
+                    .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .getString(PREF_UI_THEME, "dark"));
+        } catch (Throwable ignored) {
+            return "dark";
+        }
+    }
+
+    static void applyUiThemeFromApi(Context context, String theme) {
+        final String mode = normalizeUiTheme(theme);
+        if (context != null) {
+            try {
+                context.getApplicationContext()
+                        .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                        .edit()
+                        .putString(PREF_UI_THEME, mode)
+                        .apply();
+            } catch (Throwable ignored) {}
+        }
+        final MainActivity m = sInstance;
+        if (m != null) {
+            m.mainHandler.post(new Runnable() {
+                @Override public void run() {
+                    m.applyNativeUiTheme(mode);
+                }
+            });
+        }
+    }
+
+    private void applyNativeUiTheme(String theme) {
+        String mode = normalizeUiTheme(theme);
+        boolean light = "light".equals(mode);
+        if (statusScreen != null) {
+            statusScreen.setTheme(mode);
+        }
+        if (Build.VERSION.SDK_INT >= 21) {
+            int barColor = light ? LumaStatusScreen.BG_LIGHT_CREAM : LumaStatusScreen.BG_OBSIDIAN;
+            getWindow().setStatusBarColor(barColor);
+            getWindow().setNavigationBarColor(barColor);
+        }
+        if (Build.VERSION.SDK_INT >= 23) {
+            View decor = getWindow().getDecorView();
+            if (decor != null) {
+                int vis = decor.getSystemUiVisibility();
+                if (light) {
+                    vis |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+                } else {
+                    vis &= ~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+                }
+                decor.setSystemUiVisibility(vis);
+            }
+        }
+    }
 
     private static final int REQ_RUNTIME_PERMS = 0x7201;
 
@@ -635,10 +697,7 @@ public class MainActivity extends Activity implements XiaozhiBridge.HostState, G
         // panelUrl/linkView 為成員變量並隨網絡變化自動更新
         currentPanelUrl = scheme + "://" + ip + ":" + HttpServer.PORT + "/";
 
-        if (Build.VERSION.SDK_INT >= 21) {
-            getWindow().setStatusBarColor(LumaStatusScreen.BG_OBSIDIAN);
-            getWindow().setNavigationBarColor(LumaStatusScreen.BG_OBSIDIAN);
-        }
+        String initialTheme = getSavedUiTheme(this);
 
         View.OnClickListener copyAction = new View.OnClickListener() {
             @Override
@@ -655,6 +714,7 @@ public class MainActivity extends Activity implements XiaozhiBridge.HostState, G
         statusScreen = new LumaStatusScreen(this, currentPanelUrl, copyAction);
         panelLinkView = statusScreen.panelLinkView;
         setContentView(statusScreen.rootView);
+        applyNativeUiTheme(initialTheme);
         if (getActionBar() != null) getActionBar().hide();
 
         ensureRuntimePermissions();
@@ -1423,6 +1483,7 @@ public class MainActivity extends Activity implements XiaozhiBridge.HostState, G
         super.onResume();
         // Wi-Fi IP 可能喺 pause 期間轉咗而 receiver 冇補到，入返畫面再對一次。
         updatePanelUrlDisplay();
+        applyNativeUiTheme(getSavedUiTheme(this));
         mainHandler.removeCallbacks(uiSensorRefreshRunnable);
         mainHandler.post(uiSensorRefreshRunnable);
     }

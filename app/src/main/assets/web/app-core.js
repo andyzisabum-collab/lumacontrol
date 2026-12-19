@@ -1521,11 +1521,58 @@ function applyUiTheme() {
   if (themeDot) themeDot.classList.toggle("is-light", mode === "light");
 }
 
+function syncUiThemeToRobot(theme) {
+  const mode = theme === "light" ? "light" : "dark";
+  try {
+    fetch(API + "system/ui/theme?theme=" + encodeURIComponent(mode), {
+      headers: typeof panelAuthHeaders === "function" ? panelAuthHeaders() : undefined,
+      keepalive: true,
+    }).catch(function () {});
+  } catch (e) {}
+}
+
+function syncUiThemeOnLoad() {
+  let hasStored = false;
+  let stored = "dark";
+  try {
+    const raw = localStorage.getItem("ui_theme");
+    if (raw === "light" || raw === "dark") {
+      hasStored = true;
+      stored = raw;
+    }
+  } catch (e) {}
+
+  if (hasStored) {
+    syncUiThemeToRobot(stored);
+  } else {
+    try {
+      fetch(API + "system/ui/theme", {
+        headers: typeof panelAuthHeaders === "function" ? panelAuthHeaders() : undefined,
+      }).then(function (res) {
+        return res.json().catch(function () { return null; });
+      }).then(function (json) {
+        if (json && json.ok && (json.theme === "light" || json.theme === "dark")) {
+          uiTheme = json.theme;
+          try { localStorage.setItem("ui_theme", json.theme); } catch (e) {}
+          applyUiTheme();
+        }
+      }).catch(function () {});
+    } catch (e) {}
+  }
+}
+
 function setUiTheme(theme) {
   if (theme !== "dark" && theme !== "light") return;
   uiTheme = theme;
   try { localStorage.setItem("ui_theme", theme); } catch (e) {}
   applyUiTheme();
+  syncUiThemeToRobot(theme);
+}
+
+if (document.readyState === "loading") {
+  document.addEventListener("DOMContentLoaded", syncUiThemeOnLoad);
+} else {
+  setTimeout(syncUiThemeOnLoad, 0);
 }
 
 document.addEventListener("click", function (e) {

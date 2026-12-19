@@ -1051,6 +1051,19 @@ public final class ApiDispatcher {
                 return PanelAuth.clear(appContext, query, headers);
             case "auth/verify":
                 return PanelAuth.verify(appContext, query, headers);
+            case "ui/theme": {
+                String raw = query != null ? query.get("theme") : null;
+                if (raw != null && raw.trim().length() > 0) {
+                    String trimmed = raw.trim().toLowerCase(java.util.Locale.ROOT);
+                    if (!"light".equals(trimmed) && !"dark".equals(trimmed)) {
+                        return HttpServer.ApiResponse.error("theme must be light or dark");
+                    }
+                    MainActivity.applyUiThemeFromApi(appContext, trimmed);
+                    return HttpServer.ApiResponse.ok("{\"ok\":true,\"theme\":\"" + trimmed + "\"}");
+                }
+                String cur = MainActivity.getSavedUiTheme(appContext);
+                return HttpServer.ApiResponse.ok("{\"ok\":true,\"theme\":\"" + cur + "\"}");
+            }
             // ---------------- 本地音樂播放 ----------------
             // "/api/system/music/..." - 播放機身 SD 卡裡面 (/sdcard/Music 等) 已有的
             // 音樂檔, 經由 MusicController (standard android.media.MediaPlayer,
