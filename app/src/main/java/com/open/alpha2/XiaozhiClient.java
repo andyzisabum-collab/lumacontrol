@@ -102,8 +102,8 @@ public class XiaozhiClient {
         void onUnexpectedDisconnect();
     }
 
-    private final String deviceId;
-    private final String clientId;
+    private volatile String deviceId;
+    private volatile String clientId;
     private final AtomicBoolean connecting = new AtomicBoolean(false);
 
     private volatile McpBridge mcpBridge;
@@ -136,6 +136,16 @@ public class XiaozhiClient {
 
     public String getClientId() {
         return clientId;
+    }
+
+    /** Keeps Device-Id / Client-Id aligned with the OTA handshake so vision uploads match the WS session. */
+    public void setEffectiveIds(String effectiveDeviceId, String effectiveClientId) {
+        if (effectiveDeviceId != null && !effectiveDeviceId.trim().isEmpty()) {
+            this.deviceId = effectiveDeviceId.trim();
+        }
+        if (effectiveClientId != null && !effectiveClientId.trim().isEmpty()) {
+            this.clientId = effectiveClientId.trim();
+        }
     }
 
     public XiaozhiClient(String deviceId) {
@@ -203,6 +213,9 @@ public class XiaozhiClient {
             throw new IOException("connect already in progress");
         }
         try {
+            // Clear any previous session's vision endpoint/token before opening a new connection.
+            visionUrl = null;
+            visionToken = null;
             EventBus.get().publish(EVT_STATE, "{\"state\":\"connecting\"}");
             ParsedUrl url = ParsedUrl.parse(wsUrl);
 
@@ -733,17 +746,23 @@ public class XiaozhiClient {
                         JSONObject vision = caps != null
                                 ? caps.optJSONObject("vision") : null;
                         if (vision != null) {
-                            String url = vision.optString("url", "");
-                            String token = vision.optString("token", "");
+                            String url = vision.optString("url", "").trim();
+                            String token = vision.optString("token", "").trim();
                             if (!url.isEmpty()) {
                                 visionUrl = url;
                                 visionToken = token;
-                                Log.i(TAG, "vision config: url=" + url
+                                String scheme = url.toLowerCase(java.util.Locale.US).startsWith("https://")
+                                        ? "https" : (url.toLowerCase(java.util.Locale.US).startsWith("http://") ? "http" : "unknown");
+                                Log.i(TAG, "vision config: scheme=" + scheme + " url=" + url
                                         + " tokenLen=" + token.length());
                             } else {
-                                Log.i(TAG, "initialize without vision capability");
+                                visionUrl = null;
+                                visionToken = null;
+                                Log.i(TAG, "initialize without vision url");
                             }
                         } else {
+                            visionUrl = null;
+                            visionToken = null;
                             Log.i(TAG, "initialize without vision capability");
                         }
                     } catch (Exception e) {
@@ -998,6 +1017,8 @@ public class XiaozhiClient {
         }
         socket = null;
         out = null;
+        visionUrl = null;
+        visionToken = null;
     }
 
     // ---------------- 握手金鑰推導 ----------------

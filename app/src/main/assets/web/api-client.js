@@ -1566,7 +1566,10 @@ const Alpha2Api = (function() {
   }
 
   function walkMode(params) {
-    // Set or get walk mode
+    // Set or get walk mode (default walk mode is "fast" = Fast Static)
+    if (params && Object.prototype.hasOwnProperty.call(params, 'mode') && !params.mode) {
+      params = Object.assign({}, params, { mode: 'fast' });
+    }
     return api('walk/mode', params);
   }
 

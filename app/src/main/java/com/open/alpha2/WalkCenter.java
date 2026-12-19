@@ -102,11 +102,7 @@ public final class WalkCenter {
     public static String normalizeWalkMode(String raw) {
         if (raw == null) return WALK_MODE_FAST;
         String m = raw.trim().toLowerCase(java.util.Locale.US);
-        // Safe Walk (slow accel) is temporarily disabled ("Under construction")
-        if (WALK_MODE_SLOW.equals(m)) {
-            return WALK_MODE_FAST;
-        }
-        if (WALK_MODE_FAST.equals(m) || WALK_MODE_CYCLE.equals(m)) {
+        if (WALK_MODE_SLOW.equals(m) || WALK_MODE_FAST.equals(m) || WALK_MODE_CYCLE.equals(m)) {
             return m;
         }
         return WALK_MODE_FAST;

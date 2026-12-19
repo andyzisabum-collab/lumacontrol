@@ -177,8 +177,7 @@
       }
     }
 
-    const rawWMode = (s.walkMode || "fast").toLowerCase();
-    const wMode = (rawWMode === "slow") ? "fast" : rawWMode;
+    const wMode = (s.walkMode || "fast").toLowerCase();
     const activeStyle = (s.activeWalkStyle || (wMode === "fast" ? "fast" : "slow")).toLowerCase();
     document.querySelectorAll("[data-walk-mode]").forEach(function (btn) {
       btn.classList.toggle("is-active", btn.getAttribute("data-walk-mode") === wMode);
@@ -194,6 +193,9 @@
           const suffix = s.walkAccelActive && tilt ? (" · " + tilt) : "";
           wmReadout.textContent = (en ? "Cycle → Slow Accel" : "自動 → 慢速加速度計") + suffix;
         }
+      } else if (wMode === "slow") {
+        const suffix = s.walkAccelActive && tilt ? (" · " + tilt) : "";
+        wmReadout.textContent = (en ? "Slow · Accel" : "慢速 · 加速度計") + suffix;
       } else {
         wmReadout.textContent = en ? "Fast · Static Loop (no accel)" : "快速 · 純靜態循環";
       }

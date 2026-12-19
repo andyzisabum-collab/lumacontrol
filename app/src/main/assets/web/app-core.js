@@ -1397,6 +1397,10 @@ function applyUiLanguage() {
   document.querySelectorAll("[data-ui-lang-btn]").forEach(function (btn) {
     btn.classList.toggle("active", btn.dataset.uiLangBtn === uiLang);
   });
+  const langToggle = document.getElementById("uiLangToggle");
+  if (langToggle) langToggle.checked = (uiLang === "en");
+  const langTag = document.getElementById("topPrefsLangTag");
+  if (langTag) langTag.textContent = (uiLang === "en") ? "EN" : "中文";
   refreshFilePickers();
   // 動態清單（YouTube Music 分組／browse）不在 data-i18n 管轄，語言一轉要重畫。
   if (typeof ytRenderResults === "function") {
@@ -1460,6 +1464,10 @@ function applyUiTheme() {
   document.querySelectorAll("[data-ui-theme-btn]").forEach(function (btn) {
     btn.classList.toggle("active", btn.dataset.uiThemeBtn === mode);
   });
+  const themeToggle = document.getElementById("uiThemeToggle");
+  if (themeToggle) themeToggle.checked = (mode === "light");
+  const themeDot = document.getElementById("topPrefsThemeDot");
+  if (themeDot) themeDot.classList.toggle("is-light", mode === "light");
 }
 
 function setUiTheme(theme) {
@@ -1468,6 +1476,13 @@ function setUiTheme(theme) {
   try { localStorage.setItem("ui_theme", theme); } catch (e) {}
   applyUiTheme();
 }
+
+document.addEventListener("click", function (e) {
+  const menu = document.getElementById("topPrefsMenu");
+  if (menu && menu.open && !menu.contains(e.target)) {
+    menu.open = false;
+  }
+});
 
 function setUiLanguage(lang) {
   if (lang !== "zh" && lang !== "en") return;

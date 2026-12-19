@@ -8,9 +8,10 @@ import java.util.List;
 import java.util.Random;
 
 /**
- * Repertoire of 20 rich, unmistakable, ~15-second full-body behaviors for Alpha2's
+ * Repertoire of 40 rich, unmistakable, ~15-second full-body behaviors for Alpha2's
  * <b>Autonomous Life</b> mode, paired with optional natural sound cues only where sound is
- * presumed (e.g., drums, guitar, orchestra, boxing, karate, cheerleader, ballet, applause).
+ * presumed (e.g., drums, guitar, orchestra, DJ, piano, violin, fiesta, boxing, karate, cheerleader,
+ * ballet, applause, sports, magic, ninja, T-Rex, weightlifting).
  *
  * <p>Every single behavior uses 3D-URDF-verified flat-sole leg stances (static COM squarely inside
  * the sole polygon, torso pitch &lt;= 15 deg so it never interferes with FallRecoveryDetector's
@@ -24,7 +25,7 @@ public final class AutonomousLifeRepertoire {
     /**
      * Sound profile paired with a {@link LivelyAct}. {@link #NONE} is used for quiet/silent acts
      * where sound is NOT naturally presumed (e.g., Tai Chi, scouting, admiring hands, shrugging,
-     * flexing, eavesdropping).
+     * flexing, eavesdropping, juggling, chef flips, zombie shuffle, photography, swimming, spacewalk, statues).
      */
     public enum SoundCue {
         NONE,
@@ -41,10 +42,23 @@ public final class AutonomousLifeRepertoire {
         BALLET_WALTZ,
         CHEER_STADIUM,
         ROCK_GUITAR_RIFF,
-        ROYAL_BUGLE
+        ROYAL_BUGLE,
+        DJ_TURNTABLE,
+        PIANO_CONCERTO,
+        VIOLIN_SERENADE,
+        SALSA_FIESTA,
+        BASEBALL_CRACK,
+        FENCING_CLASH,
+        MAGIC_SPARKLE,
+        WESTERN_DUEL,
+        TENNIS_MATCH,
+        SOCCER_CROWD,
+        NINJA_STRIKE,
+        DINO_ROAR,
+        GYM_LIFT
     }
 
-    /** 20 distinct lively personality acts scheduled via a non-repeating {@link ShuffleBag}. */
+    /** 40 distinct lively personality acts scheduled via a non-repeating {@link ShuffleBag}. */
     public enum LivelyAct {
         CONDUCT_SYMPHONY("Conducting a Symphony", "ACT_CONDUCT", 5, 8, SoundCue.ORCHESTRA_SYMPHONY,
                 "Raising my baton — conducting a full three-part orchestral symphony!"),
@@ -85,7 +99,47 @@ public final class AutonomousLifeRepertoire {
         AIR_GUITAR_RIFF("Air Guitar Rock Riff", "ACT_GUITAR", 1, 9, SoundCue.ROCK_GUITAR_RIFF,
                 "Strapping on my air guitar — strumming riffs, shredding a solo, and windmill smash!"),
         ROYAL_SALUTE("Ceremonial Salute", "ACT_SALUTE", 3, 8, SoundCue.ROYAL_BUGLE,
-                "Standing at attention for a crisp ceremonial royal salute and open-arms welcome!");
+                "Standing at attention for a crisp ceremonial royal salute and open-arms welcome!"),
+        DJ_SCRATCH_DROP("DJ Turntable Drop", "ACT_DJ_DROP", 5, 9, SoundCue.DJ_TURNTABLE,
+                "Headphones on — baby-scratching the decks, building the riser, and dropping the bass!"),
+        PIANO_VIRTUOSO("Grand Piano Virtuoso", "ACT_PIANO", 7, 8, SoundCue.PIANO_CONCERTO,
+                "Fingers flying across invisible keys — arpeggios, glissando, and a crashing final chord!"),
+        VIOLIN_SOLO("Passionate Violin Solo", "ACT_VIOLIN", 2, 8, SoundCue.VIOLIN_SERENADE,
+                "Tucking my violin under my chin — drawing sweeping bow arcs for a heartfelt solo!"),
+        MARACAS_FIESTA("Salsa Maracas Fiesta", "ACT_FIESTA", 1, 9, SoundCue.SALSA_FIESTA,
+                "Grabbing my maracas — shaking high and low to a fiery salsa beat! Ole!"),
+        BASEBALL_HOMERUN("Grand Slam Home Run", "ACT_HOMERUN", 3, 9, SoundCue.BASEBALL_CRACK,
+                "Stepping up to the plate — loading up, cracking a home run, and watching it fly!"),
+        FENCING_DUEL("Fencing En Garde Duel", "ACT_FENCING", 6, 9, SoundCue.FENCING_CLASH,
+                "En garde! Crisp parries, swift ripostes, and a lightning lunge — touche!"),
+        MAGICIAN_TRICK("Magician Top-Hat Trick", "ACT_MAGIC", 5, 9, SoundCue.MAGIC_SPARKLE,
+                "Abracadabra! Swirling my wand, tapping the hat, and pulling out a rabbit — ta-da!"),
+        COWBOY_QUICKDRAW("Wild West Quick-Draw", "ACT_COWBOY", 2, 9, SoundCue.WESTERN_DUEL,
+                "High noon standoff — dual quick-draw finger-guns, blowing off the smoke, and a hat tip!"),
+        TENNIS_RALLY("Center-Court Tennis", "ACT_TENNIS", 3, 8, SoundCue.TENNIS_MATCH,
+                "Serving up an ace — snappy forehand, backhand, high toss, and overhead smash!"),
+        GOALIE_SAVES("Champion Goalie Saves", "ACT_GOALIE", 6, 9, SoundCue.SOCCER_CROWD,
+                "Defending the net! Diving block right, diving block left, and a crossbar tip save!"),
+        NINJA_STEALTH("Ninja Shadow Strike", "ACT_NINJA", 4, 7, SoundCue.NINJA_STRIKE,
+                "Silent as a shadow — creeping low, tossing triple shurikens, and vanishing in smoke!"),
+        T_REX_ROAR("Tiny-Arm T-Rex Roar", "ACT_TREX", 3, 9, SoundCue.DINO_ROAR,
+                "Stomp, stomp, chomp! Tucked tiny dino arms and a mighty skyward T-Rex roar!"),
+        WEIGHTLIFT_PR("World-Record Weightlift", "ACT_LIFTER", 1, 9, SoundCue.GYM_LIFT,
+                "Chalking up for a new personal record — clean pull, shaky press, overhead lockout!"),
+        JUGGLING_SHOW("Three-Ball Juggle Show", "ACT_JUGGLE", 4, 8, SoundCue.NONE,
+                "Watch closely — juggling three imaginary balls with eye tracking and a clean catch!"),
+        CHEF_FLIP_SHOW("Master Chef Pan Flip", "ACT_CHEF", 2, 8, SoundCue.NONE,
+                "Tossing a pancake sky-high, sprinkling salt with flair, and a proud chef's kiss!"),
+        ZOMBIE_SHUFFLE("Spooky Zombie Shuffle", "ACT_ZOMBIE", 3, 6, SoundCue.NONE,
+                "Lurching around like a goofy zombie... BOO! Haha, gotcha!"),
+        PHOTOGRAPHER_SNAP("Street Photographer", "ACT_PHOTO", 7, 9, SoundCue.NONE,
+                "Hold that pose! Framing my imaginary camera, taking the artsy angle — click, click!"),
+        SWIMMER_RACE("Gold-Medal Swimmer", "ACT_SWIM", 6, 8, SoundCue.NONE,
+                "Adjusting my goggles — freestyle sprint, breaststroke sweep, and gold-medal wave!"),
+        SPACEWALK_FLOAT("Zero-G Spacewalk", "ACT_SPACE", 4, 7, SoundCue.NONE,
+                "Drifting weightlessly in orbit — tapping my visor, reaching for stars, waving at Earth!"),
+        STATUE_FREEZE("Museum Statue Freeze", "ACT_STATUE", 5, 8, SoundCue.NONE,
+                "Freeze-dance! Switching rapidly through The Thinker, Airplane, Liberty, Disco, and Crane!");
 
         public final String displayName;
         public final String phaseCode;
@@ -110,8 +164,8 @@ public final class AutonomousLifeRepertoire {
 
         /**
          * True ONLY for genuinely musical/rhythm Autonomous Life performances (guitar, drums,
-         * funk groove, electro pop-lock, orchestra, ballet) that should drive rainbow
-         * music-synced head lights. Non-musical SFX &amp; silent acts return false.
+         * funk groove, electro pop-lock, orchestra, ballet, DJ, piano, violin, salsa fiesta) that
+         * should drive rainbow music-synced head lights. Non-musical SFX &amp; silent acts return false.
          */
         public boolean isMusicalRainbowAct() {
             return this == AIR_GUITAR_RIFF
@@ -119,12 +173,16 @@ public final class AutonomousLifeRepertoire {
                     || this == HAPPY_GROOVE
                     || this == ROBOT_POP_LOCK
                     || this == CONDUCT_SYMPHONY
-                    || this == BALLET_GRACE;
+                    || this == BALLET_GRACE
+                    || this == DJ_SCRATCH_DROP
+                    || this == PIANO_VIRTUOSO
+                    || this == VIOLIN_SOLO
+                    || this == MARACAS_FIESTA;
         }
     }
 
     /**
-     * Non-repeating shuffled deck over all 20 {@link LivelyAct} values so the robot never gets
+     * Non-repeating shuffled deck over all 40 {@link LivelyAct} values so the robot never gets
      * repetitive and cycles through every single behavior before repeating any act.
      */
     public static final class ShuffleBag {
@@ -166,44 +224,44 @@ public final class AutonomousLifeRepertoire {
     }
 
     // ---- 3D-URDF-Verified Leg Templates (indices 6..10 = Right leg, 11..15 = Left leg) ----
-    private static final int[] LEG_BOOT_R    = {120, 63, 145, 135, 120};
-    private static final int[] LEG_BOOT_L    = {120, 177, 95, 105, 120};
+    static final int[] LEG_BOOT_R    = {120, 63, 145, 135, 120};
+    static final int[] LEG_BOOT_L    = {120, 177, 95, 105, 120};
 
-    private static final int[] LEG_READY_R   = {119, 52, 102, 164, 119}; // athletic knee bounce
-    private static final int[] LEG_READY_L   = {121, 188, 138, 76, 119};
+    static final int[] LEG_READY_R   = {119, 52, 102, 164, 119}; // athletic knee bounce
+    static final int[] LEG_READY_L   = {121, 188, 138, 76, 119};
 
-    private static final int[] LEG_STRETCH_R = {119, 85, 135, 159, 119}; // proud tall chest
-    private static final int[] LEG_STRETCH_L = {121, 155, 105, 81, 119};
+    static final int[] LEG_STRETCH_R = {119, 85, 135, 159, 119}; // proud tall chest
+    static final int[] LEG_STRETCH_L = {121, 155, 105, 81, 119};
 
-    private static final int[] LEG_POISE_R   = {119, 77, 128, 160, 119}; // relaxed athletic stance
-    private static final int[] LEG_POISE_L   = {121, 162, 109, 82, 119};
+    static final int[] LEG_POISE_R   = {119, 77, 128, 160, 119}; // relaxed athletic stance
+    static final int[] LEG_POISE_L   = {121, 162, 109, 82, 119};
 
-    private static final int[] LEG_BOW_PRE_R = {119, 37, 103, 154, 119}; // gentle forward lean
-    private static final int[] LEG_BOW_PRE_L = {121, 203, 137, 86, 119};
+    static final int[] LEG_BOW_PRE_R = {119, 37, 103, 154, 119}; // gentle forward lean
+    static final int[] LEG_BOW_PRE_L = {121, 203, 137, 86, 119};
 
-    private static final int[] LEG_BOW_LOW_R = {119, 34, 110, 148, 119}; // grand theatrical bow
-    private static final int[] LEG_BOW_LOW_L = {121, 206, 130, 92, 119};
+    static final int[] LEG_BOW_LOW_R = {119, 34, 110, 148, 119}; // grand theatrical bow
+    static final int[] LEG_BOW_LOW_L = {121, 206, 130, 92, 119};
 
     private static final int[] ARM_HOME_R    = {120, 205, 120};
     private static final int[] ARM_HOME_L    = {120, 35, 120};
 
-    private static int[] rollLeg(int[] base, int rollOff) {
+    static int[] rollLeg(int[] base, int rollOff) {
         return new int[]{base[0] + rollOff, base[1], base[2], base[3], base[4] + rollOff};
     }
 
-    private static int[] pose(int[] armR, int[] armL, int[] legR, int[] legL,
+    static int[] pose(int[] armR, int[] armL, int[] legR, int[] legL,
             int wR, int wL, int pan, int tilt) {
         return AutonomousLifeChoreographer.composePose(armR, armL, legR, legL, wR, wL, pan, tilt);
     }
 
-    private static Stage homeStage(int moveMs, int pauseMs, String label) {
+    static Stage homeStage(int moveMs, int pauseMs, String label) {
         return new Stage(pose(ARM_HOME_R, ARM_HOME_L, LEG_BOOT_R, LEG_BOOT_L, 120, 120, 120, 120),
                 moveMs, pauseMs, label);
     }
 
     private static final int TARGET_ACT_DURATION_MS = 15_000;
 
-    private static Stage[] toArray(List<Stage> list) {
+    static Stage[] toArray(List<Stage> list) {
         int raw = 0;
         for (Stage st : list) raw += st.pauseMs;
         if (raw <= 0 || (raw >= 14_700 && raw <= 15_400)) {
@@ -231,7 +289,7 @@ public final class AutonomousLifeRepertoire {
         return sum;
     }
 
-    /** Builds the timed, 3D-URDF-balanced ~15-second {@link Stage} sequence for any of the 20 acts. */
+    /** Builds the timed, 3D-URDF-balanced ~15-second {@link Stage} sequence for any of the 40 acts. */
     public static Stage[] buildStages(LivelyAct act) {
         if (act == null) act = LivelyAct.HAPPY_GROOVE;
         switch (act) {
@@ -255,11 +313,31 @@ public final class AutonomousLifeRepertoire {
             case CURIOUS_EAVESDROP:   return buildCuriousEavesdrop();
             case AIR_GUITAR_RIFF:     return buildAirGuitarRiff();
             case ROYAL_SALUTE:        return buildRoyalSalute();
+            case DJ_SCRATCH_DROP:     return AutonomousLifeRepertoireExtra.buildDjScratchDrop();
+            case PIANO_VIRTUOSO:      return AutonomousLifeRepertoireExtra.buildPianoVirtuoso();
+            case VIOLIN_SOLO:         return AutonomousLifeRepertoireExtra.buildViolinSolo();
+            case MARACAS_FIESTA:      return AutonomousLifeRepertoireExtra.buildMaracasFiesta();
+            case BASEBALL_HOMERUN:    return AutonomousLifeRepertoireExtra.buildBaseballHomerun();
+            case FENCING_DUEL:        return AutonomousLifeRepertoireExtra.buildFencingDuel();
+            case MAGICIAN_TRICK:      return AutonomousLifeRepertoireExtra.buildMagicianTrick();
+            case COWBOY_QUICKDRAW:    return AutonomousLifeRepertoireExtra.buildCowboyQuickdraw();
+            case TENNIS_RALLY:        return AutonomousLifeRepertoireExtra.buildTennisRally();
+            case GOALIE_SAVES:        return AutonomousLifeRepertoireExtra.buildGoalieSaves();
+            case NINJA_STEALTH:       return AutonomousLifeRepertoireExtra.buildNinjaStealth();
+            case T_REX_ROAR:          return AutonomousLifeRepertoireExtra.buildTRexRoar();
+            case WEIGHTLIFT_PR:       return AutonomousLifeRepertoireExtra.buildWeightliftPr();
+            case JUGGLING_SHOW:       return AutonomousLifeRepertoireExtra.buildJugglingShow();
+            case CHEF_FLIP_SHOW:      return AutonomousLifeRepertoireExtra.buildChefFlipShow();
+            case ZOMBIE_SHUFFLE:      return AutonomousLifeRepertoireExtra.buildZombieShuffle();
+            case PHOTOGRAPHER_SNAP:   return AutonomousLifeRepertoireExtra.buildPhotographerSnap();
+            case SWIMMER_RACE:        return AutonomousLifeRepertoireExtra.buildSwimmerRace();
+            case SPACEWALK_FLOAT:     return AutonomousLifeRepertoireExtra.buildSpacewalkFloat();
+            case STATUE_FREEZE:       return AutonomousLifeRepertoireExtra.buildStatueFreeze();
             default:                  return buildHappyGroove();
         }
     }
 
-    /** Returns all 20 acts in declaration order. */
+    /** Returns all 40 acts in declaration order. */
     public static LivelyAct[] allActs() {
         return Arrays.copyOf(LivelyAct.values(), LivelyAct.values().length);
     }

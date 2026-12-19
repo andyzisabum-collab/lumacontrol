@@ -5,55 +5,86 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>Luma Control 3.1</title>
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3CradialGradient id='g' cx='34%25' cy='30%25' r='70%25'%3E%3Cstop offset='0%25' stop-color='%23ffffff'/%3E%3Cstop offset='42%25' stop-color='%23bfdbfe'/%3E%3Cstop offset='85%25' stop-color='%236366f1'/%3E%3Cstop offset='100%25' stop-color='%231e1b4b'/%3E%3C/radialGradient%3E%3C/defs%3E%3Ccircle cx='32' cy='32' r='26' fill='url(%23g)'/%3E%3Ccircle cx='32' cy='32' r='30' fill='none' stroke='%23bfdbfe' stroke-opacity='0.35' stroke-width='1.5'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="style.css?v=20261218e">
+<link rel="stylesheet" href="style.css?v=20261218g">
 <script>(function(){try{if(localStorage.getItem("ui_theme")==="light"){document.documentElement.setAttribute("data-theme","light");}}catch(e){}})();</script>
 </head>
 <body class="has-log-dock">
 
 <div id="errorBanner" class="error-banner"></div>
 
-<header class="luma-mobile-header">
-  <div class="luma-brand-lockup" onclick="switchTab('tab-autonomy')" role="button" tabindex="0" aria-label="Luma Control Home">
-    <span class="luma-emblem" aria-hidden="true">
-      <svg viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg">
-        <defs>
-          <radialGradient id="lumaOrbM" cx="35%" cy="30%" r="68%">
-            <stop offset="0%" stop-color="#ffffff"/>
-            <stop offset="45%" stop-color="#cfe3ff"/>
-            <stop offset="86%" stop-color="#7c98f8"/>
-            <stop offset="100%" stop-color="#3b4b8c"/>
-          </radialGradient>
-        </defs>
-        <circle cx="20" cy="20" r="18.2" stroke="rgba(191,219,254,0.34)" stroke-width="1"/>
-        <circle cx="20" cy="20" r="12.6" fill="url(#lumaOrbM)"/>
-        <path d="M16.2 12.2C16.6 14.3 17.7 15.4 19.8 15.8C17.7 16.2 16.6 17.3 16.2 19.4C15.8 17.3 14.7 16.2 12.6 15.8C14.7 15.4 15.8 14.3 16.2 12.2Z" fill="#ffffff" fill-opacity="0.92"/>
-      </svg>
-    </span>
-    <span class="luma-wordmark-stack">
-      <span class="luma-wordmark-wrap">
-        <svg class="luma-wordmark-svg" viewBox="0 0 186 36" fill="none" xmlns="http://www.w3.org/2000/svg" aria-label="LUMA">
+<div class="luma-top-shell">
+  <header class="luma-mobile-header">
+    <div class="luma-brand-lockup" onclick="switchTab('tab-autonomy')" role="button" tabindex="0" aria-label="Luma Control Home">
+      <span class="luma-emblem" aria-hidden="true">
+        <svg viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg">
           <defs>
-            <linearGradient id="lumaWordM" x1="0" y1="0" x2="186" y2="36" gradientUnits="userSpaceOnUse">
+            <radialGradient id="lumaOrbM" cx="35%" cy="30%" r="68%">
               <stop offset="0%" stop-color="#ffffff"/>
-              <stop offset="55%" stop-color="#eef4ff"/>
-              <stop offset="100%" stop-color="#bdd9fe"/>
-            </linearGradient>
+              <stop offset="45%" stop-color="#cfe3ff"/>
+              <stop offset="86%" stop-color="#7c98f8"/>
+              <stop offset="100%" stop-color="#3b4b8c"/>
+            </radialGradient>
           </defs>
-          <path d="M5 5.5V30.5H27.5" stroke="url(#lumaWordM)" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
-          <path d="M47 5.5V19.5C47 27 52.8 31 61.5 31C70.2 31 76 27 76 19.5V5.5" stroke="url(#lumaWordM)" stroke-width="3.2" stroke-linecap="round"/>
-          <path d="M98 30.5V6L115.5 24L133 6V30.5" stroke="url(#lumaWordM)" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
-          <path d="M153 30.5L167 5.8L181 30.5" stroke="url(#lumaWordM)" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
-          <circle cx="167" cy="23.2" r="2.5" fill="#93c5fd"/>
+          <circle cx="20" cy="20" r="18.2" stroke="rgba(191,219,254,0.34)" stroke-width="1"/>
+          <circle cx="20" cy="20" r="12.6" fill="url(#lumaOrbM)"/>
+          <path d="M16.2 12.2C16.6 14.3 17.7 15.4 19.8 15.8C17.7 16.2 16.6 17.3 16.2 19.4C15.8 17.3 14.7 16.2 12.6 15.8C14.7 15.4 15.8 14.3 16.2 12.2Z" fill="#ffffff" fill-opacity="0.92"/>
         </svg>
       </span>
-      <span class="luma-control-sub">control <span class="luma-version-pill">3.1</span></span>
-    </span>
-  </div>
-  <span class="lang-toggle">
-    <button type="button" data-ui-lang-btn="zh" onclick="setUiLanguage('zh')">中文</button>
-    <button type="button" data-ui-lang-btn="en" onclick="setUiLanguage('en')">English</button>
-  </span>
-</header>
+      <span class="luma-wordmark-stack">
+        <span class="luma-wordmark-wrap">
+          <svg class="luma-wordmark-svg" viewBox="0 0 186 36" fill="none" xmlns="http://www.w3.org/2000/svg" aria-label="LUMA">
+            <defs>
+              <linearGradient id="lumaWordM" x1="0" y1="0" x2="186" y2="36" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#ffffff"/>
+                <stop offset="55%" stop-color="#eef4ff"/>
+                <stop offset="100%" stop-color="#bdd9fe"/>
+              </linearGradient>
+            </defs>
+            <path d="M5 5.5V30.5H27.5" stroke="url(#lumaWordM)" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+            <path d="M47 5.5V19.5C47 27 52.8 31 61.5 31C70.2 31 76 27 76 19.5V5.5" stroke="url(#lumaWordM)" stroke-width="3.2" stroke-linecap="round"/>
+            <path d="M98 30.5V6L115.5 24L133 6V30.5" stroke="url(#lumaWordM)" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+            <path d="M153 30.5L167 5.8L181 30.5" stroke="url(#lumaWordM)" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+            <circle cx="167" cy="23.2" r="2.5" fill="#93c5fd"/>
+          </svg>
+        </span>
+        <span class="luma-control-sub">control <span class="luma-version-pill">3.1</span></span>
+      </span>
+    </div>
+  </header>
+
+  <details id="topPrefsMenu" class="top-prefs-dropdown">
+    <summary class="top-prefs-trigger" aria-label="Language and system color">
+      <span id="topPrefsThemeDot" class="top-prefs-dot" aria-hidden="true"></span>
+      <span id="topPrefsLangTag" class="top-prefs-tag">EN</span>
+      <span class="top-prefs-chev" aria-hidden="true">▾</span>
+    </summary>
+    <div class="top-prefs-panel" role="menu">
+      <label class="top-prefs-row" for="uiLangToggle">
+        <span class="top-prefs-label" data-i18n="lang_switch_label">語言</span>
+        <span class="top-prefs-switch-wrap">
+          <span class="top-prefs-opt">中文</span>
+          <span class="toggle-switch">
+            <input type="checkbox" id="uiLangToggle" onchange="setUiLanguage(this.checked ? 'en' : 'zh')">
+            <span class="toggle-track"></span>
+          </span>
+          <span class="top-prefs-opt">EN</span>
+        </span>
+      </label>
+      <div class="top-prefs-divider" aria-hidden="true"></div>
+      <label class="top-prefs-row" for="uiThemeToggle">
+        <span class="top-prefs-label" data-i18n="theme_switch_label">外觀</span>
+        <span class="top-prefs-switch-wrap">
+          <span class="top-prefs-opt" data-i18n="theme_dark">深色</span>
+          <span class="toggle-switch">
+            <input type="checkbox" id="uiThemeToggle" onchange="setUiTheme(this.checked ? 'light' : 'dark')">
+            <span class="toggle-track"></span>
+          </span>
+          <span class="top-prefs-opt" data-i18n="theme_light">淺色</span>
+        </span>
+      </label>
+    </div>
+  </details>
+</div>
 
 <nav class="tab-bar" id="navAlpha2" data-backend-nav="alpha2">
   <div class="side-brand" aria-hidden="false">
@@ -130,10 +161,6 @@
           <p id="autonomyPhaseBadge" class="cockpit-sub" data-i18n="autonomy_hero_sub">隨時準備好陪伴你</p>
         </div>
       </div>
-      <span class="lang-toggle">
-        <button type="button" data-ui-lang-btn="zh" onclick="setUiLanguage('zh')">中文</button>
-        <button type="button" data-ui-lang-btn="en" onclick="setUiLanguage('en')">English</button>
-      </span>
     </div>
     <div class="cockpit-telemetry-pills">
       <span id="autonomyMoodBadge" class="telemetry-pill pill-cyan">好奇中</span>
@@ -471,224 +498,244 @@
   </section>
 </div>
 
-<!-- ============ 分頁：遊戲 (Games: Soccer, Boxing, Chess) ============ -->
+<!-- ============ 分頁：遊戲 (Games: Soccer, Chess, Boxing) ============ -->
 <div id="tab-games" class="tab-page">
   <div class="games-stack">
-    <!-- 1. Autonomous Soccer (Playable Now) -->
-    <section id="soccerGameCard" class="card games-soccer-card">
-      <div class="games-soccer-head">
-        <div class="games-title-group">
-          <div class="games-eyebrow">⚽ <span data-i18n="games_soccer_title">自主足球</span></div>
-          <p class="games-sub" data-i18n="games_soccer_sub">機械人全程低頭尋找指定顏色的球，看見即停止轉向並追上前用左右腳射門，持續進行直到你按停止。</p>
+    <!-- 1. Autonomous Soccer Dropdown (Playable Now) -->
+    <details id="soccerGameCard" class="card games-soccer-card game-dropdown-card">
+      <summary class="game-dropdown-summary">
+        <div class="game-dropdown-title-wrap">
+          <div class="games-coming-icon game-dropdown-icon" aria-hidden="true">⚽</div>
+          <div class="game-dropdown-text">
+            <h2 data-i18n="games_soccer_title">自主足球</h2>
+            <p class="game-dropdown-sub" data-i18n="games_soccer_sub">機械人全程低頭尋找指定顏色的球，看見即停止轉向並追上前用左右腳射門，持續進行直到你按停止。</p>
+          </div>
         </div>
-        <div class="games-header-right">
+        <div class="game-dropdown-meta">
           <span id="soccerPhaseBadge" class="games-phase-badge" data-phase="idle" data-i18n="games_phase_idle">待命</span>
+          <span class="game-dropdown-chevron" aria-hidden="true">▾</span>
+        </div>
+      </summary>
+
+      <div class="game-dropdown-body">
+        <div class="games-soccer-head game-dropdown-toolbar">
           <div class="games-play-controls">
             <button type="button" id="soccerPlayBtn" class="games-btn games-btn-play" onclick="gamesSoccerPlay()" data-i18n="games_play_btn">▶ 開始</button>
             <button type="button" id="soccerStopBtn" class="games-btn games-btn-stop" onclick="gamesSoccerStop()" disabled data-i18n="games_stop_btn">■ 停止</button>
           </div>
         </div>
-      </div>
 
-      <div class="games-soccer-layout">
-        <!-- Live Robot Feed + Ball Lock Canvas Overlay -->
-        <div class="games-feed-col">
-          <div class="games-section-label" data-i18n="games_live_feed_title">機械人即時視野</div>
-          <div id="soccerFeedShell" class="games-feed-shell">
-            <img id="soccerLiveFeed" alt="Your robot's live soccer view" style="display:none">
-            <canvas id="soccerOverlayCanvas" class="games-overlay-canvas"></canvas>
-            <div id="soccerFeedEmpty" class="games-feed-empty" data-i18n="games_feed_connecting">正在連接機械人相機…</div>
-          </div>
-          <div id="soccerLiveEvent" class="games-live-event"></div>
-          <div class="games-telemetry-grid">
-            <div class="games-stat-tile">
-              <span class="games-stat-label" data-i18n="games_stat_phase">狀態</span>
-              <strong id="soccerStatPhase" class="games-stat-val">—</strong>
+        <div class="games-soccer-layout">
+          <!-- Live Robot Feed + Ball Lock Canvas Overlay -->
+          <div class="games-feed-col">
+            <div class="games-section-label" data-i18n="games_live_feed_title">機械人即時視野</div>
+            <div id="soccerFeedShell" class="games-feed-shell">
+              <img id="soccerLiveFeed" alt="Your robot's live soccer view" style="display:none">
+              <canvas id="soccerOverlayCanvas" class="games-overlay-canvas"></canvas>
+              <div id="soccerFeedEmpty" class="games-feed-empty" data-i18n="games_feed_connecting">正在連接機械人相機…</div>
             </div>
-            <div class="games-stat-tile">
-              <span class="games-stat-label" data-i18n="games_stat_ball">球體鎖定</span>
-              <strong id="soccerStatBall" class="games-stat-val">—</strong>
-            </div>
-            <div class="games-stat-tile">
-              <span class="games-stat-label" data-i18n="games_stat_kicks">已踢球次數</span>
-              <strong id="soccerStatKicks" class="games-stat-val">0</strong>
-            </div>
-            <div class="games-stat-tile">
-              <span class="games-stat-label" data-i18n="games_stat_leg">上次起腳</span>
-              <strong id="soccerStatLeg" class="games-stat-val">—</strong>
-            </div>
-          </div>
-        </div>
-
-        <!-- Ball Color Picker & Independent Soccer Walk Mode -->
-        <div class="games-controls-col">
-          <div class="games-control-panel">
-            <div class="games-section-label" data-i18n="games_color_label">選擇球的顏色</div>
-            <div class="games-color-grid" role="group" aria-label="Ball color">
-              <button type="button" class="games-color-chip is-selected" data-soccer-color="red" onclick="gamesSoccerSelectColor('red')" aria-pressed="true">
-                <span class="games-color-dot" style="background:#EF4444"></span>
-                <span data-i18n="games_color_red">紅色</span>
-              </button>
-              <button type="button" class="games-color-chip" data-soccer-color="yellow" onclick="gamesSoccerSelectColor('yellow')" aria-pressed="false">
-                <span class="games-color-dot" style="background:#FACC15"></span>
-                <span data-i18n="games_color_yellow">黃色</span>
-              </button>
-              <button type="button" class="games-color-chip" data-soccer-color="blue" onclick="gamesSoccerSelectColor('blue')" aria-pressed="false">
-                <span class="games-color-dot" style="background:#3B82F6"></span>
-                <span data-i18n="games_color_blue">藍色</span>
-              </button>
-              <button type="button" class="games-color-chip" data-soccer-color="green" onclick="gamesSoccerSelectColor('green')" aria-pressed="false">
-                <span class="games-color-dot" style="background:#22C55E"></span>
-                <span data-i18n="games_color_green">綠色</span>
-              </button>
-              <button type="button" class="games-color-chip" data-soccer-color="pink" onclick="gamesSoccerSelectColor('pink')" aria-pressed="false">
-                <span class="games-color-dot" style="background:#EC4899"></span>
-                <span data-i18n="games_color_pink">粉紅</span>
-              </button>
-              <button type="button" class="games-color-chip" data-soccer-color="orange" onclick="gamesSoccerSelectColor('orange')" aria-pressed="false">
-                <span class="games-color-dot" style="background:#F97316"></span>
-                <span data-i18n="games_color_orange">橙色</span>
-              </button>
-              <button type="button" class="games-color-chip" data-soccer-color="black" onclick="gamesSoccerSelectColor('black')" aria-pressed="false">
-                <span class="games-color-dot games-color-dot-black" style="background:#18181B"></span>
-                <span data-i18n="games_color_black">黑色</span>
-              </button>
-            </div>
-          </div>
-
-          <div class="games-control-panel">
-            <div class="games-walk-head">
-              <div class="games-section-label" data-i18n="games_walk_mode_title">足球專用步行模式</div>
-              <span id="soccerWalkModeReadout" class="autonomy-subtle-meta">Fast · Static</span>
-            </div>
-            <div class="autonomy-sensor-pills" role="group" aria-label="Soccer walk mode">
-              <button type="button" class="autonomy-sensor-pill is-disabled" data-soccer-walk-mode="slow" disabled aria-disabled="true" title="Under construction"><span data-i18n="autonomy_wm_slow">安全步行（加速度計）</span> <span class="pill-construction-tag" data-i18n="walk_safe_under_construction">施工中</span></button>
-              <button type="button" class="autonomy-sensor-pill is-active" data-soccer-walk-mode="fast" onclick="gamesSoccerSetWalkMode('fast')" data-i18n="autonomy_wm_fast">快速（靜態循環）</button>
-              <button type="button" class="autonomy-sensor-pill" data-soccer-walk-mode="cycle" onclick="gamesSoccerSetWalkMode('cycle')" data-i18n="autonomy_wm_cycle">自動切換</button>
-            </div>
-            <p class="games-scope-note" data-i18n="games_walk_mode_note">只影響足球模式，不會更改主頁或自主生命的全域步行設定（兩者皆預設為快速靜態循環）。</p>
-          </div>
-        </div>
-      </div>
-
-      <!-- Multiplayer Soccer Coming Soon Banner -->
-      <div class="games-pvp-banner">
-        <div class="games-coming-icon" aria-hidden="true">🤝</div>
-        <div class="games-coming-copy">
-          <div class="games-coming-title-row">
-            <h3 data-i18n="games_soccer_pvp_t">雙機對戰足球（Luma Control 聯機）</h3>
-            <span class="games-soon-pill" data-i18n="games_coming_soon_tag">即將推出</span>
-          </div>
-          <p data-i18n="games_soccer_pvp_d">與另一台運行 Luma Control 的機械人進行雙機自主足球對戰，支援即時同步與比分追蹤。</p>
-        </div>
-      </div>
-    </section>
-
-    <!-- 2. Boxing — Coming Soon (underneath Soccer) -->
-    <section class="card games-coming-card accent-boxing">
-      <div class="games-coming-icon" aria-hidden="true">🥊</div>
-      <div class="games-coming-copy">
-        <div class="games-coming-title-row">
-          <h2 data-i18n="games_boxing_title">機械人拳擊</h2>
-          <span class="games-soon-pill" data-i18n="games_coming_soon_tag">即將推出</span>
-        </div>
-        <p data-i18n="games_boxing_desc">自主閃避與出拳格鬥，並支援與另一台運行 Luma Control 的機械人即時對戰。</p>
-      </div>
-    </section>
-
-    <!-- 3. Virtual Chess Arena (underneath Boxing) -->
-    <section id="chessArenaCard" class="card chess-arena-card">
-      <div class="chess-head">
-        <div class="chess-title-wrap">
-          <div class="games-coming-icon chess-icon-badge" aria-hidden="true">♞</div>
-          <div>
-            <h2 data-i18n="games_chess_title">西洋棋對弈</h2>
-            <p class="chess-sub" data-i18n="games_chess_desc">螢幕虛擬棋盤，機械人會以無聲肢體動作與黃色呼吸頭燈回應每一步。</p>
-          </div>
-        </div>
-        <div class="chess-head-badges">
-          <span id="chessLedBadge" class="telemetry-pill pill-amber chess-led-badge" data-i18n="chess_led_on">黃燈呼吸 · 思考中</span>
-          <span id="chessTurnBadge" class="telemetry-pill pill-cyan">White</span>
-        </div>
-      </div>
-
-      <div class="chess-layout">
-        <div class="chess-board-col">
-          <div class="chess-player-bar">
-            <span class="chess-seat-label" data-i18n="chess_seat_robot">🤖 機械人</span>
-            <div id="chessCapturesTop" class="chess-captures"></div>
-          </div>
-          <div class="chess-board-frame">
-            <div id="chessBoard" class="chess-board" role="grid" aria-label="Chess board"></div>
-            <div id="chessPromoModal" class="chess-promo-modal" hidden>
-              <div class="chess-promo-card">
-                <div class="chess-promo-title" data-i18n="chess_promo_title">升變兵種</div>
-                <div id="chessPromoChoices" class="chess-promo-choices"></div>
+            <div id="soccerLiveEvent" class="games-live-event"></div>
+            <div class="games-telemetry-grid">
+              <div class="games-stat-tile">
+                <span class="games-stat-label" data-i18n="games_stat_phase">狀態</span>
+                <strong id="soccerStatPhase" class="games-stat-val">—</strong>
+              </div>
+              <div class="games-stat-tile">
+                <span class="games-stat-label" data-i18n="games_stat_ball">球體鎖定</span>
+                <strong id="soccerStatBall" class="games-stat-val">—</strong>
+              </div>
+              <div class="games-stat-tile">
+                <span class="games-stat-label" data-i18n="games_stat_kicks">已踢球次數</span>
+                <strong id="soccerStatKicks" class="games-stat-val">0</strong>
+              </div>
+              <div class="games-stat-tile">
+                <span class="games-stat-label" data-i18n="games_stat_leg">上次起腳</span>
+                <strong id="soccerStatLeg" class="games-stat-val">—</strong>
               </div>
             </div>
           </div>
-          <div class="chess-player-bar">
-            <span class="chess-seat-label" data-i18n="chess_seat_you">👤 你</span>
-            <div id="chessCapturesBottom" class="chess-captures"></div>
+
+          <!-- Ball Color Picker & Independent Soccer Walk Mode -->
+          <div class="games-controls-col">
+            <div class="games-control-panel">
+              <div class="games-section-label" data-i18n="games_color_label">選擇球的顏色</div>
+              <div class="games-color-grid" role="group" aria-label="Ball color">
+                <button type="button" class="games-color-chip is-selected" data-soccer-color="red" onclick="gamesSoccerSelectColor('red')" aria-pressed="true">
+                  <span class="games-color-dot" style="background:#EF4444"></span>
+                  <span data-i18n="games_color_red">紅色</span>
+                </button>
+                <button type="button" class="games-color-chip" data-soccer-color="yellow" onclick="gamesSoccerSelectColor('yellow')" aria-pressed="false">
+                  <span class="games-color-dot" style="background:#FACC15"></span>
+                  <span data-i18n="games_color_yellow">黃色</span>
+                </button>
+                <button type="button" class="games-color-chip" data-soccer-color="blue" onclick="gamesSoccerSelectColor('blue')" aria-pressed="false">
+                  <span class="games-color-dot" style="background:#3B82F6"></span>
+                  <span data-i18n="games_color_blue">藍色</span>
+                </button>
+                <button type="button" class="games-color-chip" data-soccer-color="green" onclick="gamesSoccerSelectColor('green')" aria-pressed="false">
+                  <span class="games-color-dot" style="background:#22C55E"></span>
+                  <span data-i18n="games_color_green">綠色</span>
+                </button>
+                <button type="button" class="games-color-chip" data-soccer-color="pink" onclick="gamesSoccerSelectColor('pink')" aria-pressed="false">
+                  <span class="games-color-dot" style="background:#EC4899"></span>
+                  <span data-i18n="games_color_pink">粉紅</span>
+                </button>
+                <button type="button" class="games-color-chip" data-soccer-color="orange" onclick="gamesSoccerSelectColor('orange')" aria-pressed="false">
+                  <span class="games-color-dot" style="background:#F97316"></span>
+                  <span data-i18n="games_color_orange">橙色</span>
+                </button>
+                <button type="button" class="games-color-chip" data-soccer-color="black" onclick="gamesSoccerSelectColor('black')" aria-pressed="false">
+                  <span class="games-color-dot games-color-dot-black" style="background:#18181B"></span>
+                  <span data-i18n="games_color_black">黑色</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="games-control-panel">
+              <div class="games-walk-head">
+                <div class="games-section-label" data-i18n="games_walk_mode_title">足球專用步行模式</div>
+                <span id="soccerWalkModeReadout" class="autonomy-subtle-meta">Fast · Static</span>
+              </div>
+              <div class="autonomy-sensor-pills" role="group" aria-label="Soccer walk mode">
+                <button type="button" class="autonomy-sensor-pill is-disabled" data-soccer-walk-mode="slow" disabled aria-disabled="true" title="Under construction"><span data-i18n="autonomy_wm_slow">安全步行（加速度計）</span> <span class="pill-construction-tag" data-i18n="walk_safe_under_construction">施工中</span></button>
+                <button type="button" class="autonomy-sensor-pill is-active" data-soccer-walk-mode="fast" onclick="gamesSoccerSetWalkMode('fast')" data-i18n="autonomy_wm_fast">快速（靜態循環）</button>
+                <button type="button" class="autonomy-sensor-pill" data-soccer-walk-mode="cycle" onclick="gamesSoccerSetWalkMode('cycle')" data-i18n="autonomy_wm_cycle">自動切換</button>
+              </div>
+              <p class="games-scope-note" data-i18n="games_walk_mode_note">只影響足球模式，不會更改主頁或自主生命的全域步行設定（兩者皆預設為快速靜態循環）。</p>
+            </div>
           </div>
         </div>
 
-        <div class="chess-side-col">
-          <div class="chess-status-box">
-            <div id="chessStatusText" class="chess-status-main" data-i18n="chess_status_your_turn">輪到你下棋</div>
-            <div id="chessRobotReaction" class="chess-reaction-line" data-i18n="chess_react_ready">機械人已就緒，全程靜音肢體回應。</div>
-            <div id="chessStatsLine" class="chess-stats-line">W 0 · D 0 · L 0</div>
-          </div>
-
-          <div class="chess-control-block">
-            <div class="games-section-label" data-i18n="chess_side_label">選擇執子</div>
-            <div class="autonomy-sensor-pills" role="group" aria-label="Choose color">
-              <button type="button" class="autonomy-sensor-pill is-active" data-chess-side="w" onclick="chessSelectSide('w')" data-i18n="chess_side_white">白子</button>
-              <button type="button" class="autonomy-sensor-pill" data-chess-side="b" onclick="chessSelectSide('b')" data-i18n="chess_side_black">黑子</button>
-              <button type="button" class="autonomy-sensor-pill" data-chess-side="r" onclick="chessSelectSide('r')" data-i18n="chess_side_random">隨機</button>
+        <!-- Multiplayer Soccer Coming Soon Banner -->
+        <div class="games-pvp-banner">
+          <div class="games-coming-icon" aria-hidden="true">🤝</div>
+          <div class="games-coming-copy">
+            <div class="games-coming-title-row">
+              <h3 data-i18n="games_soccer_pvp_t">雙機對戰足球（Luma Control 聯機）</h3>
+              <span class="games-soon-pill" data-i18n="games_coming_soon_tag">即將推出</span>
             </div>
-          </div>
-
-          <div class="chess-control-block">
-            <div class="games-section-label" data-i18n="chess_diff_label">難度</div>
-            <div class="autonomy-sensor-pills" role="group" aria-label="Difficulty">
-              <button type="button" class="autonomy-sensor-pill" data-chess-diff="casual" onclick="chessSelectDifficulty('casual')" data-i18n="chess_diff_casual">休閒</button>
-              <button type="button" class="autonomy-sensor-pill is-active" data-chess-diff="club" onclick="chessSelectDifficulty('club')" data-i18n="chess_diff_club">進階</button>
-              <button type="button" class="autonomy-sensor-pill" data-chess-diff="master" onclick="chessSelectDifficulty('master')" data-i18n="chess_diff_master">大師</button>
-            </div>
-          </div>
-
-          <div class="chess-toggles">
-            <label class="inline-soft-toggle" for="chessGesturesToggle">
-              <span data-i18n="chess_toggle_gestures">無聲肢體回應</span>
-              <span class="cyber-switch">
-                <input id="chessGesturesToggle" type="checkbox" checked onchange="chessToggleGestures(this.checked)">
-                <span class="cyber-switch-track"></span>
-              </span>
-            </label>
-            <label class="inline-soft-toggle" for="chessLedToggle">
-              <span data-i18n="chess_toggle_led">黃色呼吸頭燈</span>
-              <span class="cyber-switch">
-                <input id="chessLedToggle" type="checkbox" checked onchange="chessToggleLed(this.checked)">
-                <span class="cyber-switch-track"></span>
-              </span>
-            </label>
-          </div>
-
-          <div class="chess-action-row">
-            <button type="button" onclick="chessNewGame()" data-i18n="chess_new_btn">新對局</button>
-            <button type="button" id="chessUndoBtn" class="secondary" onclick="chessUndoMove()" data-i18n="chess_undo_btn">悔棋</button>
-            <button type="button" id="chessResignBtn" class="secondary" onclick="chessResign()" data-i18n="chess_resign_btn">認輸</button>
-            <button type="button" class="secondary" onclick="chessTestCheer()" data-i18n="chess_cheer_btn">測試舉手歡呼</button>
-          </div>
-
-          <div class="chess-log-wrap">
-            <div class="games-section-label" data-i18n="chess_log_label">棋譜紀錄</div>
-            <div id="chessMoveLog" class="chess-move-log"></div>
+            <p data-i18n="games_soccer_pvp_d">與另一台運行 Luma Control 的機械人進行雙機自主足球對戰，支援即時同步與比分追蹤。</p>
           </div>
         </div>
       </div>
-    </section>
+    </details>
+
+    <!-- 2. Virtual Chess Arena Dropdown -->
+    <details id="chessArenaCard" class="card chess-arena-card game-dropdown-card">
+      <summary class="game-dropdown-summary">
+        <div class="game-dropdown-title-wrap">
+          <div class="games-coming-icon chess-icon-badge game-dropdown-icon" aria-hidden="true">♞</div>
+          <div class="game-dropdown-text">
+            <h2 data-i18n="games_chess_title">西洋棋對弈</h2>
+            <p class="game-dropdown-sub" data-i18n="games_chess_desc">螢幕虛擬棋盤，機械人會以無聲肢體動作與黃色呼吸頭燈回應每一步。</p>
+          </div>
+        </div>
+        <div class="game-dropdown-meta">
+          <span id="chessLedBadge" class="telemetry-pill pill-amber chess-led-badge" data-i18n="chess_led_on">黃燈呼吸 · 思考中</span>
+          <span id="chessTurnBadge" class="telemetry-pill pill-cyan">White</span>
+          <span class="game-dropdown-chevron" aria-hidden="true">▾</span>
+        </div>
+      </summary>
+
+      <div class="game-dropdown-body">
+        <div class="chess-layout">
+          <div class="chess-board-col">
+            <div class="chess-player-bar">
+              <span class="chess-seat-label" data-i18n="chess_seat_robot">🤖 機械人</span>
+              <div id="chessCapturesTop" class="chess-captures"></div>
+            </div>
+            <div class="chess-board-frame">
+              <div id="chessBoard" class="chess-board" role="grid" aria-label="Chess board"></div>
+              <div id="chessPromoModal" class="chess-promo-modal" hidden>
+                <div class="chess-promo-card">
+                  <div class="chess-promo-title" data-i18n="chess_promo_title">升變兵種</div>
+                  <div id="chessPromoChoices" class="chess-promo-choices"></div>
+                </div>
+              </div>
+            </div>
+            <div class="chess-player-bar">
+              <span class="chess-seat-label" data-i18n="chess_seat_you">👤 你</span>
+              <div id="chessCapturesBottom" class="chess-captures"></div>
+            </div>
+          </div>
+
+          <div class="chess-side-col">
+            <div class="chess-status-box">
+              <div id="chessStatusText" class="chess-status-main" data-i18n="chess_status_your_turn">輪到你下棋</div>
+              <div id="chessRobotReaction" class="chess-reaction-line" data-i18n="chess_react_ready">機械人已就緒，全程靜音肢體回應。</div>
+              <div id="chessStatsLine" class="chess-stats-line">W 0 · D 0 · L 0</div>
+            </div>
+
+            <div class="chess-control-block">
+              <div class="games-section-label" data-i18n="chess_side_label">選擇執子</div>
+              <div class="autonomy-sensor-pills" role="group" aria-label="Choose color">
+                <button type="button" class="autonomy-sensor-pill is-active" data-chess-side="w" onclick="chessSelectSide('w')" data-i18n="chess_side_white">白子</button>
+                <button type="button" class="autonomy-sensor-pill" data-chess-side="b" onclick="chessSelectSide('b')" data-i18n="chess_side_black">黑子</button>
+                <button type="button" class="autonomy-sensor-pill" data-chess-side="r" onclick="chessSelectSide('r')" data-i18n="chess_side_random">隨機</button>
+              </div>
+            </div>
+
+            <div class="chess-control-block">
+              <div class="games-section-label" data-i18n="chess_diff_label">難度</div>
+              <div class="autonomy-sensor-pills" role="group" aria-label="Difficulty">
+                <button type="button" class="autonomy-sensor-pill" data-chess-diff="casual" onclick="chessSelectDifficulty('casual')" data-i18n="chess_diff_casual">休閒</button>
+                <button type="button" class="autonomy-sensor-pill is-active" data-chess-diff="club" onclick="chessSelectDifficulty('club')" data-i18n="chess_diff_club">進階</button>
+                <button type="button" class="autonomy-sensor-pill" data-chess-diff="master" onclick="chessSelectDifficulty('master')" data-i18n="chess_diff_master">大師</button>
+              </div>
+            </div>
+
+            <div class="chess-toggles">
+              <label class="inline-soft-toggle" for="chessGesturesToggle">
+                <span data-i18n="chess_toggle_gestures">無聲肢體回應</span>
+                <span class="cyber-switch">
+                  <input id="chessGesturesToggle" type="checkbox" checked onchange="chessToggleGestures(this.checked)">
+                  <span class="cyber-switch-track"></span>
+                </span>
+              </label>
+              <label class="inline-soft-toggle" for="chessLedToggle">
+                <span data-i18n="chess_toggle_led">黃色呼吸頭燈</span>
+                <span class="cyber-switch">
+                  <input id="chessLedToggle" type="checkbox" checked onchange="chessToggleLed(this.checked)">
+                  <span class="cyber-switch-track"></span>
+                </span>
+              </label>
+            </div>
+
+            <div class="chess-action-row">
+              <button type="button" onclick="chessNewGame()" data-i18n="chess_new_btn">新對局</button>
+              <button type="button" id="chessUndoBtn" class="secondary" onclick="chessUndoMove()" data-i18n="chess_undo_btn">悔棋</button>
+              <button type="button" id="chessResignBtn" class="secondary" onclick="chessResign()" data-i18n="chess_resign_btn">認輸</button>
+              <button type="button" class="secondary" onclick="chessTestCheer()" data-i18n="chess_cheer_btn">測試舉手歡呼</button>
+            </div>
+
+            <div class="chess-log-wrap">
+              <div class="games-section-label" data-i18n="chess_log_label">棋譜紀錄</div>
+              <div id="chessMoveLog" class="chess-move-log"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </details>
+
+    <!-- 3. Boxing Dropdown — Very Bottom, Greyed Out (Coming Soon) -->
+    <details id="boxingGameCard" class="card games-coming-card accent-boxing game-dropdown-card is-disabled" aria-disabled="true" ontoggle="if(this.open)this.open=false">
+      <summary class="game-dropdown-summary" tabindex="-1" aria-disabled="true" onclick="return false" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();return false;}">
+        <div class="game-dropdown-title-wrap">
+          <div class="games-coming-icon game-dropdown-icon" aria-hidden="true">🥊</div>
+          <div class="game-dropdown-text">
+            <h2 data-i18n="games_boxing_title">機械人拳擊</h2>
+            <p class="game-dropdown-sub" data-i18n="games_boxing_desc">自主閃避與出拳格鬥，並支援與另一台運行 Luma Control 的機械人即時對戰。</p>
+          </div>
+        </div>
+        <div class="game-dropdown-meta">
+          <span class="game-soon-ring-badge">
+            <span class="game-soon-ring" aria-hidden="true"></span>
+            <span data-i18n="games_coming_soon_tag">即將推出</span>
+          </span>
+          <span class="game-dropdown-chevron" aria-hidden="true">▾</span>
+        </div>
+      </summary>
+    </details>
   </div>
 </div>
 
@@ -696,18 +743,6 @@
   <!-- ============ 分頁：狀態 ============ -->
   <div id="tab-status" class="tab-page">
     <section class="card">
-      <div class="backend-switch-inline">
-        <span class="backend-switch-label" data-i18n="lang_switch_label">語言：</span>
-        <span class="lang-toggle">
-          <button type="button" data-ui-lang-btn="zh" onclick="setUiLanguage('zh')">中文</button>
-          <button type="button" data-ui-lang-btn="en" onclick="setUiLanguage('en')">English</button>
-        </span>
-        <span class="backend-switch-label theme-switch-label" data-i18n="theme_switch_label" style="margin-left:10px">外觀：</span>
-        <span class="lang-toggle theme-toggle">
-          <button type="button" data-ui-theme-btn="dark" onclick="setUiTheme('dark')" data-i18n="theme_dark">深色</button>
-          <button type="button" data-ui-theme-btn="light" onclick="setUiTheme('light')" data-i18n="theme_light">淺色</button>
-        </span>
-      </div>
       <div class="row volume-row">
         <span class="volume-icon">🔈</span>
         <input id="volumeSlider" type="range" min="0" max="15" value="0"
@@ -1860,21 +1895,6 @@
        高風險操作（直寫 chest EEPROM），預設收起，要開關展開後顯示；
        每次入頁預設關閉，不記狀態（見 uuidCardToggle()）。 -->
   <div id="tab-advanced" class="tab-page">
-    <section class="card" id="walkImprovedCard">
-      <div class="row" style="justify-content:space-between;align-items:center">
-        <h2 style="margin:0" data-i18n="walk_improved_heading">🧪 Improved Walking (Experimental)</h2>
-        <label class="switch-label">
-          <span data-i18n="walk_improved_label">Improved Walking</span>
-          <span class="toggle-switch">
-            <input type="checkbox" id="walkImprovedToggle" onchange="walkImprovedToggleChange(this.checked)">
-            <span class="toggle-track"></span>
-          </span>
-        </label>
-      </div>
-      <p class="hint" data-i18n="walk_improved_desc">直接控制 20 軸舵機的實時 3D IK 步行模式：微曲膝降低重心、雙臂自然下垂微擺、柔和移重心並保持腳底貼地，前後行均支援。</p>
-      <p id="walkImprovedStatus" class="hint" data-i18n="walk_improved_off" style="margin-bottom:0">已停用（目前使用預設 .ubx 步態）</p>
-    </section>
-
     <!-- 開機語音模式三選一：先用開關展開內容，radio 3 選 1（off／開機連小智／開機用 Vosk），
          選擇即儲存、下次開 App 生效，不會立刻連線／立刻開始聆聽。後端見
          XiaozhiConfig boot_voice/get|set＋XiaozhiBridge.maybeBootVoice()。 -->
@@ -2425,8 +2445,8 @@
        3. 中間檔案之間沒有排序依賴（function hoisting），保持原 section 順序方便對照。
      尾段 inline <script> 會覆寫 window.onAccelSample，假設 app-accel.js 已定義原本版本——
      所以全部 <script src> 一定要行完才到那個 inline script。 -->
-<script src="app-core.js?v=20261218d"></script>
-<script src="api-client.js?v=20261218a"></script>
+<script src="app-core.js?v=20261218e"></script>
+<script src="api-client.js?v=20261218b"></script>
 <script src="app-status.js?v=20261218c"></script>
 <script src="app-actions.js?v=20261218b"></script>
 <script src="app-speech.js?v=20261117a"></script>

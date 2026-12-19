@@ -158,8 +158,8 @@ public final class LivingEngineTest {
             check(maxTorsoFwd <= -0.5,
                     label + " slow walk torso must lean slightly BACKWARD (<= -0.5 deg), got " + maxTorsoFwd + " deg");
         } else {
-            check(maxTorsoFwd <= 1.0 && minTorsoFwd >= -1.0,
-                    label + " fast walk torso must be vertical (-1..+1 deg), got " + minTorsoFwd + ".." + maxTorsoFwd + " deg");
+            check(maxTorsoFwd <= -2.5 && minTorsoFwd >= -4.5,
+                    label + " fast walk torso must lean back (-4.5..-2.5 deg), got " + minTorsoFwd + ".." + maxTorsoFwd + " deg");
         }
         check(worstComNomX >= 0.005 && maxComNomX <= 0.025,
                 label + " COM_x must stay centered over sole (+5..+25mm), got "
@@ -1000,9 +1000,9 @@ public final class LivingEngineTest {
                 == AutonomousLifeChoreographer.LifeAction.RANDOM_BACKUP_TURN,
                 "After >=45s in open space with no wall, RANDOM_BACKUP_TURN must trigger naturally");
 
-        // 4) 3D-URDF-verify ALL 20 ~15s AutonomousLifeRepertoire behaviors + sound synthesis + ShuffleBag!
+        // 4) 3D-URDF-verify ALL 40 ~15s AutonomousLifeRepertoire behaviors + sound synthesis + ShuffleBag!
         AutonomousLifeRepertoire.LivelyAct[] acts = AutonomousLifeRepertoire.allActs();
-        check(acts.length == 20, "AutonomousLifeRepertoire must contain exactly 20 lively acts, got " + acts.length);
+        check(acts.length == 40, "AutonomousLifeRepertoire must contain exactly 40 lively acts, got " + acts.length);
         int soundActsCount = 0;
         int silentActsCount = 0;
         for (AutonomousLifeRepertoire.LivelyAct act : acts) {
@@ -1020,7 +1020,16 @@ public final class LivingEngineTest {
                     || act == AutonomousLifeRepertoire.LivelyAct.KARATE_KATA
                     || act == AutonomousLifeRepertoire.LivelyAct.BALLET_GRACE
                     || act == AutonomousLifeRepertoire.LivelyAct.DEEP_BREATH_ZEN
-                    || act == AutonomousLifeRepertoire.LivelyAct.ROYAL_SALUTE) ? 16.0 : 12.0;
+                    || act == AutonomousLifeRepertoire.LivelyAct.ROYAL_SALUTE
+                    || act == AutonomousLifeRepertoire.LivelyAct.FENCING_DUEL
+                    || act == AutonomousLifeRepertoire.LivelyAct.MAGICIAN_TRICK
+                    || act == AutonomousLifeRepertoire.LivelyAct.GOALIE_SAVES
+                    || act == AutonomousLifeRepertoire.LivelyAct.NINJA_STEALTH
+                    || act == AutonomousLifeRepertoire.LivelyAct.T_REX_ROAR
+                    || act == AutonomousLifeRepertoire.LivelyAct.WEIGHTLIFT_PR
+                    || act == AutonomousLifeRepertoire.LivelyAct.CHEF_FLIP_SHOW
+                    || act == AutonomousLifeRepertoire.LivelyAct.ZOMBIE_SHUFFLE
+                    || act == AutonomousLifeRepertoire.LivelyAct.STATUE_FREEZE) ? 16.0 : 12.0;
             verifyLifeSequence("Act:" + act.name() + "(" + totalMs + "ms)", boot, actStages, true, maxTorso, 14);
 
             // Verify synthesized sound ONLY for acts where sound is presumed, and null for silent acts!
@@ -1044,23 +1053,25 @@ public final class LivingEngineTest {
                 check(pcm == null, act.name() + " is a silent act and must return null PCM");
             }
         }
-        check(soundActsCount == 14 && silentActsCount == 6,
-                "Expected 14 sound acts and 6 silent acts, got sound=" + soundActsCount + ", silent=" + silentActsCount);
+        check(soundActsCount == 27 && silentActsCount == 13,
+                "Expected 27 sound acts and 13 silent acts, got sound=" + soundActsCount + ", silent=" + silentActsCount);
         check(AutonomousLifeRepertoire.LivelyAct.AIR_DRUMMER.hasSound()
                 && AutonomousLifeRepertoire.LivelyAct.AIR_GUITAR_RIFF.hasSound()
+                && AutonomousLifeRepertoire.LivelyAct.DJ_SCRATCH_DROP.hasSound()
                 && !AutonomousLifeRepertoire.LivelyAct.CURIOUS_EAVESDROP.hasSound()
-                && !AutonomousLifeRepertoire.LivelyAct.CHECK_MY_HANDS.hasSound(),
-                "Drums & guitar must have sound; eavesdrop & check hands must be silent");
+                && !AutonomousLifeRepertoire.LivelyAct.CHECK_MY_HANDS.hasSound()
+                && !AutonomousLifeRepertoire.LivelyAct.JUGGLING_SHOW.hasSound(),
+                "Drums/guitar/DJ must have sound; eavesdrop/check hands/juggling must be silent");
         AutonomousLifeRepertoire.ShuffleBag bag = new AutonomousLifeRepertoire.ShuffleBag(new Random(1337L));
         Set<AutonomousLifeRepertoire.LivelyAct> firstDeck = new HashSet<AutonomousLifeRepertoire.LivelyAct>();
         AutonomousLifeRepertoire.LivelyAct prevAct = null;
-        for (int k = 0; k < 60; k++) {
+        for (int k = 0; k < 120; k++) {
             AutonomousLifeRepertoire.LivelyAct cur = bag.next();
             check(cur != prevAct, "ShuffleBag must never repeat the same act back-to-back at draw " + k);
-            if (k < 20) firstDeck.add(cur);
+            if (k < 40) firstDeck.add(cur);
             prevAct = cur;
         }
-        check(firstDeck.size() == 20, "ShuffleBag must cover all 20 distinct acts in the first 20 draws, got " + firstDeck.size());
+        check(firstDeck.size() == 40, "ShuffleBag must cover all 40 distinct acts in the first 40 draws, got " + firstDeck.size());
         // 5) Verify 90-second Safe Ground-Look Floor Foot Sweep (URDF flat soles, torso <= 20 deg,
         //    camera aimed straight down at floor, wide L/R sweep around feet, guaranteed safe rise!)
         AutonomousLifeChoreographer.Stage[] floorSweep = AutonomousLifeChoreographer.buildFloorFootSweepStages();
@@ -1561,6 +1572,10 @@ public final class LivingEngineTest {
         check(AutonomousLifeRepertoire.LivelyAct.ROBOT_POP_LOCK.isMusicalRainbowAct(), "Robot Pop-Lock must get rainbow sync");
         check(AutonomousLifeRepertoire.LivelyAct.CONDUCT_SYMPHONY.isMusicalRainbowAct(), "Conduct Symphony must get rainbow sync");
         check(AutonomousLifeRepertoire.LivelyAct.BALLET_GRACE.isMusicalRainbowAct(), "Ballet Waltz must get rainbow sync");
+        check(AutonomousLifeRepertoire.LivelyAct.DJ_SCRATCH_DROP.isMusicalRainbowAct(), "DJ Drop must get rainbow sync");
+        check(AutonomousLifeRepertoire.LivelyAct.PIANO_VIRTUOSO.isMusicalRainbowAct(), "Piano must get rainbow sync");
+        check(AutonomousLifeRepertoire.LivelyAct.VIOLIN_SOLO.isMusicalRainbowAct(), "Violin must get rainbow sync");
+        check(AutonomousLifeRepertoire.LivelyAct.MARACAS_FIESTA.isMusicalRainbowAct(), "Salsa Fiesta must get rainbow sync");
         check(!AutonomousLifeRepertoire.LivelyAct.TAI_CHI_FLOW.isMusicalRainbowAct(), "Tai Chi must NOT get rainbow sync");
         check(!AutonomousLifeRepertoire.LivelyAct.TELESCOPE_SCOUT.isMusicalRainbowAct(), "Scout must NOT get rainbow sync");
         check(!AutonomousLifeRepertoire.LivelyAct.SHADOW_BOXING.isMusicalRainbowAct(), "Shadow Boxing must NOT get rainbow sync");
@@ -1570,7 +1585,7 @@ public final class LivingEngineTest {
         for (AutonomousLifeRepertoire.LivelyAct a : AutonomousLifeRepertoire.LivelyAct.values()) {
             if (a.isMusicalRainbowAct()) musicalCount++;
         }
-        check(musicalCount == 6, "Exactly 6 musical autonomous acts should get rainbow sync, got " + musicalCount);
+        check(musicalCount == 10, "Exactly 10 musical autonomous acts should get rainbow sync, got " + musicalCount);
 
         System.out.println("  [OK] HeadLedPatterns: Soccer checkerboard (P4=5/P3=10, slot #5 untouched), Thinking spinner, RainbowBeatSync, PCM analyzer & musical act filter");
     }
@@ -1683,7 +1698,9 @@ def main() -> int:
             app_pkg / "SoccerBallLogic.java",
             app_pkg / "AutonomousLifeChoreographer.java",
             app_pkg / "AutonomousLifeRepertoire.java",
+            app_pkg / "AutonomousLifeRepertoireExtra.java",
             app_pkg / "AutonomousActSoundSynth.java",
+            app_pkg / "AutonomousActSoundSynthExtra.java",
             app_pkg / "DeepThinkingEngine.java",
             app_pkg / "ConsciousnessEngine.java",
             app_pkg / "LivingIdleController.java",

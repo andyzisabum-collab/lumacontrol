@@ -56,6 +56,19 @@ public final class AutonomousActSoundSynth {
             case BALLET_WALTZ:        renderBalletWaltz(buf); break;
             case CHEER_STADIUM:       renderCheerStadium(buf); break;
             case ROYAL_BUGLE:         renderRoyalBugle(buf); break;
+            case DJ_TURNTABLE:        AutonomousActSoundSynthExtra.renderDjTurntable(buf); break;
+            case PIANO_CONCERTO:      AutonomousActSoundSynthExtra.renderPianoConcerto(buf); break;
+            case VIOLIN_SERENADE:     AutonomousActSoundSynthExtra.renderViolinSerenade(buf); break;
+            case SALSA_FIESTA:        AutonomousActSoundSynthExtra.renderSalsaFiesta(buf); break;
+            case BASEBALL_CRACK:      AutonomousActSoundSynthExtra.renderBaseballCrack(buf); break;
+            case FENCING_CLASH:       AutonomousActSoundSynthExtra.renderFencingClash(buf); break;
+            case MAGIC_SPARKLE:       AutonomousActSoundSynthExtra.renderMagicSparkle(buf); break;
+            case WESTERN_DUEL:        AutonomousActSoundSynthExtra.renderWesternDuel(buf); break;
+            case TENNIS_MATCH:        AutonomousActSoundSynthExtra.renderTennisMatch(buf); break;
+            case SOCCER_CROWD:        AutonomousActSoundSynthExtra.renderSoccerCrowd(buf); break;
+            case NINJA_STRIKE:        AutonomousActSoundSynthExtra.renderNinjaStrike(buf); break;
+            case DINO_ROAR:           AutonomousActSoundSynthExtra.renderDinoRoar(buf); break;
+            case GYM_LIFT:            AutonomousActSoundSynthExtra.renderGymLift(buf); break;
             case NONE:
             default:
                 return null;
@@ -558,7 +571,7 @@ public final class AutonomousActSoundSynth {
     // Synthesis Primitives (all pure math, fast & zero heap churn)
     // =========================================================================================
 
-    private static void addKick(float[] buf, double startSec, float gain) {
+    static void addKick(float[] buf, double startSec, float gain) {
         int s0 = (int) (startSec * SAMPLE_RATE_HZ);
         int len = (int) (0.22 * SAMPLE_RATE_HZ);
         double phase = 0.0;
@@ -571,7 +584,7 @@ public final class AutonomousActSoundSynth {
         }
     }
 
-    private static void addSnare(float[] buf, double startSec, float gain) {
+    static void addSnare(float[] buf, double startSec, float gain) {
         int s0 = (int) (startSec * SAMPLE_RATE_HZ);
         int len = (int) (0.19 * SAMPLE_RATE_HZ);
         long rng = 0x123456789L ^ (s0 * 2654435761L);
@@ -590,7 +603,7 @@ public final class AutonomousActSoundSynth {
         }
     }
 
-    private static void addHiHat(float[] buf, double startSec, double durSec, float gain) {
+    static void addHiHat(float[] buf, double startSec, double durSec, float gain) {
         int s0 = (int) (startSec * SAMPLE_RATE_HZ);
         int len = (int) (durSec * SAMPLE_RATE_HZ);
         long rng = 0xCAFEBABEL ^ (s0 * 1103515245L);
@@ -606,7 +619,7 @@ public final class AutonomousActSoundSynth {
         }
     }
 
-    private static void addCrashCymbal(float[] buf, double startSec, double durSec, float gain) {
+    static void addCrashCymbal(float[] buf, double startSec, double durSec, float gain) {
         int s0 = (int) (startSec * SAMPLE_RATE_HZ);
         int len = (int) (durSec * SAMPLE_RATE_HZ);
         long rng = 0xDEADBEEFL ^ (s0 * 997L);
@@ -625,7 +638,7 @@ public final class AutonomousActSoundSynth {
         }
     }
 
-    private static void addTom(float[] buf, double startSec, double baseHz, float gain) {
+    static void addTom(float[] buf, double startSec, double baseHz, float gain) {
         int s0 = (int) (startSec * SAMPLE_RATE_HZ);
         int len = (int) (0.34 * SAMPLE_RATE_HZ);
         double phase = 0.0;
@@ -639,7 +652,7 @@ public final class AutonomousActSoundSynth {
         }
     }
 
-    private static void addStickClick(float[] buf, double startSec, float gain) {
+    static void addStickClick(float[] buf, double startSec, float gain) {
         int s0 = (int) (startSec * SAMPLE_RATE_HZ);
         int len = (int) (0.045 * SAMPLE_RATE_HZ);
         for (int i = 0; i < len && s0 + i < buf.length; i++) {
@@ -650,7 +663,7 @@ public final class AutonomousActSoundSynth {
         }
     }
 
-    private static void addClap(float[] buf, double startSec, float gain) {
+    static void addClap(float[] buf, double startSec, float gain) {
         // Multi-burst hand clap (3 micro-hits + resonant tail)
         double[] offsets = {0.0, 0.011, 0.022};
         for (double off : offsets) {
@@ -711,7 +724,7 @@ public final class AutonomousActSoundSynth {
                 + 0.18 * Math.sin(TWO_PI * 4.0 * hz * t);
     }
 
-    private static void addStringChord(float[] buf, double startSec, double[] freqs, double durSec, float gain) {
+    static void addStringChord(float[] buf, double startSec, double[] freqs, double durSec, float gain) {
         int s0 = (int) (startSec * SAMPLE_RATE_HZ);
         int len = (int) (durSec * SAMPLE_RATE_HZ);
         double scale = 1.0 / Math.max(1, freqs.length);
@@ -731,7 +744,7 @@ public final class AutonomousActSoundSynth {
         }
     }
 
-    private static void addBrassChord(float[] buf, double startSec, double[] freqs, double durSec, float gain) {
+    static void addBrassChord(float[] buf, double startSec, double[] freqs, double durSec, float gain) {
         int s0 = (int) (startSec * SAMPLE_RATE_HZ);
         int len = (int) (durSec * SAMPLE_RATE_HZ);
         double scale = 1.0 / Math.max(1, freqs.length);
@@ -751,7 +764,7 @@ public final class AutonomousActSoundSynth {
         }
     }
 
-    private static void addFluteNote(float[] buf, double startSec, double hz, double durSec, float gain) {
+    static void addFluteNote(float[] buf, double startSec, double hz, double durSec, float gain) {
         int s0 = (int) (startSec * SAMPLE_RATE_HZ);
         int len = (int) (durSec * SAMPLE_RATE_HZ);
         for (int i = 0; i < len && s0 + i < buf.length; i++) {
@@ -764,7 +777,7 @@ public final class AutonomousActSoundSynth {
         }
     }
 
-    private static void addBoxingBell(float[] buf, double startSec, float gain) {
+    static void addBoxingBell(float[] buf, double startSec, float gain) {
         int s0 = (int) (startSec * SAMPLE_RATE_HZ);
         int len = (int) (1.25 * SAMPLE_RATE_HZ);
         double[] partials = {1046.0, 2092.0, 2790.0, 4120.0};
@@ -780,7 +793,7 @@ public final class AutonomousActSoundSynth {
         }
     }
 
-    private static void addWhoosh(float[] buf, double startSec, double durSec,
+    static void addWhoosh(float[] buf, double startSec, double durSec,
             double fStart, double fEnd, float gain) {
         int s0 = (int) (startSec * SAMPLE_RATE_HZ);
         int len = (int) (durSec * SAMPLE_RATE_HZ);
@@ -801,7 +814,7 @@ public final class AutonomousActSoundSynth {
         }
     }
 
-    private static void addGong(float[] buf, double startSec, double durSec, float gain) {
+    static void addGong(float[] buf, double startSec, double durSec, float gain) {
         int s0 = (int) (startSec * SAMPLE_RATE_HZ);
         int len = (int) (durSec * SAMPLE_RATE_HZ);
         double[] freqs = {148.0, 224.0, 312.0, 442.0, 618.0, 892.0};
@@ -818,7 +831,7 @@ public final class AutonomousActSoundSynth {
         }
     }
 
-    private static void addFunkBass(float[] buf, double startSec, double hz, double durSec, float gain) {
+    static void addFunkBass(float[] buf, double startSec, double hz, double durSec, float gain) {
         int s0 = (int) (startSec * SAMPLE_RATE_HZ);
         int len = (int) (durSec * SAMPLE_RATE_HZ);
         for (int i = 0; i < len && s0 + i < buf.length; i++) {
@@ -832,7 +845,7 @@ public final class AutonomousActSoundSynth {
         }
     }
 
-    private static void addSynthChord(float[] buf, double startSec, double[] freqs, double durSec, float gain) {
+    static void addSynthChord(float[] buf, double startSec, double[] freqs, double durSec, float gain) {
         int s0 = (int) (startSec * SAMPLE_RATE_HZ);
         int len = (int) (durSec * SAMPLE_RATE_HZ);
         double scale = 1.0 / Math.max(1, freqs.length);
@@ -847,7 +860,7 @@ public final class AutonomousActSoundSynth {
         }
     }
 
-    private static void addMarimba(float[] buf, double startSec, double hz, double durSec, float gain) {
+    static void addMarimba(float[] buf, double startSec, double hz, double durSec, float gain) {
         int s0 = (int) (startSec * SAMPLE_RATE_HZ);
         int len = (int) (durSec * SAMPLE_RATE_HZ);
         for (int i = 0; i < len && s0 + i < buf.length; i++) {
@@ -859,7 +872,7 @@ public final class AutonomousActSoundSynth {
         }
     }
 
-    private static void addMusicBoxNote(float[] buf, double startSec, double hz, double durSec, float gain) {
+    static void addMusicBoxNote(float[] buf, double startSec, double hz, double durSec, float gain) {
         int s0 = (int) (startSec * SAMPLE_RATE_HZ);
         int len = (int) (durSec * SAMPLE_RATE_HZ);
         for (int i = 0; i < len && s0 + i < buf.length; i++) {
@@ -887,7 +900,7 @@ public final class AutonomousActSoundSynth {
         }
     }
 
-    private static void addRobotBleep(float[] buf, double startSec, double f0, double f1,
+    static void addRobotBleep(float[] buf, double startSec, double f0, double f1,
             double durSec, float gain) {
         int s0 = (int) (startSec * SAMPLE_RATE_HZ);
         int len = (int) (durSec * SAMPLE_RATE_HZ);
@@ -903,7 +916,7 @@ public final class AutonomousActSoundSynth {
         }
     }
 
-    private static void addRobotSynthStab(float[] buf, double startSec, double hz, double durSec, float gain) {
+    static void addRobotSynthStab(float[] buf, double startSec, double hz, double durSec, float gain) {
         int s0 = (int) (startSec * SAMPLE_RATE_HZ);
         int len = (int) (durSec * SAMPLE_RATE_HZ);
         for (int i = 0; i < len && s0 + i < buf.length; i++) {
@@ -915,7 +928,7 @@ public final class AutonomousActSoundSynth {
         }
     }
 
-    private static void addWhistle(float[] buf, double startSec, double durSec, double hz, float gain) {
+    static void addWhistle(float[] buf, double startSec, double durSec, double hz, float gain) {
         int s0 = (int) (startSec * SAMPLE_RATE_HZ);
         int len = (int) (durSec * SAMPLE_RATE_HZ);
         double phase = 0.0;

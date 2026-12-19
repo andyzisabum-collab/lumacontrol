@@ -335,6 +335,7 @@ public final class XiaozhiBridge {
     private volatile String lastVisionResponse;
     // 最近一次成功影相的時間 (ms)——take_photo 去重窗用，見 takePhotoEnvelope。
     private volatile long lastPhotoAtMs = 0;
+    private volatile String lastPhotoQuestion = "";
     // take_photo 快門期間禁 TTS-start filler（見 capturePhoto）：站定先影，
     // 影那幾秒就算小正在智接著說話都不觸發新動作，影完清旗動回。volatile，MCP
     // tool thread 寫、ws 讀 thread（TtsStateListener）讀。
@@ -1174,6 +1175,8 @@ public final class XiaozhiBridge {
                 xiaozhiActivationStatus.set(XiaozhiActivationStatus.idle());
                 return;
             }
+            // Ensure OTA, WebSocket, and Vision multipart uploads all use the exact same Device-Id & Client-Id.
+            xiaozhiClient.setEffectiveIds(effectiveDeviceId, effectiveClientId);
             xiaozhiClient.connect(wsUrl, wsToken);
             xiaozhiActivationStatus.set(XiaozhiActivationStatus.connected(xiaozhiClient.getSessionId()));
             // mute 鍵 LED = 小智連線指示燈，真正連上才亮 (按鍵當下只是即時反應，
@@ -1450,16 +1453,13 @@ public final class XiaozhiBridge {
      *  （PhotoResult.fail() 是 package-private，外包只能讀 jpeg／error
      *  兩個 public field，所以這裡自己掟，不經 factory）。
      *  僅在失敗時拋出 JSONException（呼叫端轉為錯誤文字）。 */
+    private static boolean isValidJpeg(byte[] jpeg) {
+        return jpeg != null && jpeg.length >= 100
+                && (jpeg[0] & 0xFF) == 0xFF && (jpeg[1] & 0xFF) == 0xD8;
+    }
+
     private byte[] capturePhoto() throws org.json.JSONException {
-        // 沿用 XiaoZhi 語音對話同一個 cameraController 實例 (整個 app 只有一個相機
-        // 硬件, camera/snapshot 這類其他功能都共用它) - setRequestedResolution()
-        // 只影響下一次 start(), 不會影響目前正在使用的其他 session (見
-        // CameraController 的 requestedWidth/Height javadoc)。
         cameraController.setRequestedResolution(XIAOZHI_PHOTO_WIDTH, XIAOZHI_PHOTO_HEIGHT);
-        // B 方案（站直再影）：先截停＋等回位動作播完才開機影；成個 capture 期間
-        // 立旗禁 TTS-start filler（見上面 TtsStateListener），保證快門那下不動。
-        // 調用方已在 MCP tool thread（不是 ws read loop），block 十幾秒無問題；
-        // 超時都照影（快門重要過姿勢，見 ActionDirect.stopAndRecoverBlocking）。
         suppressFillerForPhoto = true;
         try {
             actionDirect.stopAndRecoverBlocking(12000);
@@ -1468,19 +1468,42 @@ public final class XiaozhiBridge {
                 throw new org.json.JSONException("camera start failed: " + started.error);
             }
             try {
-                // 用 CameraController.takePhoto() (Camera1 takePicture()) 做真正單張拍攝——
-                // preview frame 沒有經過 HAL 完整單張 AE/AF/降噪 pipeline。
+                // Prefer Camera1 takePicture() for full ISP AE/AF, with a generous timeout for slow HALs.
                 CameraController.PhotoResult r =
-                        cameraController.takePhoto(XIAOZHI_PHOTO_WIDTH, XIAOZHI_PHOTO_HEIGHT, 8000);
-                if (r.error != null) {
-                    throw new org.json.JSONException("camera takePicture failed: " + r.error);
+                        cameraController.takePhoto(XIAOZHI_PHOTO_WIDTH, XIAOZHI_PHOTO_HEIGHT, 12000);
+                if (r != null && r.error == null && isValidJpeg(r.jpeg)) {
+                    lastPhotoJpeg = r.jpeg;
+                    Log.i("XiaozhiVision", "photo captured via takePicture (" + r.jpeg.length + "B)");
+                    return r.jpeg;
                 }
-                if (r.jpeg == null) {
-                    throw new org.json.JSONException("takePicture() returned no photo data");
+                String primaryErr = (r == null) ? "null result"
+                        : (r.error != null ? r.error : "empty or invalid JPEG");
+                Log.w("XiaozhiVision", "takePicture failed (" + primaryErr
+                        + "), falling back to live preview frame");
+
+                // Fallback: grab the latest valid live preview frame so self.camera.take_photo stays reliable.
+                long waitDeadline = System.currentTimeMillis() + 1800;
+                byte[] fallback = null;
+                while (System.currentTimeMillis() < waitDeadline) {
+                    CameraController.Frame f = cameraController.getLastFrame();
+                    if (f != null && isValidJpeg(f.jpeg)) {
+                        fallback = f.jpeg;
+                        break;
+                    }
+                    try {
+                        Thread.sleep(100);
+                    } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
+                        break;
+                    }
                 }
-                lastPhotoJpeg = r.jpeg;
-                Log.i("XiaozhiVision", "photo captured (" + r.jpeg.length + "B), cached for image_to_text");
-                return r.jpeg;
+                if (fallback != null) {
+                    lastPhotoJpeg = fallback;
+                    Log.i("XiaozhiVision", "photo captured via preview fallback (" + fallback.length + "B)");
+                    return fallback;
+                }
+                throw new org.json.JSONException("camera takePicture failed: " + primaryErr
+                        + " (and no preview frame available)");
             } finally {
                 cameraController.stopIfIdle();
             }
@@ -1526,31 +1549,27 @@ public final class XiaozhiBridge {
      *  (自架 server 用)，不要直接當死。 */
     private org.json.JSONObject takePhotoEnvelope(String question)
             throws org.json.JSONException {
-        if (question == null || question.isEmpty()) {
-            // LLM 經常空參數 call (take_photo({}))，這樣會跌入 uuid 兩步模式；
-            // 補一句等與 8 月那次 "眼前有些什麼？"，直接取描述。
-            question = "請詳細描述眼前影像。";
+        String q = question == null ? "" : question.trim();
+        if (q.isEmpty()) {
+            // Always send a non-empty question so the Xiaozhi vision endpoint returns the description directly.
+            q = "Describe clearly what you see in this photo.";
         }
         byte[] jpeg;
         String visionText;
-        // 單一相機硬件：server 重試/前端重送導致兩個 take_photo 並行，會撞
-        // CameraController (takePicture 重疊)＋兩個上傳，server 直接掟線。
-        // 排隊逐個做，第二個等第一個做完才影 (影到的是最新畫面，對)。
+        // Serialize camera access so server retries do not collide on Camera1 hardware.
         synchronized (photoLock) {
-            // server 經常將同一個 take_photo 連送兩次 (相隔幾百 ms，見 logcat
-            // id:3/id:4)，第二個排隊等第一個影完不必再影——直接回同一份 (與
-            // 一張相、同一個 uuid，LLM 不必追)。8 秒內才算重複：正常再影
-            // (LLM 行完一轉 TTS 先) 一定隔得耐過這個數。
+            // Dedupe only rapid duplicate retries (<= 3s) for the exact same question.
             if (lastVisionResponse != null
-                    && System.currentTimeMillis() - lastPhotoAtMs < 8000) {
-                Log.i("XiaozhiVision", "take_photo 去重：回 8 秒內嗰份，唔再影");
+                    && q.equals(lastPhotoQuestion)
+                    && System.currentTimeMillis() - lastPhotoAtMs < 3000) {
+                Log.i("XiaozhiVision", "take_photo dedupe: reusing vision response from <3s ago");
                 return textResult(lastVisionResponse, false);
             }
             jpeg = capturePhoto();
             lastPhotoAtMs = System.currentTimeMillis();
-            // 新相 = 新一輪：舊個 vision 回包作廢先，免 image_to_text 取回上一張的 uuid。
+            lastPhotoQuestion = q;
             lastVisionResponse = null;
-            visionText = tryVisionUpload(jpeg, question);
+            visionText = tryVisionUpload(jpeg, q, "mcp_take_photo");
             if (visionText != null) {
                 visionText = rewriteVisionMessage(visionText);
                 lastVisionResponse = visionText;
@@ -1559,9 +1578,11 @@ public final class XiaozhiBridge {
         if (visionText != null) {
             return textResult(visionText, false);
         }
+        // Fallback for MCP clients that accept inline image blocks when no vision URL is configured or upload fails.
+        String err = lastAiVisionError;
         String caption = "Photo captured and attached below."
-                + (question == null || question.isEmpty()
-                        ? "" : " Question about this photo: " + question);
+                + (q.isEmpty() ? "" : " Question about this photo: " + q)
+                + ((err != null && !err.isEmpty()) ? " (Vision upload note: " + err + ")" : "");
         return imageResult(caption, jpeg);
     }
 
@@ -1591,17 +1612,27 @@ public final class XiaozhiBridge {
     // 單一相機硬件：take_photo 並行會撞，見 takePhotoEnvelope。
     private final Object photoLock = new Object();
 
-    /** vision endpoint 回的 message 叫 LLM 去 call image_to_text，但這個 tool
-     *  已經收埋 (見 listTools 過濾)，叫極都不會有；實測 LLM 會跟住這句兜圈甚至
-     *  亂答。直接改寫做落指令：保留 success/uuid 等機器欄位等握手照行，message
-     *  換成「詳細描述眼前影像」，等 LLM 影完即講。不是 JSON 就原文加一句。 */
+    /** Preserves real vision text/errors untouched; only rewrites legacy messages that tell the LLM to call image_to_text. */
     private static String rewriteVisionMessage(String visionText) {
+        if (visionText == null) return "";
         try {
             org.json.JSONObject o = new org.json.JSONObject(visionText);
-            o.put("message", "詳細描述眼前影像，直接回覆用戶。");
+            if (o.has("success") && !o.optBoolean("success", true)) {
+                return o.toString();
+            }
+            String existingText = o.optString("text", "");
+            if (existingText.isEmpty()) existingText = o.optString("description", "");
+            if (existingText.isEmpty()) existingText = o.optString("result", "");
+            String msg = o.optString("message", "");
+            boolean asksForImageToText = msg.toLowerCase(java.util.Locale.US).contains("image_to_text");
+            if (asksForImageToText || (existingText.isEmpty() && msg.isEmpty())) {
+                o.put("message", existingText.isEmpty()
+                        ? "Photo uploaded. Describe clearly what you see in this photo and reply directly to the user."
+                        : existingText);
+            }
             return o.toString();
         } catch (org.json.JSONException e) {
-            return visionText + " 詳細描述眼前影像，直接回覆用戶。";
+            return visionText;
         }
     }
 
@@ -1751,27 +1782,39 @@ public final class XiaozhiBridge {
     }
 
     /**
-     * Captures and caches a local resized preview thumbnail without uploading photos to Xiaozhi.
+     * Resizes, caches, and uploads a photo to Xiaozhi's vision endpoint so Xiaozhi can actually see it.
      */
     public VisionAnalysisResult analyzePhotoWithAi(byte[] jpeg, String question,
             String sourceTag, boolean speakResult) {
         long now = System.currentTimeMillis();
         String src = (sourceTag == null || sourceTag.isEmpty()) ? "camera" : sourceTag;
-        if (jpeg == null || jpeg.length == 0) {
-            return new VisionAnalysisResult(false, false, "", "", "", src, now);
+        if (!isValidJpeg(jpeg)) {
+            String err = "No valid JPEG photo to analyze.";
+            lastAiVisionError = err;
+            lastAiVisionSource = src;
+            lastAiVisionAtMs = now;
+            publishVisionEvent(false, src, "", err, "", now);
+            return new VisionAnalysisResult(false, false, "", err, "", src, now);
         }
-        byte[] uploadJpeg = resizeJpegMaxEdge(jpeg, 640, 78);
+        String q = (question == null || question.trim().isEmpty())
+                ? "Describe clearly what you see in this photo."
+                : question.trim();
+        byte[] uploadJpeg = resizeJpegMaxEdge(jpeg, 640, 82);
         byte[] thumbJpeg = resizeJpegMaxEdge(uploadJpeg, 220, 68);
         String thumbB64 = Base64.encodeToString(thumbJpeg, Base64.NO_WRAP);
         synchronized (photoLock) {
             lastPhotoJpeg = uploadJpeg;
             lastPhotoAtMs = now;
+            lastPhotoQuestion = q;
         }
-        lastAiVisionThumbB64 = thumbB64;
-        lastAiVisionSource = src;
-        lastAiVisionAtMs = now;
-        lastAiVisionError = "";
-        return new VisionAnalysisResult(false, false, "", "", thumbB64, src, now);
+        String resp = tryVisionUpload(uploadJpeg, q, src, uploadJpeg, thumbB64);
+        long doneAt = lastAiVisionAtMs > 0 ? lastAiVisionAtMs : System.currentTimeMillis();
+        if (resp != null && !resp.isEmpty()) {
+            String cleanText = extractVisionText(resp).trim();
+            return new VisionAnalysisResult(true, true, cleanText, "", thumbB64, src, doneAt);
+        }
+        String err = lastAiVisionError != null ? lastAiVisionError : "Vision upload failed.";
+        return new VisionAnalysisResult(false, false, "", err, thumbB64, src, doneAt);
     }
 
     private void publishVisionEvent(boolean ok, String source, String text, String error,
@@ -1789,118 +1832,203 @@ public final class XiaozhiBridge {
         } catch (Throwable ignored) {}
     }
 
-    /** 有 vision URL 就 POST 上去 (對照 esp32_camera.cc Explain)，成功回 server
-     *  段 response text ({"success":true,"uuid":"...","message":"..."}，
-     *  成段照傳回給 LLM，它再經 image_to_text 握手完成後就會描述)。沒有 URL /
-     *  上傳失敗就回 null，caller 跌回落 inline。不拋 exception - 失敗只是
-     *  log，不要搞死整個 tools/call。 */
-    private String tryVisionUpload(byte[] jpeg, String question) {
+    /**
+     * Uploads a resized JPEG + question as multipart/form-data to the vision URL provided
+     * in MCP initialize (params.capabilities.vision). Records diagnostics on failure so the
+     * UI and logs show the exact cause instead of failing silently.
+     */
+    private String tryVisionUpload(byte[] jpeg, String question, String sourceTag) {
+        return tryVisionUpload(jpeg, question, sourceTag, null, null);
+    }
+
+    private String tryVisionUpload(byte[] jpeg, String question, String sourceTag,
+            byte[] preResizedUpload, String preThumbB64) {
+        String src = (sourceTag == null || sourceTag.isEmpty()) ? "mcp_take_photo" : sourceTag;
+        long now = System.currentTimeMillis();
+        if (!isValidJpeg(jpeg)) {
+            String err = "Captured photo data is empty or invalid JPEG.";
+            lastAiVisionError = err;
+            lastAiVisionSource = src;
+            lastAiVisionAtMs = now;
+            publishVisionEvent(false, src, "", err, "", now);
+            return null;
+        }
+        byte[] uploadJpeg = (preResizedUpload != null)
+                ? preResizedUpload
+                : resizeJpegMaxEdge(jpeg, 640, 82);
+        String thumbB64 = (preThumbB64 != null)
+                ? preThumbB64
+                : Base64.encodeToString(resizeJpegMaxEdge(uploadJpeg, 220, 68), Base64.NO_WRAP);
+        lastAiVisionThumbB64 = thumbB64;
+
         String url = xiaozhiClient != null ? xiaozhiClient.getVisionUrl() : null;
-        if (url == null || url.isEmpty()) {
-            Log.i("XiaozhiVision", "no vision url (initialize 未帶 capabilities.vision)，用 inline");
+        if (url == null || url.trim().isEmpty()) {
+            String err = (xiaozhiClient != null && xiaozhiClient.isOpen())
+                    ? "Xiaozhi server did not provide a vision URL (capabilities.vision)."
+                    : "Xiaozhi is not connected — connect first so vision URL is received.";
+            lastAiVisionError = err;
+            lastAiVisionSource = src;
+            lastAiVisionAtMs = now;
+            publishVisionEvent(false, src, "", err, thumbB64, now);
+            Log.w("XiaozhiVision", err);
             return null;
         }
         String token = xiaozhiClient.getVisionToken();
         String deviceId = xiaozhiClient.getDeviceId();
         String clientId = xiaozhiClient.getClientId();
         try {
-            String resp = postPhotoToVision(url, token, deviceId, clientId, jpeg,
+            String resp = postPhotoToVision(url.trim(), token, deviceId, clientId, uploadJpeg,
                     question == null ? "" : question);
-            if (resp == null || resp.isEmpty()) {
-                Log.w("XiaozhiVision", "vision 上傳回空，跌返 inline");
+            if (resp == null || resp.trim().isEmpty()) {
+                String err = "Vision server returned an empty response.";
+                lastAiVisionError = err;
+                lastAiVisionSource = src;
+                lastAiVisionAtMs = System.currentTimeMillis();
+                publishVisionEvent(false, src, "", err, thumbB64, lastAiVisionAtMs);
+                Log.w("XiaozhiVision", err);
                 return null;
             }
-            byte[] thumbJpeg = resizeJpegMaxEdge(jpeg, 220, 68);
-            String thumbB64 = Base64.encodeToString(thumbJpeg, Base64.NO_WRAP);
+            // Check JSON success flag so HTTP 200 {"success":false,"error":"..."} is treated as an error.
+            try {
+                org.json.JSONObject obj = new org.json.JSONObject(resp);
+                if (obj.has("success") && !obj.optBoolean("success", true)) {
+                    String serverErr = obj.optString("error", "");
+                    if (serverErr.isEmpty()) serverErr = obj.optString("message", "vision returned success=false");
+                    String err = "Vision rejected photo: " + serverErr;
+                    lastAiVisionError = err;
+                    lastAiVisionSource = src;
+                    lastAiVisionAtMs = System.currentTimeMillis();
+                    publishVisionEvent(false, src, "", err, thumbB64, lastAiVisionAtMs);
+                    Log.w("XiaozhiVision", err);
+                    return null;
+                }
+            } catch (org.json.JSONException ignored) {
+                // Non-JSON plain text description is valid on some self-hosted servers.
+            }
             String text = extractVisionText(resp).trim();
             lastAiVisionText = text;
             lastAiVisionError = "";
             lastAiVisionThumbB64 = thumbB64;
-            lastAiVisionSource = "mcp_take_photo";
+            lastAiVisionSource = src;
             lastAiVisionAtMs = System.currentTimeMillis();
             totalAiPhotosAnalyzed.incrementAndGet();
-            publishVisionEvent(true, "mcp_take_photo", text, "", thumbB64, lastAiVisionAtMs);
-            Log.i("XiaozhiVision", "vision 上傳成功 (" + jpeg.length + "B -> "
-                    + resp.length() + " chars)");
+            publishVisionEvent(true, src, text, "", thumbB64, lastAiVisionAtMs);
+            Log.i("XiaozhiVision", "vision upload ok [" + src + "] (" + uploadJpeg.length
+                    + "B -> " + resp.length() + " chars)");
             return resp;
         } catch (Exception e) {
-            Log.w("XiaozhiVision", "vision 上傳失敗 (" + e.getMessage() + ")，跌返 inline", e);
+            String err = "Vision upload failed: " + (e.getMessage() != null ? e.getMessage() : e.toString());
+            lastAiVisionError = err;
+            lastAiVisionSource = src;
+            lastAiVisionAtMs = System.currentTimeMillis();
+            publishVisionEvent(false, src, "", err, thumbB64, lastAiVisionAtMs);
+            Log.w("XiaozhiVision", err, e);
             return null;
         }
     }
 
-    /** 對照 esp32_camera.cc Explain() 逐字搬: multipart 兩 part (question +
-     *  file/camera.jpg)，headers Device-Id / Client-Id / Authorization。
-     *  用 chunked streaming，不必預先計 Content-Length。 */
+    /**
+     * Posts multipart/form-data (question + file/camera.jpg) to the Xiaozhi vision endpoint.
+     * Uses TLS 1.2 + bundled Mozilla CAs for HTTPS (critical on Android 5.1 / API 22),
+     * supports plain HTTP for self-hosted LAN servers, sends fixed Content-Length (avoids
+     * chunked-upload rejections), and follows up to 2 safe same-host redirects without
+     * downgrading HTTPS to HTTP.
+     */
     private static String postPhotoToVision(String urlStr, String token,
             String deviceId, String clientId, byte[] jpeg, String question)
             throws Exception {
-        String boundary = "----ESP32_CAMERA_BOUNDARY";
-        NetLog.out("xiaozhi-vision", urlStr);
-        java.net.HttpURLConnection conn =
-                (java.net.HttpURLConnection) new java.net.URL(urlStr).openConnection();
-        try {
-            // 嚴格 TLS（系統 CA ∪ 內建 Mozilla CA）：這條連線帶 Bearer token 與相機相片，不可以 trust-all。
-            // 不是 HTTPS／驗證失敗即拋 → 上面 catch 會跌回 inline。不跟 redirect，免得 token 與相片被轉去第三方。
-            BundledCaSsl.apply(conn);
-            conn.setInstanceFollowRedirects(false);
-            conn.setRequestMethod("POST");
-            conn.setConnectTimeout(15000);
-            conn.setReadTimeout(30000);
-            conn.setDoOutput(true);
-            conn.setChunkedStreamingMode(0);
-            conn.setRequestProperty("Device-Id", deviceId != null ? deviceId : "");
-            conn.setRequestProperty("Client-Id", clientId != null ? clientId : "");
-            if (token != null && !token.isEmpty()) {
-                conn.setRequestProperty("Authorization", "Bearer " + token);
-            }
-            conn.setRequestProperty("Content-Type",
-                    "multipart/form-data; boundary=" + boundary);
-            java.io.OutputStream out = conn.getOutputStream();
+        String boundary = "----ESP32_CAMERA_BOUNDARY_" + System.currentTimeMillis();
+        ByteArrayOutputStream bodyOut = new ByteArrayOutputStream(jpeg.length + 512);
+        String questionPart = "--" + boundary + "\r\n"
+                + "Content-Disposition: form-data; name=\"question\"\r\n"
+                + "Content-Type: text/plain; charset=utf-8\r\n"
+                + "\r\n"
+                + question + "\r\n";
+        bodyOut.write(questionPart.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        String fileHeader = "--" + boundary + "\r\n"
+                + "Content-Disposition: form-data; name=\"file\"; filename=\"camera.jpg\"\r\n"
+                + "Content-Type: image/jpeg\r\n"
+                + "\r\n";
+        bodyOut.write(fileHeader.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        bodyOut.write(jpeg);
+        String footer = "\r\n--" + boundary + "--\r\n";
+        bodyOut.write(footer.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        byte[] bodyBytes = bodyOut.toByteArray();
+
+        java.net.URL currentUrl = new java.net.URL(urlStr);
+        for (int redirect = 0; redirect <= 2; redirect++) {
+            NetLog.out("xiaozhi-vision", currentUrl.toString());
+            java.net.HttpURLConnection conn =
+                    (java.net.HttpURLConnection) currentUrl.openConnection();
             try {
-                String questionPart = "--" + boundary + "\r\n"
-                        + "Content-Disposition: form-data; name=\"question\"\r\n"
-                        + "\r\n"
-                        + question + "\r\n";
-                out.write(questionPart.getBytes(java.nio.charset.StandardCharsets.UTF_8));
-                String fileHeader = "--" + boundary + "\r\n"
-                        + "Content-Disposition: form-data; name=\"file\"; filename=\"camera.jpg\"\r\n"
-                        + "Content-Type: image/jpeg\r\n"
-                        + "\r\n";
-                out.write(fileHeader.getBytes(java.nio.charset.StandardCharsets.UTF_8));
-                out.write(jpeg);
-                String footer = "\r\n--" + boundary + "--\r\n";
-                out.write(footer.getBytes(java.nio.charset.StandardCharsets.UTF_8));
-                out.flush();
-            } finally {
-                out.close();
-            }
-            int status = conn.getResponseCode();
-            java.io.InputStream in = (status >= 200 && status < 300)
-                    ? conn.getInputStream() : conn.getErrorStream();
-            String body = "";
-            if (in != null) {
-                try {
-                    java.io.ByteArrayOutputStream buf = new java.io.ByteArrayOutputStream();
-                    byte[] chunk = new byte[4096];
-                    int n;
-                    while ((n = in.read(chunk)) != -1) {
-                        buf.write(chunk, 0, n);
-                    }
-                    body = new String(buf.toByteArray(),
-                            java.nio.charset.StandardCharsets.UTF_8);
-                } finally {
-                    in.close();
+                if (conn instanceof javax.net.ssl.HttpsURLConnection) {
+                    // Android 5.1 does not enable TLS 1.2 by default — use tls12Factory() with strict CA verification.
+                    BundledCaSsl.applyWith(conn, BundledCaSsl.tls12Factory());
                 }
+                conn.setInstanceFollowRedirects(false);
+                conn.setRequestMethod("POST");
+                conn.setConnectTimeout(15000);
+                conn.setReadTimeout(30000);
+                conn.setDoOutput(true);
+                conn.setFixedLengthStreamingMode(bodyBytes.length);
+                conn.setRequestProperty("Accept", "application/json");
+                conn.setRequestProperty("User-Agent", "OpenAlpha2-Xiaozhi/1.0");
+                conn.setRequestProperty("Device-Id", deviceId != null ? deviceId : "");
+                conn.setRequestProperty("Client-Id", clientId != null ? clientId : "");
+                if (token != null && !token.isEmpty()) {
+                    conn.setRequestProperty("Authorization", "Bearer " + token);
+                }
+                conn.setRequestProperty("Content-Type",
+                        "multipart/form-data; boundary=" + boundary);
+                java.io.OutputStream out = conn.getOutputStream();
+                try {
+                    out.write(bodyBytes);
+                    out.flush();
+                } finally {
+                    out.close();
+                }
+                int status = conn.getResponseCode();
+                if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308) {
+                    String loc = conn.getHeaderField("Location");
+                    if (loc != null && !loc.isEmpty() && redirect < 2) {
+                        java.net.URL nextUrl = new java.net.URL(currentUrl, loc);
+                        boolean sameHost = currentUrl.getHost().equalsIgnoreCase(nextUrl.getHost());
+                        boolean downgrade = "https".equalsIgnoreCase(currentUrl.getProtocol())
+                                && !"https".equalsIgnoreCase(nextUrl.getProtocol());
+                        if (sameHost && !downgrade) {
+                            currentUrl = nextUrl;
+                            continue;
+                        }
+                    }
+                    throw new java.io.IOException("vision redirect refused (" + status + ")");
+                }
+                java.io.InputStream in = (status >= 200 && status < 300)
+                        ? conn.getInputStream() : conn.getErrorStream();
+                String body = "";
+                if (in != null) {
+                    try {
+                        java.io.ByteArrayOutputStream buf = new java.io.ByteArrayOutputStream();
+                        byte[] chunk = new byte[4096];
+                        int n;
+                        while ((n = in.read(chunk)) != -1) {
+                            buf.write(chunk, 0, n);
+                        }
+                        body = new String(buf.toByteArray(),
+                                java.nio.charset.StandardCharsets.UTF_8);
+                    } finally {
+                        in.close();
+                    }
+                }
+                if (status < 200 || status >= 300) {
+                    throw new java.io.IOException("vision status " + status + ": "
+                            + (body.length() > 200 ? body.substring(0, 200) : body));
+                }
+                return body;
+            } finally {
+                conn.disconnect();
             }
-            if (status != 200) {
-                throw new java.io.IOException("vision status " + status + ": "
-                        + (body.length() > 200 ? body.substring(0, 200) : body));
-            }
-            return body;
-        } finally {
-            conn.disconnect();
         }
+        throw new java.io.IOException("vision too many redirects");
     }
 
     /** 建構 XiaozhiClient 用來回應 tools/list 與 tools/call 的 MCP 橋接。
@@ -2045,17 +2173,14 @@ public final class XiaozhiBridge {
                         case "self.camera.take_photo": {
                             String question = arguments.optString("question", "");
                             try {
-                                // 相 inline 回傳（text＋image 雙 block），LLM 即時見到，
-                                // 不經 vision/explain side-channel。
                                 return takePhotoEnvelope(question);
-                            } catch (org.json.JSONException e) {
+                            } catch (Exception e) {
                                 isError = true;
-                                resultText = "failed building photo result: " + e.getMessage();
+                                resultText = "failed taking photo: " + e.getMessage();
                             }
                             break;
                         }
                         case "self.camera.image_to_text": {
-                            // 兼容 shim：回傳最近一張相（不再影），uuid 參數不用。
                             try {
                                 org.json.JSONObject imgEnv = imageToTextEnvelope(
                                         arguments.optString("uuid", ""));
@@ -2066,7 +2191,7 @@ public final class XiaozhiBridge {
                                     break;
                                 }
                                 return imgEnv;
-                            } catch (org.json.JSONException e) {
+                            } catch (Exception e) {
                                 isError = true;
                                 resultText = "failed building photo result: " + e.getMessage();
                             }

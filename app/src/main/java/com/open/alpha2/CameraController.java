@@ -868,9 +868,10 @@ public class CameraController {
             return PhotoResult.fail("camera not started - call start() first");
         }
         long overallDeadline = System.currentTimeMillis() + timeoutMs;
-        // 1) 等 AE/AF 收斂（在呼叫線程 polling，不阻塞 cameraHandler 的預覽回調）
-        long readyBudget = Math.min(2200, Math.max(0, overallDeadline - System.currentTimeMillis()));
-        boolean ready = waitForPreviewReady(readyBudget);
+        // Reserve time for setPictureSize + AF + shutter so slow preview warm-up never starves takePicture().
+        long readyCap = Math.min(2000, Math.max(400, timeoutMs / 4));
+        long readyBudget = Math.min(readyCap, Math.max(0, overallDeadline - System.currentTimeMillis() - 3500));
+        boolean ready = readyBudget > 0 && waitForPreviewReady(readyBudget);
         if (!ready) Log.w(TAG, "takePhoto: preview not fully ready after " + readyBudget + "ms, proceeding anyway (may be dark/blurry)");
         else Log.i(TAG, "takePhoto: preview ready, elapsed=" + (System.currentTimeMillis() - previewStartedAtMs) + "ms fps=" + String.format(java.util.Locale.US, "%.1f", getFps()));
 
@@ -898,7 +899,9 @@ public class CameraController {
                 return PhotoResult.fail("Timed out setting picture size");
             }
         } catch (InterruptedException e) { Thread.currentThread().interrupt(); return PhotoResult.fail("Interrupted while setting picture size"); }
-        if (sizeError.get() != null) return PhotoResult.fail(sizeError.get());
+        if (sizeError.get() != null) {
+            Log.w(TAG, "takePhoto: " + sizeError.get() + " — continuing with driver default picture size");
+        }
 
         // 3) 對焦：查詢當前 focusMode，AUTO/MACRO 需觸發一次 autoFocus，連續模式則短暫等待
         final AtomicReference<String> focusModeRef = new AtomicReference<>();
@@ -934,15 +937,18 @@ public class CameraController {
                 }
             });
             try {
-                long afRemain = overallDeadline - System.currentTimeMillis();
-                if (afRemain <= 0) return PhotoResult.fail("Timed out before autoFocus");
-                boolean afDone = afLatch.await(Math.min(2200, afRemain), TimeUnit.MILLISECONDS);
-                if (!afDone) {
-                    Log.w(TAG, "autoFocus timeout, proceeding to shutter anyway");
-                    try { cameraHandler.post(new Runnable() { @Override public void run() { try { camera.cancelAutoFocus(); } catch (Throwable ignore) {} } }); } catch (Throwable ignore) {}
+                long afRemain = overallDeadline - System.currentTimeMillis() - 2500;
+                if (afRemain > 200) {
+                    boolean afDone = afLatch.await(Math.min(2000, afRemain), TimeUnit.MILLISECONDS);
+                    if (!afDone) {
+                        Log.w(TAG, "autoFocus timeout, proceeding to shutter anyway");
+                        try { cameraHandler.post(new Runnable() { @Override public void run() { try { camera.cancelAutoFocus(); } catch (Throwable ignore) {} } }); } catch (Throwable ignore) {}
+                    }
+                    if (!sleepQuietly(180)) return PhotoResult.fail("Interrupted after autoFocus");
+                } else {
+                    Log.w(TAG, "skipping autoFocus wait to reserve shutter time");
                 }
             } catch (InterruptedException e) { Thread.currentThread().interrupt(); return PhotoResult.fail("Interrupted during autoFocus"); }
-            if (!sleepQuietly(220)) return PhotoResult.fail("Interrupted after autoFocus");
         }
         // 3.5) 鎖 AE/AWB 避免過曝
         lockAeAwbSync(700);

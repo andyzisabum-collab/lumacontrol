@@ -96,9 +96,13 @@ public final class ImprovedGaitWalker implements WalkSession {
     // Tall upright stance shared by BOTH Fast and Slow walks (only 8.4 mm below straight-leg BOOT_POSE!)
     private static final double Z_STAND_M = -0.2055;
 
-    // Fast Walk profile: tall, dead-vertical torso, minimal hip sway, brisk further ankle flick-out
+    // Fast Walk baseline profile (used only if safeMode == true)
     private static final double FAST_X_NEUTRAL_M = -0.015;
     private static final double FAST_FOOT_PITCH_DEG = 0.0;        // torso_fwd = 0.0 deg (dead vertical)
+    // Fast Walk-only backward torso lean & wider level stance, strictly gated behind activeFastStatic && !safeMode:
+    private static final double FAST_ONLY_X_NEUTRAL_M = -0.022;   // neutral X shifted -0.015 -> -0.022 m
+    private static final double FAST_ONLY_FOOT_PITCH_DEG = +3.5;  // torso leans back ~ -3.0 to -4.0 deg
+    private static final double FAST_ONLY_WIDE_HIP_DEG = 3.0;     // wider stance: +18.8 mm total (+9.4 mm/side)
     private static final double FAST_ROLL_HIP_DEG = 5.4;          // minimal hip sway (half of old 10.5 deg)
     private static final double FAST_ROLL_ANKLE_DEG = 7.2;        // clean flat-sole lock
     private static final double FAST_FLICK_FWD_DEG = 15.0;        // crisp toe-up ankle-piece flick-out
@@ -173,9 +177,11 @@ public final class ImprovedGaitWalker implements WalkSession {
         final double strideHalf;
         final double liftPeak;
         final boolean isSlow;
+        final double wideHipDeg;
 
         Profile(double xNeutral, double footPitch, double rollHip, double rollAnkle,
-                double flickDeg, double outRollDeg, double strideHalf, double liftPeak, boolean isSlow) {
+                double flickDeg, double outRollDeg, double strideHalf, double liftPeak,
+                boolean isSlow, double wideHipDeg) {
             this.xNeutral = xNeutral;
             this.footPitch = footPitch;
             this.rollHip = rollHip;
@@ -185,6 +191,7 @@ public final class ImprovedGaitWalker implements WalkSession {
             this.strideHalf = strideHalf;
             this.liftPeak = liftPeak;
             this.isSlow = isSlow;
+            this.wideHipDeg = wideHipDeg;
         }
     }
 
@@ -232,11 +239,13 @@ public final class ImprovedGaitWalker implements WalkSession {
     private final Object lock = new Object();
 
     private final Profile fastProfile;
+    private final Profile fastSafeProfile;
     private final Profile slowProfile;
     private final int[][] fastCycle;
+    private final int[][] fastSafeCycle;
     private final int[][] slowCycle;
 
-    // Precomputed tall lead-in and non-dragging closing-step poses for both Fast & Slow
+    // Precomputed tall lead-in and non-dragging closing-step poses for Fast (normal & safeMode) and Slow
     private final int[] fastReadyPose;
     private final int[] fastReadyShiftLPose;
     private final int[] fastFirstLiftRPose;
@@ -244,6 +253,14 @@ public final class ImprovedGaitWalker implements WalkSession {
     private final int[] fastCloseRightLiftPose;
     private final int[] fastReadySettleLPose;
     private final int[] fastReadySettleRPose;
+
+    private final int[] fastSafeReadyPose;
+    private final int[] fastSafeReadyShiftLPose;
+    private final int[] fastSafeFirstLiftRPose;
+    private final int[] fastSafeCloseLeftLiftPose;
+    private final int[] fastSafeCloseRightLiftPose;
+    private final int[] fastSafeReadySettleLPose;
+    private final int[] fastSafeReadySettleRPose;
 
     private final int[] slowReadyPose;
     private final int[] slowReadyShiftLPose;
@@ -256,6 +273,7 @@ public final class ImprovedGaitWalker implements WalkSession {
     private volatile AccelProvider accelProvider;
     private volatile boolean targetFastStatic;
     private volatile boolean activeFastStatic;
+    private volatile boolean safeMode = false;
 
     private volatile float targetSpeed;
     private volatile long leaseMs;
@@ -323,15 +341,23 @@ public final class ImprovedGaitWalker implements WalkSession {
         this.accelProvider = accelProvider;
 
         this.fastProfile = new Profile(
+                FAST_ONLY_X_NEUTRAL_M, FAST_ONLY_FOOT_PITCH_DEG, FAST_ROLL_HIP_DEG, FAST_ROLL_ANKLE_DEG,
+                backward ? FAST_FLICK_BACK_DEG : FAST_FLICK_FWD_DEG, FAST_OUT_ROLL_DEG,
+                backward ? FAST_STRIDE_HALF_BACK_M : FAST_STRIDE_HALF_FWD_M, FAST_LIFT_PEAK_M,
+                false, FAST_ONLY_WIDE_HIP_DEG);
+        this.fastSafeProfile = new Profile(
                 FAST_X_NEUTRAL_M, FAST_FOOT_PITCH_DEG, FAST_ROLL_HIP_DEG, FAST_ROLL_ANKLE_DEG,
                 backward ? FAST_FLICK_BACK_DEG : FAST_FLICK_FWD_DEG, FAST_OUT_ROLL_DEG,
-                backward ? FAST_STRIDE_HALF_BACK_M : FAST_STRIDE_HALF_FWD_M, FAST_LIFT_PEAK_M, false);
+                backward ? FAST_STRIDE_HALF_BACK_M : FAST_STRIDE_HALF_FWD_M, FAST_LIFT_PEAK_M,
+                false, 0.0);
         this.slowProfile = new Profile(
                 SLOW_X_NEUTRAL_M, SLOW_FOOT_PITCH_DEG, SLOW_ROLL_HIP_DEG, SLOW_ROLL_ANKLE_DEG,
                 backward ? SLOW_FLICK_BACK_DEG : SLOW_FLICK_FWD_DEG, SLOW_OUT_ROLL_DEG,
-                backward ? SLOW_STRIDE_HALF_BACK_M : SLOW_STRIDE_HALF_FWD_M, SLOW_LIFT_PEAK_M, true);
+                backward ? SLOW_STRIDE_HALF_BACK_M : SLOW_STRIDE_HALF_FWD_M, SLOW_LIFT_PEAK_M,
+                true, 0.0);
 
         this.fastCycle = buildCycle(this.fastProfile, backward);
+        this.fastSafeCycle = buildCycle(this.fastSafeProfile, backward);
         this.slowCycle = buildCycle(this.slowProfile, backward);
 
         double sgn = backward ? -1.0 : 1.0;
@@ -344,6 +370,15 @@ public final class ImprovedGaitWalker implements WalkSession {
         this.fastCloseRightLiftPose = solvePose(fastProfile, +1.00, -0.35 * sgn, 0.0, 0.85, 0.0, 0.65, 0.0, 0.65, 0.0, -0.30 * sgn, 0.0, 0.0, 0.0);
         this.fastReadySettleLPose = solvePose(fastProfile, +0.85, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
         this.fastReadySettleRPose = solvePose(fastProfile, -0.85, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+
+        this.fastSafeReadyPose = solvePose(fastSafeProfile, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+        this.fastSafeReadyShiftLPose = solvePose(fastSafeProfile, +1.00, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -0.40 * sgn, 0.0, 0.0, 0.0);
+        this.fastSafeFirstLiftRPose = solvePose(fastSafeProfile, +1.00, +0.35 * sgn, 0.0, 1.00, 0.0, 0.85, 0.0, 0.85, 0.0, +0.30 * sgn,
+                (TWO_PI * 2) / SAMPLES_PER_CYCLE, 0.0, 0.0);
+        this.fastSafeCloseLeftLiftPose = solvePose(fastSafeProfile, -1.00, 0.0, -0.35 * sgn, 0.0, 0.85, 0.0, 0.65, 0.0, 0.65, +0.30 * sgn, 0.0, 0.0, 0.0);
+        this.fastSafeCloseRightLiftPose = solvePose(fastSafeProfile, +1.00, -0.35 * sgn, 0.0, 0.85, 0.0, 0.65, 0.0, 0.65, 0.0, -0.30 * sgn, 0.0, 0.0, 0.0);
+        this.fastSafeReadySettleLPose = solvePose(fastSafeProfile, +0.85, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+        this.fastSafeReadySettleRPose = solvePose(fastSafeProfile, -0.85, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
 
         this.slowReadyPose = solvePose(slowProfile, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
         this.slowReadyShiftLPose = solvePose(slowProfile, +1.00, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -0.40 * sgn, 0.0, 0.0, 0.0);
@@ -369,9 +404,10 @@ public final class ImprovedGaitWalker implements WalkSession {
 
     /** Returns a copy of the precomputed 12-frame Fast Tall Ankle-Flick keyframe table. */
     public int[][] getFastStaticCycle() {
-        int[][] copy = new int[fastCycle.length][AXES];
-        for (int i = 0; i < fastCycle.length; i++) {
-            System.arraycopy(fastCycle[i], 0, copy[i], 0, AXES);
+        int[][] src = !safeMode ? fastCycle : fastSafeCycle;
+        int[][] copy = new int[src.length][AXES];
+        for (int i = 0; i < src.length; i++) {
+            System.arraycopy(src[i], 0, copy[i], 0, AXES);
         }
         return copy;
     }
@@ -396,22 +432,35 @@ public final class ImprovedGaitWalker implements WalkSession {
     }
 
     /** Returns the precomputed tall neutral ready pose (for unit verification). */
-    public int[] getReadyPose() { return (activeFastStatic ? fastReadyPose : slowReadyPose).clone(); }
+    public int[] getReadyPose() {
+        return (activeFastStatic ? (!safeMode ? fastReadyPose : fastSafeReadyPose) : slowReadyPose).clone();
+    }
 
     /** Returns the precomputed startup right-foot lift pose (for unit verification). */
-    public int[] getFirstLiftRPose() { return (activeFastStatic ? fastFirstLiftRPose : slowFirstLiftRPose).clone(); }
+    public int[] getFirstLiftRPose() {
+        return (activeFastStatic ? (!safeMode ? fastFirstLiftRPose : fastSafeFirstLiftRPose) : slowFirstLiftRPose).clone();
+    }
 
     /** Returns the precomputed closing left-foot lift pose (for unit verification). */
-    public int[] getCloseLeftLiftPose() { return (activeFastStatic ? fastCloseLeftLiftPose : slowCloseLeftLiftPose).clone(); }
+    public int[] getCloseLeftLiftPose() {
+        return (activeFastStatic ? (!safeMode ? fastCloseLeftLiftPose : fastSafeCloseLeftLiftPose) : slowCloseLeftLiftPose).clone();
+    }
 
     /** Returns the precomputed closing right-foot lift pose (for unit verification). */
-    public int[] getCloseRightLiftPose() { return (activeFastStatic ? fastCloseRightLiftPose : slowCloseRightLiftPose).clone(); }
+    public int[] getCloseRightLiftPose() {
+        return (activeFastStatic ? (!safeMode ? fastCloseRightLiftPose : fastSafeCloseRightLiftPose) : slowCloseRightLiftPose).clone();
+    }
 
     /** Seamlessly switches between Slow (165 ms + backward-lean accel) and Fast (105 ms open-loop) at the next DS boundary. */
     public void setFastStaticMode(boolean fast) {
         this.targetFastStatic = fast;
     }
 
+    public void setSafeMode(boolean safe) {
+        this.safeMode = safe;
+    }
+
+    public boolean isSafeMode() { return safeMode; }
     public boolean isFastStaticTarget() { return targetFastStatic; }
     public boolean isFastStaticActive() { return activeFastStatic; }
     public boolean isAccelActiveNow() { return accelActiveNow; }
@@ -493,9 +542,10 @@ public final class ImprovedGaitWalker implements WalkSession {
         rollTrimDeg = 0.0;
         lastPitchTrimDeg = 0.0;
 
-        int[] initReady = activeFastStatic ? fastReadyPose : slowReadyPose;
-        int[] initShiftL = activeFastStatic ? fastReadyShiftLPose : slowReadyShiftLPose;
-        int[] initFirstLiftR = activeFastStatic ? fastFirstLiftRPose : slowFirstLiftRPose;
+        boolean initFastOnly = activeFastStatic && !safeMode;
+        int[] initReady = activeFastStatic ? (initFastOnly ? fastReadyPose : fastSafeReadyPose) : slowReadyPose;
+        int[] initShiftL = activeFastStatic ? (initFastOnly ? fastReadyShiftLPose : fastSafeReadyShiftLPose) : slowReadyShiftLPose;
+        int[] initFirstLiftR = activeFastStatic ? (initFastOnly ? fastFirstLiftRPose : fastSafeFirstLiftRPose) : slowFirstLiftRPose;
 
         // 1) Tall, Zero-Jerk Lead-In:
         //    a) Settle gently (~8.4 mm below BOOT_POSE) into tall neutral stance (both feet flat).
@@ -591,7 +641,7 @@ public final class ImprovedGaitWalker implements WalkSession {
             if (activeFastStatic) {
                 accelActiveNow = false;
                 periodMs = fastStepPeriodMs(effSpeed);
-                wp = applyGazeToStaticFrame(fastCycle[stepIdx]);
+                wp = applyGazeToStaticFrame((!safeMode ? fastCycle : fastSafeCycle)[stepIdx]);
             } else {
                 double[] w = WAYPOINT_TEMPLATE[stepIdx];
                 if (sampleAccelerometerSlow(w[0])) {
@@ -628,17 +678,18 @@ public final class ImprovedGaitWalker implements WalkSession {
         accelActiveNow = false;
         if (!sentAny || MotionLock.isLocked()) return;
 
-        int[] endReady = activeFastStatic ? fastReadyPose : slowReadyPose;
+        boolean endFastOnly = activeFastStatic && !safeMode;
+        int[] endReady = activeFastStatic ? (endFastOnly ? fastReadyPose : fastSafeReadyPose) : slowReadyPose;
         int stopPeriod = activeFastStatic ? FAST_PERIOD_MS : SLOW_PERIOD_MS;
         if (liftedFirstFoot) {
             boolean closeOnRightStance = (stepIdx == 6);
             int closeStepMs = Math.max(stopPeriod, 145);
             int[] closeLift = closeOnRightStance
-                    ? (activeFastStatic ? fastCloseLeftLiftPose : slowCloseLeftLiftPose)
-                    : (activeFastStatic ? fastCloseRightLiftPose : slowCloseRightLiftPose);
+                    ? (activeFastStatic ? (endFastOnly ? fastCloseLeftLiftPose : fastSafeCloseLeftLiftPose) : slowCloseLeftLiftPose)
+                    : (activeFastStatic ? (endFastOnly ? fastCloseRightLiftPose : fastSafeCloseRightLiftPose) : slowCloseRightLiftPose);
             int[] closeSettle = closeOnRightStance
-                    ? (activeFastStatic ? fastReadySettleRPose : slowReadySettleRPose)
-                    : (activeFastStatic ? fastReadySettleLPose : slowReadySettleLPose);
+                    ? (activeFastStatic ? (endFastOnly ? fastReadySettleRPose : fastSafeReadySettleRPose) : slowReadySettleRPose)
+                    : (activeFastStatic ? (endFastOnly ? fastReadySettleLPose : fastSafeReadySettleLPose) : slowReadySettleLPose);
             if (!MotionLock.isLocked() && sender.send(closeLift.clone(), Math.round(closeStepMs * MOVE_OVERLAP))) {
                 cmdPose = closeLift;
                 sleepQuiet(nowMs() + closeStepMs);
@@ -839,11 +890,15 @@ public final class ImprovedGaitWalker implements WalkSession {
     public int[] samplePose(double phi, double dir, double ampScale) {
         double p = ((phi % TWO_PI) + TWO_PI) % TWO_PI;
         double sgn = (dir < 0.0) ? -1.0 : 1.0;
+        boolean fastOnly = activeFastStatic && !safeMode;
+        double xN = fastOnly ? FAST_ONLY_X_NEUTRAL_M : FAST_X_NEUTRAL_M;
+        double fpD = fastOnly ? FAST_ONLY_FOOT_PITCH_DEG : FAST_FOOT_PITCH_DEG;
+        double whD = fastOnly ? FAST_ONLY_WIDE_HIP_DEG : 0.0;
         Profile prof = (dir < 0.0)
-                ? new Profile(FAST_X_NEUTRAL_M, FAST_FOOT_PITCH_DEG, FAST_ROLL_HIP_DEG, FAST_ROLL_ANKLE_DEG,
-                        FAST_FLICK_BACK_DEG, FAST_OUT_ROLL_DEG, FAST_STRIDE_HALF_BACK_M, FAST_LIFT_PEAK_M, false)
-                : new Profile(FAST_X_NEUTRAL_M, FAST_FOOT_PITCH_DEG, FAST_ROLL_HIP_DEG, FAST_ROLL_ANKLE_DEG,
-                        FAST_FLICK_FWD_DEG, FAST_OUT_ROLL_DEG, FAST_STRIDE_HALF_FWD_M, FAST_LIFT_PEAK_M, false);
+                ? new Profile(xN, fpD, FAST_ROLL_HIP_DEG, FAST_ROLL_ANKLE_DEG,
+                        FAST_FLICK_BACK_DEG, FAST_OUT_ROLL_DEG, FAST_STRIDE_HALF_BACK_M, FAST_LIFT_PEAK_M, false, whD)
+                : new Profile(xN, fpD, FAST_ROLL_HIP_DEG, FAST_ROLL_ANKLE_DEG,
+                        FAST_FLICK_FWD_DEG, FAST_OUT_ROLL_DEG, FAST_STRIDE_HALF_FWD_M, FAST_LIFT_PEAK_M, false, whD);
 
         int n = WAYPOINT_TEMPLATE.length;
         double u = (p / TWO_PI) * n;
@@ -917,11 +972,11 @@ public final class ImprovedGaitWalker implements WalkSession {
         double rx = x0 + prof.strideHalf * rxMult;
         double lx = x0 + prof.strideHalf * lxMult;
 
-        // Exact symmetric URDF roll zero centers + subtle outward ankle roll on lifted swing foot
-        int hrR = (int) Math.round(R_HIP_ROLL_ZERO + prof.rollHip * rollNorm + rollTrim * 0.7);
-        int arR = (int) Math.round(R_ANKLE_ROLL_ZERO + prof.rollAnkle * rollNorm - prof.outRollDeg * outRNorm + rollTrim);
-        int hrL = (int) Math.round(L_HIP_ROLL_ZERO + prof.rollHip * rollNorm + rollTrim * 0.7);
-        int arL = (int) Math.round(L_ANKLE_ROLL_ZERO + prof.rollAnkle * rollNorm + prof.outRollDeg * outLNorm + rollTrim);
+        // Exact symmetric URDF roll zero centers + Fast-only wider level stance + subtle outward ankle roll on lifted swing foot
+        int hrR = (int) Math.round(R_HIP_ROLL_ZERO + prof.rollHip * rollNorm + prof.wideHipDeg + rollTrim * 0.7);
+        int arR = (int) Math.round(R_ANKLE_ROLL_ZERO + prof.rollAnkle * rollNorm + prof.wideHipDeg - prof.outRollDeg * outRNorm + rollTrim);
+        int hrL = (int) Math.round(L_HIP_ROLL_ZERO + prof.rollHip * rollNorm - prof.wideHipDeg + rollTrim * 0.7);
+        int arL = (int) Math.round(L_ANKLE_ROLL_ZERO + prof.rollAnkle * rollNorm - prof.wideHipDeg + prof.outRollDeg * outLNorm + rollTrim);
 
         // Swing ankle-piece flick-out: negative footPitch delta dorsiflexes toe UP (+flickDeg)!
         double fpR = stanceFp - prof.flickDeg * flickRNorm;

@@ -49,8 +49,9 @@ public final class AutonomyCenter {
     public static final long FACE_RECOG_INTERVAL_MS = 5_000L;
     private static final long LOCAL_FACE_MATCH_INTERVAL_MS = 2_500L;
     private static final long PIR_WALL_HOLD_MS = 2_200L;
-    private static final int DEFAULT_AVOID_SONAR_CM = 45;
+    private static final int DEFAULT_AVOID_SONAR_CM = 60;
     private static final int CLOSE_BACKUP_SONAR_CM = 30;
+    private static final long SONAR_WALL_HOLD_MS = 3_000L;
     private static final int CYCLE_SLOW_ENTER_CM = 82;
     private static final int CYCLE_FAST_EXIT_CM = 98;
     private static final long CYCLE_MIN_SWITCH_GAP_MS = 2_400L;
@@ -62,7 +63,8 @@ public final class AutonomyCenter {
     private static final long LEG_LOOKUP_COOLDOWN_MS = 7_500L;
     private static final long LEG_LOOKUP_HOLD_MS = 5_000L;
     private static final long KICK_COOLDOWN_MS = 8_000L;
-    private static final long BACKUP_DURATION_MS = 6_600L; // 3x previous 2200ms backup (same gait animation)
+    private static final long BACKUP_DURATION_FAST_MS = 5_000L;  // ~5s backup on Fast walk
+    private static final long BACKUP_DURATION_SLOW_MS = 10_000L; // ~10s backup on Slow walk
     private static final long CORNER_WINDOW_MS = 14_000L;
     private static final long BOREDOM_REST_MS = 75_000L;
     private static final int MAX_THOUGHT_LOG = 14;
@@ -690,6 +692,8 @@ public final class AutonomyCenter {
                 byte[] jpeg = captureBestEffortJpeg();
                 if (jpeg == null) {
                     recordThought(thinkingPhase, "warn", "Camera frame unavailable right now (" + m + ").");
+                    publishAutonomyUpdate();
+                    notifyChanged();
                     return;
                 }
                 if ("face".equals(m)) {
@@ -697,6 +701,8 @@ public final class AutonomyCenter {
                 } else {
                     inspectSceneWithPerception(jpeg, "manual_" + m, true, false);
                 }
+                publishAutonomyUpdate();
+                notifyChanged();
             }
         });
     }
@@ -1423,6 +1429,7 @@ public final class AutonomyCenter {
                     new AutonomousLifeRepertoire.ShuffleBag(random);
             int consecutiveWallHits = 0;
             int consecutiveSonarWallReadings = 0;
+            long sonarWallSinceMs = 0L;
             boolean turnLeftNext = true;
             boolean scanStartLeft = true;
             boolean ponderLeft = true;
@@ -1452,6 +1459,8 @@ public final class AutonomyCenter {
                     ledWalkSet = false;
                     walkStartedAtMs = 0L;
                     walkBurstStartedAtMs = 0L;
+                    consecutiveSonarWallReadings = 0;
+                    sonarWallSinceMs = 0L;
                     thinkingPhase = "FALL_RECOVERING";
                     recordThought("FALL_RECOVERING", "warn",
                             "Yielding to Fall Recovery — waiting cleanly until back upright.");
@@ -1479,6 +1488,8 @@ public final class AutonomyCenter {
                     ledWalkSet = false;
                     walkStartedAtMs = 0L;
                     walkBurstStartedAtMs = 0L;
+                    consecutiveSonarWallReadings = 0;
+                    sonarWallSinceMs = 0L;
                     while (roamingEnabled && !shutdownRequested
                             && (System.currentTimeMillis() < externalActionYieldUntilMs
                                 || (actionDirect != null && actionDirect.isPlaying())
@@ -1526,16 +1537,22 @@ public final class AutonomyCenter {
                     }
                 }
 
-                // Debounce sonar & visual wall readings
-                if (useSonar && sonarCm > 0 && sonarCm <= threshold) {
+                // Debounce sonar & visual wall readings (sonar must stay <= ~60 cm for > 3 seconds before backing up)
+                int sonarWallThresholdCm = Math.max(DEFAULT_AVOID_SONAR_CM, threshold);
+                if (useSonar && sonarCm > 0 && sonarCm <= sonarWallThresholdCm) {
                     consecutiveSonarWallReadings++;
+                    if (sonarWallSinceMs == 0L) {
+                        sonarWallSinceMs = now;
+                    }
                 } else {
                     consecutiveSonarWallReadings = 0;
+                    sonarWallSinceMs = 0L;
                 }
-                boolean sonarWall = useSonar && sonarCm > 0 && sonarCm <= threshold
-                        && (consecutiveSonarWallReadings >= 2 || sonarCm <= 22);
+                long sonarWallHeldMs = (sonarWallSinceMs > 0L) ? Math.max(0L, now - sonarWallSinceMs) : 0L;
+                boolean sonarWall = useSonar && sonarCm > 0 && sonarCm <= sonarWallThresholdCm
+                        && sonarWallHeldMs > SONAR_WALL_HOLD_MS;
                 boolean pirWall = usePir && pirTriggeredNow && consecutiveFaceFrames < 2 && consecutiveLegsFrames < 2;
-                boolean sonarConfirmsOpen = useSonar && sonarCm > (threshold + 25);
+                boolean sonarConfirmsOpen = useSonar && sonarCm > (sonarWallThresholdCm + 25);
                 boolean visualWall = pastWalkLeadIn && !sonarConfirmsOpen
                         && wallDetected && consecutiveVisualWallFrames >= 4 && wallConfidence >= 0.56f
                         && consecutiveFaceFrames == 0 && consecutiveLegsFrames == 0;
@@ -1877,6 +1894,7 @@ public final class AutonomyCenter {
                         if (kickObjectsEnabled && (System.currentTimeMillis() - lastKickAtMs) >= KICK_COOLDOWN_MS) {
                             consecutiveKickableFrames = 0;
                             consecutiveSonarWallReadings = 0;
+                            sonarWallSinceMs = 0L;
                             performBalancedKick(useLeft, "life_examined_kick");
                             if (!roamingEnabled || shutdownRequested || isFallRecoveryBusy()) continue;
                             // Watch where it went & do a happy little bounce!
@@ -1899,6 +1917,7 @@ public final class AutonomyCenter {
                         int itemPan = computePanForCenterX(kickableCenterX);
                         consecutiveKickableFrames = 0;
                         consecutiveSonarWallReadings = 0;
+                        sonarWallSinceMs = 0L;
                         ledWalkSet = false;
                         performBalancedKick(useLeft, "life_auto");
                         if (!roamingEnabled || shutdownRequested || isFallRecoveryBusy()) continue;
@@ -1920,6 +1939,7 @@ public final class AutonomyCenter {
                         lastWallAt = now;
                         consecutiveVisualWallFrames = 0;
                         consecutiveSonarWallReadings = 0;
+                        sonarWallSinceMs = 0L;
                         ledWalkSet = false;
 
                         boolean bigTurn = consecutiveWallHits >= 2;
@@ -1943,14 +1963,15 @@ public final class AutonomyCenter {
                             wallSource = "Camera wall ahead (" + Math.round(wallConfidence * 100f) + "%)";
                         }
 
-                        // Step 1: ALWAYS back up FIRST (3x duration = 6.6s, exact same backup gait!)
+                        // Step 1: ALWAYS back up FIRST (~5s on Fast walk, ~10s on Slow walk)
+                        long backupMs = resolveBackupDurationMs();
                         thinkingPhase = "BACKING_UP";
                         String backMsg = bigTurn
-                                ? ("Corner detected (" + wallSource + ") — backing up steadily before turning.")
-                                : ("Obstacle ahead (" + wallSource + ") — backing up steadily first before turning.");
+                                ? ("Corner detected (" + wallSource + ") — backing up for " + (backupMs / 1000L) + "s before turning.")
+                                : ("Obstacle ahead (" + wallSource + ") — backing up for " + (backupMs / 1000L) + "s before turning.");
                         recordThought("BACKING_UP", "avoid", backMsg);
                         publishAutonomyUpdate();
-                        if (!walkTimedStep(true, 1.0f, BACKUP_DURATION_MS)) break;
+                        if (!walkTimedStep(true, 1.0f, backupMs)) break;
                         if (isFallRecoveryBusy()) continue;
 
                         // Step 2: ONLY AFTER backup completes cleanly, glance left/right and turn!
@@ -2008,12 +2029,13 @@ public final class AutonomyCenter {
                         if (!waitForWalkStop(2600L)) break;
                         if (isFallRecoveryBusy()) continue;
 
-                        // Step 1: Back up FIRST (3x duration = 6.6s, exact same backup gait!)
+                        // Step 1: Back up FIRST (~5s on Fast walk, ~10s on Slow walk)
+                        long backupMs = resolveBackupDurationMs();
                         thinkingPhase = "BACKING_UP";
                         recordThought("BACKING_UP", "action",
-                                "Open space ahead — stepping back naturally before picking a fresh direction to explore.");
+                                "Open space ahead — stepping back for " + (backupMs / 1000L) + "s before picking a fresh direction to explore.");
                         publishAutonomyUpdate();
-                        if (!walkTimedStep(true, 1.0f, BACKUP_DURATION_MS)) break;
+                        if (!walkTimedStep(true, 1.0f, backupMs)) break;
                         if (isFallRecoveryBusy()) continue;
 
                         // Step 2: ONLY AFTER backup completes, turn in a random direction!
@@ -2164,7 +2186,16 @@ public final class AutonomyCenter {
                                 || act == AutonomousLifeRepertoire.LivelyAct.KARATE_KATA
                                 || act == AutonomousLifeRepertoire.LivelyAct.BALLET_GRACE
                                 || act == AutonomousLifeRepertoire.LivelyAct.DEEP_BREATH_ZEN
-                                || act == AutonomousLifeRepertoire.LivelyAct.ROYAL_SALUTE);
+                                || act == AutonomousLifeRepertoire.LivelyAct.ROYAL_SALUTE
+                                || act == AutonomousLifeRepertoire.LivelyAct.FENCING_DUEL
+                                || act == AutonomousLifeRepertoire.LivelyAct.MAGICIAN_TRICK
+                                || act == AutonomousLifeRepertoire.LivelyAct.GOALIE_SAVES
+                                || act == AutonomousLifeRepertoire.LivelyAct.NINJA_STEALTH
+                                || act == AutonomousLifeRepertoire.LivelyAct.T_REX_ROAR
+                                || act == AutonomousLifeRepertoire.LivelyAct.WEIGHTLIFT_PR
+                                || act == AutonomousLifeRepertoire.LivelyAct.CHEF_FLIP_SHOW
+                                || act == AutonomousLifeRepertoire.LivelyAct.ZOMBIE_SHUFFLE
+                                || act == AutonomousLifeRepertoire.LivelyAct.STATUE_FREEZE);
                         AutonomousLifeChoreographer.Stage[] actStages = AutonomousLifeRepertoire.buildStages(act);
                         int actDurMs = AutonomousLifeRepertoire.totalDurationMs(actStages);
                         if (guardBow) setFallPostureGuard(true);
@@ -2383,6 +2414,14 @@ public final class AutonomyCenter {
             return "Studying my surroundings in place. Nearest surface ahead is " + sonarCm + " cm away.";
         }
         return "Scanning the room thoughtfully — observing objects, lighting, and anyone nearby.";
+    }
+
+    private long resolveBackupDurationMs() {
+        if (walkCenter == null) return BACKUP_DURATION_FAST_MS;
+        if (WalkCenter.WALK_MODE_SLOW.equals(walkCenter.getWalkMode())) {
+            return BACKUP_DURATION_SLOW_MS;
+        }
+        return walkCenter.isFastStaticEffective() ? BACKUP_DURATION_FAST_MS : BACKUP_DURATION_SLOW_MS;
     }
 
     private boolean walkTimedStep(boolean back, float speed, long durationMs) {
@@ -3515,15 +3554,21 @@ public final class AutonomyCenter {
         if (!hasCameraPermission()) return null;
         try {
             if (!cameraController.isStreaming()) {
-                CameraController.StartResult sr = cameraController.start(3500);
+                CameraController.StartResult sr = cameraController.start(5000);
                 if (sr.error != null) return null;
             }
-            CameraController.Frame f = cameraController.getLastFrame();
-            if (f != null && f.jpeg != null && f.jpeg.length > 0) {
-                return f.jpeg;
+            long waitDeadline = System.currentTimeMillis() + 1200;
+            while (System.currentTimeMillis() < waitDeadline) {
+                CameraController.Frame f = cameraController.getLastFrame();
+                if (f != null && f.jpeg != null && f.jpeg.length >= 100
+                        && (f.jpeg[0] & 0xFF) == 0xFF && (f.jpeg[1] & 0xFF) == 0xD8) {
+                    return f.jpeg;
+                }
+                if (!sleepInterruptibly(100)) return null;
             }
-            CameraController.PhotoResult pr = cameraController.takePhoto(480, 360, 4500);
-            if (pr != null && pr.jpeg != null && pr.jpeg.length > 0) {
+            CameraController.PhotoResult pr = cameraController.takePhoto(480, 360, 8000);
+            if (pr != null && pr.jpeg != null && pr.jpeg.length >= 100
+                    && (pr.jpeg[0] & 0xFF) == 0xFF && (pr.jpeg[1] & 0xFF) == 0xD8) {
                 return pr.jpeg;
             }
         } catch (Throwable t) {
