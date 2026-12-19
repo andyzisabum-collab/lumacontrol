@@ -295,6 +295,11 @@ const Alpha2Api = (function() {
     return api('autonomy/analyze_now', params);
   }
 
+  function autonomyCortexClearMemory(params) {
+    // Clear Neural Cortex radar/thought metrics and spatial room memory
+    return api('autonomy/cortex/clear_memory', params);
+  }
+
   function autonomyFaceRecogSet(params) {
     // 開關「人臉識別」(偵測到人臉即拍＋每 30 秒送 AI 辨識身分)
     return api('autonomy/face_recog/set', params);
@@ -703,6 +708,17 @@ const Alpha2Api = (function() {
   function chestVersion(params) {
     // 讀胸口 MCU 韌體版本 (sendCommand 51)
     return api('chest/version', params);
+  }
+
+  function gamesChessGesture(params) {
+    if (params && params.event != null) assertEnum(params.event, ['start', 'think', 'move', 'robot_capture', 'player_capture', 'check', 'robot_checkmate', 'player_checkmate', 'draw', 'reset'], 'event');
+    // Trigger a silent chess reaction gesture
+    return api('games/chess/gesture', params);
+  }
+
+  function gamesChessLed(params) {
+    // Enable or disable chess mode LED indication
+    return api('games/chess/led', params);
   }
 
   function gamesSoccerConfig(params) {
@@ -1566,10 +1582,7 @@ const Alpha2Api = (function() {
   }
 
   function walkMode(params) {
-    // Set or get walk mode (default walk mode is "fast" = Fast Static)
-    if (params && Object.prototype.hasOwnProperty.call(params, 'mode') && !params.mode) {
-      params = Object.assign({}, params, { mode: 'fast' });
-    }
+    // Set or get walk mode
     return api('walk/mode', params);
   }
 
@@ -1757,6 +1770,7 @@ const Alpha2Api = (function() {
     audioYoutubeStop,
     audioYoutubeSuggest,
     autonomyAnalyzeNow,
+    autonomyCortexClearMemory,
     autonomyFaceRecogSet,
     autonomyFollowSet,
     autonomyKickNow,
@@ -1811,6 +1825,8 @@ const Alpha2Api = (function() {
     chestUpgradeResume,
     chestUpgradeStatus,
     chestVersion,
+    gamesChessGesture,
+    gamesChessLed,
     gamesSoccerConfig,
     gamesSoccerStart,
     gamesSoccerStatus,

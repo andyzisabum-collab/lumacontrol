@@ -10670,6 +10670,19 @@ paths:
               schema:
                 $ref: '#/components/schemas/OkWrapper'
       operationId: autonomyRoamingSet_get
+  /api/autonomy/cortex/clear_memory:
+    get:
+      tags:
+      - autonomy
+      summary: Clear Neural Cortex radar/thought metrics and spatial room memory
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OkWrapper'
+      operationId: autonomyCortexClearMemory_get
   /api/autonomy/think/spark:
     get:
       tags:
@@ -10696,6 +10709,61 @@ paths:
               schema:
                 $ref: '#/components/schemas/OkWrapper'
       operationId: autonomyWallSensorSet_get
+  /api/games/chess/gesture:
+    get:
+      tags:
+      - core
+      summary: Trigger a silent chess reaction gesture
+      parameters:
+      - name: event
+        in: query
+        required: false
+        schema:
+          type: string
+          default: think
+          enum:
+          - start
+          - think
+          - move
+          - robot_capture
+          - player_capture
+          - check
+          - robot_checkmate
+          - player_checkmate
+          - draw
+          - reset
+      - name: led
+        in: query
+        required: false
+        schema:
+          type: boolean
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OkWrapper'
+      operationId: gamesChessGesture_get
+  /api/games/chess/led:
+    get:
+      tags:
+      - core
+      summary: Enable or disable chess mode LED indication
+      parameters:
+      - name: enabled
+        in: query
+        required: true
+        schema:
+          type: boolean
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OkWrapper'
+      operationId: gamesChessLed_get
   /api/games/soccer/config:
     get:
       tags:
