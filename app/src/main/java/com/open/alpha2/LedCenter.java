@@ -359,6 +359,7 @@ public final class LedCenter {
     public void showVolumeMeter() {
         postVolumeMeter(() -> {
             try {
+                if (isSpecialHeadPatternActive()) return;
                 android.media.AudioManager am = (android.media.AudioManager)
                         appContext.getSystemService(Context.AUDIO_SERVICE);
                 if (am == null) return;
@@ -866,7 +867,9 @@ public final class LedCenter {
             if (triggered) {
                 setHeadStripLedLong(1, 9); // 1 = 紅 (red), 9 = 最光（僅頭頂燈條，不改白眼）
             } else {
-                DirectLedController.stopHead5Mic();
+                if (!isSpecialHeadPatternActive()) {
+                    DirectLedController.stopHead5Mic();
+                }
             }
         } catch (Throwable t) {
             // 5-mic head/eye LED 路徑失敗時記 warning（PIR 警示只走這條路，不加 mouth fallback）。
@@ -991,7 +994,8 @@ public final class LedCenter {
     private static final long CHESS_LED_STEP_MS = 180L;
     private static final int CHESS_LED_EFFECT_MS = 520;
 
-    private volatile boolean soccerHeadActive = false;
+    private volatile boolean soccerCardHeadActive = false;
+    private volatile boolean soccerRunHeadActive = false;
     private volatile boolean chessHeadActive = false;
     private volatile boolean thinkingHeadActive = false;
     private volatile boolean thinkingYellowBreathe = false;
@@ -1013,7 +1017,8 @@ public final class LedCenter {
         Thread anim;
         Thread chessAnim;
         synchronized (headStatusLock) {
-            soccerHeadActive = false;
+            soccerCardHeadActive = false;
+            soccerRunHeadActive = false;
             chessHeadActive = false;
             thinkingHeadActive = false;
             thinkingYellowBreathe = false;
@@ -1030,31 +1035,60 @@ public final class LedCenter {
         headStatusExecutor.shutdownNow();
     }
 
+    /** True while Soccer checkerboard head LEDs own the top strip (card open OR match running). */
+    public boolean isSoccerHeadActive() {
+        return soccerCardHeadActive || soccerRunHeadActive;
+    }
+
     /** True while any high-priority animated/special head pattern owns the top LED strip. */
     public boolean isSpecialHeadPatternActive() {
-        return soccerHeadActive || chessHeadActive || musicSyncSources != 0 || thinkingHeadActive;
+        return isSoccerHeadActive() || chessHeadActive || musicSyncSources != 0 || thinkingHeadActive;
     }
 
     /** True while rainbow music-sync owns the top LED strip (songs, dances, or musical acts). */
     public boolean isMusicRainbowActive() {
-        return musicSyncSources != 0 && !soccerHeadActive && !chessHeadActive;
+        return musicSyncSources != 0 && !isSoccerHeadActive() && !chessHeadActive;
     }
 
     /**
      * Soccer Mode head LEDs: staggered white/off ("black") checkerboard across slots #1..#4
      * ({@code ON OFF / OFF ON / ON OFF / OFF ON}), leaving slot #5 (blue WiFi LED) untouched.
-     * Turns head LEDs #1..#4 cleanly OFF when Soccer stops!
+     * Kept ON while either the Soccer card is clicked open OR a Soccer match is actively running.
      */
     public void setSoccerHeadLed(boolean active) {
+        setSoccerRunHeadLed(active);
+    }
+
+    /** Controls Soccer checkerboard head LEDs when the Soccer card is clicked open/closed. */
+    public void setSoccerCardHeadLed(boolean active) {
+        boolean nowActive;
         synchronized (headStatusLock) {
-            soccerHeadActive = active;
+            soccerCardHeadActive = active;
+            nowActive = soccerCardHeadActive || soccerRunHeadActive;
         }
-        if (active) {
+        if (active && nowActive) {
             postHeadStatus(() -> {
-                if (!soccerHeadActive) return;
+                if (!isSoccerHeadActive()) return;
                 pushHeadFrame(HeadLedPatterns.soccerCheckerboardFrame(), Integer.MAX_VALUE);
             });
-        } else {
+        } else if (!nowActive) {
+            postHeadStatus(() -> restoreAfterPriorityRelease());
+        }
+    }
+
+    /** Controls Soccer checkerboard head LEDs while an autonomous Soccer match is running. */
+    public void setSoccerRunHeadLed(boolean active) {
+        boolean nowActive;
+        synchronized (headStatusLock) {
+            soccerRunHeadActive = active;
+            nowActive = soccerCardHeadActive || soccerRunHeadActive;
+        }
+        if (active && nowActive) {
+            postHeadStatus(() -> {
+                if (!isSoccerHeadActive()) return;
+                pushHeadFrame(HeadLedPatterns.soccerCheckerboardFrame(), Integer.MAX_VALUE);
+            });
+        } else if (!nowActive) {
             postHeadStatus(() -> restoreAfterPriorityRelease());
         }
     }
@@ -1153,7 +1187,7 @@ public final class LedCenter {
      * Coalesced &amp; rate-limited (~95ms) so audio/Visualizer threads never block or flood the driver.
      */
     public void pushMusicRainbowSample(int sourceBit, double bass, double high, long nowMs) {
-        if (soccerHeadActive || chessHeadActive || (musicSyncSources & sourceBit) == 0) return;
+        if (isSoccerHeadActive() || chessHeadActive || (musicSyncSources & sourceBit) == 0) return;
         if (com.ubtechinc.alpha.hardware.MotionLock.isFull() || PowerControl.isInSavePower()) return;
         if (lastMusicPushMs > 0L && (nowMs - lastMusicPushMs) < MUSIC_LED_MIN_INTERVAL_MS) {
             return;
@@ -1162,7 +1196,7 @@ public final class LedCenter {
         HeadLedPatterns.HeadFrame frame = rainbowBeatSync.update(bass, high, nowMs);
         boolean schedule = false;
         synchronized (headStatusLock) {
-            if (soccerHeadActive || chessHeadActive || (musicSyncSources & sourceBit) == 0) return;
+            if (isSoccerHeadActive() || chessHeadActive || (musicSyncSources & sourceBit) == 0) return;
             pendingMusicFrame = frame;
             if (!musicPushQueued) {
                 musicPushQueued = true;
@@ -1206,7 +1240,7 @@ public final class LedCenter {
             synchronized (headStatusLock) {
                 frame = pendingMusicFrame;
                 pendingMusicFrame = null;
-                if (frame == null || soccerHeadActive || chessHeadActive || musicSyncSources == 0) {
+                if (frame == null || isSoccerHeadActive() || chessHeadActive || musicSyncSources == 0) {
                     musicPushQueued = false;
                     return;
                 }
@@ -1217,7 +1251,7 @@ public final class LedCenter {
 
     private void restoreAfterPriorityRelease() {
         if (com.ubtechinc.alpha.hardware.MotionLock.isFull() || PowerControl.isInSavePower()) return;
-        if (soccerHeadActive) {
+        if (isSoccerHeadActive()) {
             pushHeadFrame(HeadLedPatterns.soccerCheckerboardFrame(), Integer.MAX_VALUE);
             return;
         }
@@ -1239,7 +1273,7 @@ public final class LedCenter {
     private void runChessYellowBreatheLoop() {
         int step = 0;
         while (chessHeadActive) {
-            if (!soccerHeadActive
+            if (!isSoccerHeadActive()
                     && !com.ubtechinc.alpha.hardware.MotionLock.isFull()
                     && !PowerControl.isInSavePower()) {
                 HeadLedPatterns.HeadFrame frame = HeadLedPatterns.yellowBreatheFrame(step++);
@@ -1256,7 +1290,7 @@ public final class LedCenter {
     private void runThinkingLoadingLoop() {
         int step = 0;
         while (thinkingHeadActive) {
-            if (!soccerHeadActive && !chessHeadActive && musicSyncSources == 0
+            if (!isSoccerHeadActive() && !chessHeadActive && musicSyncSources == 0
                     && !com.ubtechinc.alpha.hardware.MotionLock.isFull()
                     && !PowerControl.isInSavePower()) {
                 boolean eureka = android.os.SystemClock.elapsedRealtime() < thinkingEurekaUntilMs;
@@ -1314,7 +1348,9 @@ public final class LedCenter {
             if (triggered) {
                 setHeadStripLedLong(5, 9); // 5 = 紫 (purple), see led/head/set color-code comment
             } else {
-                DirectLedController.stopHead5Mic();
+                if (!isSpecialHeadPatternActive()) {
+                    DirectLedController.stopHead5Mic();
+                }
             }
         } catch (Throwable t) {
             Log.w(TAG, "applyObstacleIndicator: 5-mic head LED path failed", t);
@@ -1412,6 +1448,9 @@ public final class LedCenter {
     public HttpServer.ApiResponse ledHeadSet(Map<String, String> query) {
         // pure-direct: 5-mic 經 libhead_led.so JNI 直驅（DirectLedController），不再經 binder。
         String preset = ApiValidator.requireLedHeadPreset(query);
+        if (isSoccerHeadActive()) {
+            return MainActivity.sentReadyResponse(true, headerReady());
+        }
         if ("stop".equals(preset)) {
             boolean stopped = DirectLedController.stopHead5Mic();
             return MainActivity.sentReadyResponse(stopped, headerReady());
@@ -1465,6 +1504,9 @@ public final class LedCenter {
      *  頭：P4＝左 5 個（正序 bit 1,2,4,8,16），P3＝右 5 個（反序 16,8,4,2,1）；
      *  第 5 個是 wifi 位（關不實），見上面位置圖。 */
     public HttpServer.ApiResponse ledHeadRaw(Map<String, String> query) {
+        if (isSoccerHeadActive()) {
+            return MainActivity.sentReadyResponse(true, headerReady());
+        }
         int color = ApiValidator.requireColor(query);
         int brightness = ApiValidator.requireBrightness(query);
         int p3 = ApiValidator.requireIntRange(query, "p3", 0, 31);
@@ -1814,6 +1856,11 @@ public final class LedCenter {
             return SonarCenter.McpResult.err(
                     "preset must be one of [long, flash, breathe, chase, dual, stop], got: " + preset);
         }
+        if (isSoccerHeadActive()) {
+            boolean hReady = headerReady();
+            return new SonarCenter.McpResult(!hReady,
+                    "SOCCER_CHECKERBOARD_LOCKED (headerReady=" + hReady + ")");
+        }
         UbxErrorCode.API_ERROR_CODE code;
         if ("stop".equals(preset)) {
             code = MainActivity.directCode(DirectLedController.stopHead5Mic());
@@ -1853,6 +1900,11 @@ public final class LedCenter {
             return SonarCenter.McpResult.err(
                     "preset must be one of [long, flash, chase, dual, stop]"
                             + " (eye has no breathe), got: " + preset);
+        }
+        if (isSoccerHeadActive()) {
+            boolean eReady = headerReady();
+            return new SonarCenter.McpResult(!eReady,
+                    "SOCCER_CHECKERBOARD_LOCKED (headerReady=" + eReady + ")");
         }
         UbxErrorCode.API_ERROR_CODE code;
         if ("stop".equals(preset)) {

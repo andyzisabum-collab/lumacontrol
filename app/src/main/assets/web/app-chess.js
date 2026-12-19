@@ -164,6 +164,7 @@
   let gesturesEnabled = true;
   let ledEnabled = true;
   let gamesVisible = false;
+  let chessCardOpen = false;
   let ledActiveSent = false;
   let lastReactionKey = "chess_react_ready";
   let stats = { w: 0, d: 0, l: 0 };
@@ -584,15 +585,18 @@
   }
 
   // ---- Robot Silent Gesture & Yellow Breathing Head LED Helpers ----
+  function isChessCardActive() {
+    const card = el("chessArenaCard");
+    return !!(gamesVisible && (card ? card.open : chessCardOpen));
+  }
+
   function syncChessLed(wantOn) {
-    const shouldBeOn = !!(wantOn && gamesVisible && ledEnabled && !gameOver);
+    const shouldBeOn = !!(wantOn && isChessCardActive() && ledEnabled && !gameOver);
     if (shouldBeOn === ledActiveSent) return;
     ledActiveSent = shouldBeOn;
     if (typeof api === "function") {
       api("games/chess/led", { enabled: shouldBeOn ? "true" : "false" }).catch(function () {});
     }
-    const dot = el("chessLedBadge");
-    if (dot) dot.classList.toggle("is-breathing", shouldBeOn);
   }
 
   function sendRobotGesture(eventName) {
@@ -600,14 +604,20 @@
     if (typeof api !== "function") return;
     api("games/chess/gesture", {
       event: eventName,
-      led: (ledEnabled && gamesVisible && !gameOver) ? "true" : "false"
+      led: (ledEnabled && isChessCardActive() && !gameOver) ? "true" : "false"
     }).catch(function () {});
+  }
+
+  function formatReactionText(key) {
+    const prefix = safeT("chess_reaction_prefix", "Your Robot's Reaction: ");
+    const desc = safeT(key, "");
+    return prefix + desc;
   }
 
   function setReaction(key) {
     lastReactionKey = key;
     const node = el("chessRobotReaction");
-    if (node) node.textContent = safeT(key, "");
+    if (node) node.textContent = formatReactionText(key);
   }
 
   // ---- Captured Pieces & Material ----
@@ -701,7 +711,6 @@
   function renderHud() {
     if (!state) return;
     const statusEl = el("chessStatusText");
-    const badgeEl = el("chessTurnBadge");
     const robotCol = enemy(playerColor);
     const inChk = isInCheck(state, state.turn);
 
@@ -709,25 +718,16 @@
       if (gameOver) {
         statusEl.textContent = resultReason;
       } else if (aiThinking) {
-        statusEl.textContent = safeT("chess_status_thinking", "Robot is thinking…");
+        statusEl.textContent = safeT("chess_status_thinking", "Robot's turn — Thinking…");
       } else if (state.turn === playerColor) {
         statusEl.textContent = inChk
           ? safeT("chess_status_your_check", "Your turn — Check!")
           : safeT("chess_status_your_turn", "Your turn");
       } else {
         statusEl.textContent = inChk
-          ? safeT("chess_status_robot_check", "Robot in check…")
-          : safeT("chess_status_robot_turn", "Robot's turn…");
+          ? safeT("chess_status_robot_check", "Robot's turn — Check!")
+          : safeT("chess_status_robot_turn", "Robot's turn");
       }
-    }
-
-    if (badgeEl) {
-      badgeEl.classList.toggle("is-thinking", aiThinking);
-      badgeEl.classList.toggle("is-check", !gameOver && inChk);
-      badgeEl.classList.toggle("is-over", gameOver);
-      badgeEl.textContent = gameOver
-        ? safeT("chess_badge_done", "Game Over")
-        : (state.turn === "w" ? safeT("chess_side_white", "White") : safeT("chess_side_black", "Black"));
     }
 
     // Active buttons
@@ -742,14 +742,6 @@
     if (gChk) gChk.checked = gesturesEnabled;
     const lChk = el("chessLedToggle");
     if (lChk) lChk.checked = ledEnabled;
-
-    const ledBadge = el("chessLedBadge");
-    if (ledBadge) {
-      ledBadge.classList.toggle("is-breathing", ledEnabled && gamesVisible && !gameOver);
-      ledBadge.textContent = ledEnabled
-        ? safeT("chess_led_on", "Yellow LED · Thinking")
-        : safeT("chess_led_off", "LED Off");
-    }
 
     const undoBtn = el("chessUndoBtn");
     if (undoBtn) undoBtn.disabled = historyStack.length === 0 || aiThinking;
@@ -798,7 +790,7 @@
     }
 
     const rEl = el("chessRobotReaction");
-    if (rEl) rEl.textContent = safeT(lastReactionKey, "");
+    if (rEl) rEl.textContent = formatReactionText(lastReactionKey);
   }
 
   function renderAll() {
@@ -872,25 +864,63 @@
     const ended = checkGameEnd();
     if (!ended) {
       const nowCheck = isInCheck(state, state.turn);
-      if (byRobot) {
+      const capType = res.captured ? res.captured[1] : "";
+      const capInfo = computeCaptures();
+      const robotCol = enemy(playerColor);
+      const robotAdv = robotCol === "w" ? capInfo.adv : -capInfo.adv;
+      const ply = moveLog.length;
+
+      if (m.castle) {
+        setReaction("chess_react_castle");
+        sendRobotGesture("castle");
+      } else if (m.ep) {
+        setReaction("chess_react_en_passant");
+        sendRobotGesture("en_passant");
+      } else if (m.promo) {
+        setReaction("chess_react_promotion");
+        sendRobotGesture("promotion");
+      } else if (capType === "q") {
+        setReaction("chess_react_queen_capture");
+        sendRobotGesture("queen_capture");
+      } else if (byRobot) {
         if (res.captured) {
-          // Raise both arms high and cheer SILENTLY!
-          setReaction("chess_react_robot_capture");
-          sendRobotGesture("robot_capture");
+          if (robotAdv >= 3) {
+            setReaction("chess_react_confident_flex");
+            sendRobotGesture("confident_flex");
+          } else {
+            setReaction("chess_react_robot_capture");
+            sendRobotGesture("robot_capture");
+          }
         } else if (nowCheck) {
           setReaction("chess_react_check");
           sendRobotGesture("check");
+        } else if (ply % 8 === 0) {
+          setReaction("chess_react_stretch_focus");
+          sendRobotGesture("stretch_focus");
         } else {
           setReaction("chess_react_robot_move");
           sendRobotGesture("move");
         }
       } else {
         if (res.captured) {
-          setReaction("chess_react_player_capture");
-          sendRobotGesture("player_capture");
+          if (capType === "r" || capType === "b" || capType === "n") {
+            if (robotAdv <= -2) {
+              setReaction("chess_react_facepalm");
+              sendRobotGesture("facepalm");
+            } else {
+              setReaction("chess_react_clap_respect");
+              sendRobotGesture("clap_respect");
+            }
+          } else {
+            setReaction("chess_react_player_capture");
+            sendRobotGesture("player_capture");
+          }
         } else if (nowCheck) {
-          setReaction("chess_react_check");
-          sendRobotGesture("check");
+          setReaction("chess_react_fork_threat");
+          sendRobotGesture("fork_threat");
+        } else if (ply <= 4 || ply % 6 === 0) {
+          setReaction("chess_react_curious_peek");
+          sendRobotGesture("curious_peek");
         } else {
           setReaction("chess_react_thinking");
           sendRobotGesture("think");
@@ -1004,16 +1034,6 @@
     renderHud();
   };
 
-  window.chessTestCheer = function () {
-    setReaction("chess_react_robot_capture");
-    if (typeof api === "function") {
-      api("games/chess/gesture", {
-        event: "robot_capture",
-        led: (ledEnabled && gamesVisible) ? "true" : "false"
-      }).catch(function () {});
-    }
-  };
-
   window.chessUndoMove = function () {
     if (aiThinking || historyStack.length === 0) return;
     // Pop AI reply + player move when possible
@@ -1070,16 +1090,37 @@
     posCounts[stateKey(state)] = 1;
     setReaction("chess_react_start");
     syncChessLed(true);
-    if (gamesVisible) sendRobotGesture("start");
+    if (isChessCardActive()) sendRobotGesture("start");
     renderAll();
     if (playerColor === "b") {
       scheduleAiMove();
     }
   };
 
+  window.onChessCardToggled = function (open) {
+    chessCardOpen = !!open;
+    if (chessCardOpen) {
+      // Collapse Soccer card when idle so the head LEDs cleanly hand over to Chess breathing.
+      try {
+        const soccerCard = el("soccerGameCard");
+        const soccerRunning = typeof window.isGamesSoccerRunning === "function" && window.isGamesSoccerRunning();
+        if (soccerCard && soccerCard.open && !soccerRunning) {
+          soccerCard.open = false;
+        }
+      } catch (ign) {}
+      syncChessLed(true);
+      if (!state) window.chessNewGame();
+      else renderAll();
+    } else {
+      syncChessLed(false);
+    }
+  };
+
   window.chessOnGamesVisibilityChanged = function (visible) {
     gamesVisible = !!visible;
-    syncChessLed(gamesVisible && !gameOver);
+    const card = el("chessArenaCard");
+    chessCardOpen = !!(card && card.open);
+    syncChessLed(isChessCardActive() && !gameOver);
     if (gamesVisible && !state) {
       window.chessNewGame();
     } else if (gamesVisible) {
@@ -1093,6 +1134,8 @@
 
   function initChess() {
     playerColor = sidePref === "r" ? "w" : sidePref;
+    const card = el("chessArenaCard");
+    chessCardOpen = !!(card && card.open);
     state = createInitialState();
     posCounts = {};
     posCounts[stateKey(state)] = 1;

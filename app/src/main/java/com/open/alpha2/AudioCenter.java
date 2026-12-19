@@ -626,7 +626,7 @@ public final class AudioCenter {
                     ops.addAll(ledCenter.discoSystemLightsOps(false));
                     if (wasSysOn) ledCenter.discoMuteLed(false);
                 }
-                if (hu) {
+                if (hu && (ledCenter == null || !ledCenter.isSpecialHeadPatternActive())) {
                     ops.add(com.ubtechinc.alpha.hardware.DirectLedController.LedOp.head(
                             hc, DISCO_BRIGHTNESS, hp3, hp4, Integer.MAX_VALUE, 0, DISCO_HEAD_EFFECT_MS, 0));
                 }

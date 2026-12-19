@@ -2819,11 +2819,20 @@ body.gp-fs-open { overflow: hidden; }
   display: inline-flex;
   align-items: center;
   gap: 12px;
+  padding: 6px 12px 6px 8px;
+  border-radius: 18px;
   text-decoration: none;
   cursor: pointer;
   user-select: none;
   -webkit-user-select: none;
 }
+
+.luma-orb-light,
+.luma-orb-ring-light { display: none; }
+html[data-theme="light"] .luma-orb-dark,
+html[data-theme="light"] .luma-orb-ring-dark { display: none; }
+html[data-theme="light"] .luma-orb-light,
+html[data-theme="light"] .luma-orb-ring-light { display: inline; }
 
 .luma-emblem {
   position: relative;
@@ -5394,6 +5403,15 @@ html:not([data-theme="light"]) .chess-promo-card {
     inset 1px 0 0 rgba(255, 255, 255, 0.06);
 }
 
+html:not([data-theme="light"]) .luma-brand-lockup {
+  background: linear-gradient(145deg, rgba(36, 46, 74, 0.88) 0%, rgba(19, 25, 42, 0.92) 55%, rgba(13, 18, 32, 0.95) 100%);
+  border: 1px solid rgba(191, 219, 254, 0.24);
+  box-shadow:
+    0 8px 22px rgba(0, 0, 0, 0.34),
+    inset 0 1px 0 rgba(255, 255, 255, 0.18),
+    inset 0 -1px 0 rgba(59, 130, 246, 0.16);
+}
+
 html:not([data-theme="light"]) .luma-mobile-header,
 html:not([data-theme="light"]) .tab-bar {
   background: linear-gradient(180deg, rgba(20, 24, 36, 0.72), rgba(11, 14, 22, 0.66));
@@ -5436,7 +5454,6 @@ html:not([data-theme="light"]) .sync-dance-box {
 }
 
 html:not([data-theme="light"]) .lang-toggle,
-html:not([data-theme="light"]) .telemetry-pill,
 html:not([data-theme="light"]) .autonomy-sensor-pill {
   background: linear-gradient(180deg, rgba(255, 255, 255, 0.10), rgba(255, 255, 255, 0.04));
   backdrop-filter: blur(18px) saturate(160%);
@@ -5550,7 +5567,7 @@ html[data-theme="light"] .luma-brand-lockup {
     inset 0 -1.5px 0 rgba(194, 65, 12, 0.24);
 }
 html[data-theme="light"] .luma-emblem::before {
-  background: radial-gradient(circle, rgba(255, 255, 255, 0.55), transparent 70%);
+  background: radial-gradient(circle, rgba(254, 240, 138, 0.72), transparent 72%);
 }
 html[data-theme="light"] .luma-control-sub {
   color: rgba(255, 251, 235, 0.95);
@@ -5847,8 +5864,15 @@ html[data-theme="light"] .toggle-switch .toggle-track::before {
   box-shadow: 0 2px 6px rgba(180, 83, 9, 0.25);
 }
 
-/* Telemetry Pills, Sensor Pills & Badges */
-html[data-theme="light"] .telemetry-pill,
+/* Telemetry Pills, Sensor Pills & Badges (keep Home .telemetry-pill unboxed) */
+html[data-theme="light"] .telemetry-pill {
+  color: #7c4a12;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
 html[data-theme="light"] .autonomy-sensor-pill,
 html[data-theme="light"] .group-robot-chip,
 html[data-theme="light"] .autonomy-memory-chip,
@@ -6262,12 +6286,15 @@ html[data-theme="light"] .game-soon-ring {
   flex: 0 0 auto;
   z-index: 960;
 }
+html:not([data-theme="light"]) .luma-top-shell .luma-mobile-header,
+html[data-theme="light"] .luma-top-shell .luma-mobile-header,
 .luma-top-shell .luma-mobile-header {
   padding: 0;
   background: transparent;
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
-  border-bottom: none;
+  border: none;
+  box-shadow: none;
   flex: 1 1 auto;
   min-width: 0;
 }

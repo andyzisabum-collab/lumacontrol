@@ -131,7 +131,12 @@ public final class AutonomyCenter {
     private volatile int floorSweepsCount = 0;
     private volatile String lastThought = "Autonomous cortex ready. Toggle Autonomous Life or Thinking Mode to start.";
     private volatile String lastFaceIdentity = "Watching for faces (local recognition + 5s camera check)";
+    private static final long RECOGNIZED_PERSON_VISIBLE_MS = 8_000L;
     private volatile String lastRecognizedPersonName = "";
+    private volatile long lastRecognizedPersonAtMs = 0L;
+    private volatile boolean lastPublishedRecognizedActive = false;
+    private volatile String pendingLocalMatchName = "";
+    private volatile int pendingLocalMatchHits = 0;
     private volatile String lastFaceThumbB64 = "";
     private volatile int lastDetectedFaces = 0;
     private volatile int consecutiveFaceFrames = 0;
@@ -2610,11 +2615,16 @@ public final class AutonomyCenter {
             }
         } catch (Throwable ignored) {}
 
-        // 1) Fast on-device local signature match against KnownPeopleStore
+        // 1) Fast on-device V2/V1 signature match against KnownPeopleStore
         float[] querySig = CameraPerception.extractFaceSignature(
                 jpeg, lastFaceBoxX, lastFaceBoxY, lastFaceBoxW, lastFaceBoxH);
-        KnownPeopleStore.MatchResult localMatch = knownPeopleStore.matchSignature(querySig);
-        String localCandidate = (localMatch != null && localMatch.score >= KnownPeopleStore.LOCAL_MATCH_THRESHOLD)
+        float[] querySigV2 = CameraPerception.extractFaceSignatureV2(
+                jpeg, lastFaceBoxX, lastFaceBoxY, lastFaceBoxW, lastFaceBoxH);
+        KnownPeopleStore.MatchResult localMatch = knownPeopleStore.matchFace(querySig, querySigV2);
+        float localThresh = (localMatch != null && localMatch.isV2)
+                ? KnownPeopleStore.LOCAL_V2_MATCH_THRESHOLD
+                : KnownPeopleStore.LOCAL_MATCH_THRESHOLD;
+        String localCandidate = (localMatch != null && localMatch.score >= localThresh)
                 ? localMatch.profile.name : "";
         int localMatchPct = localMatch != null ? Math.round(localMatch.score * 100f) : 0;
 
@@ -2695,8 +2705,14 @@ public final class AutonomyCenter {
         }
 
         if (!resolvedName.isEmpty()) {
+            long seenNow = System.currentTimeMillis();
             lastRecognizedPersonName = resolvedName;
+            lastRecognizedPersonAtMs = seenNow;
+            lastPublishedRecognizedActive = true;
             knownPeopleStore.markSeen(resolvedName);
+            if (facesInFrame > 0 && querySigV2 != null) {
+                knownPeopleStore.updateV2Sample(resolvedName, querySigV2, false);
+            }
             detectedScene = "person";
             consciousnessEngine.onNovelObservation(System.currentTimeMillis(), cleanDesc, resolvedName);
             String identityLine = cleanDesc.isEmpty()
@@ -2818,6 +2834,8 @@ public final class AutonomyCenter {
             if (!recognized.isEmpty() || tags.personSeen) {
                 if (!recognized.isEmpty()) {
                     lastRecognizedPersonName = recognized;
+                    lastRecognizedPersonAtMs = System.currentTimeMillis();
+                    lastPublishedRecognizedActive = true;
                     knownPeopleStore.markSeen(recognized);
                     lastFaceIdentity = recognized + " — " + spoken;
                 }
@@ -3045,6 +3063,14 @@ public final class AutonomyCenter {
                 consecutiveFaceFrames++;
             } else {
                 consecutiveFaceFrames = 0;
+                pendingLocalMatchName = "";
+                pendingLocalMatchHits = 0;
+            }
+            boolean recognizedActiveNow = isRecognizedPersonActive(now);
+            if (lastPublishedRecognizedActive && !recognizedActiveNow) {
+                lastPublishedRecognizedActive = false;
+                publishAutonomyUpdate();
+                notifyChanged();
             }
             boolean due5s = faceRecogEnabled && (now - lastFaceRecogAtMs >= FACE_RECOG_INTERVAL_MS);
             boolean livingOwnsHead = livingIdleEnabled && livingIdle.isActivelyAnimating();
@@ -3151,17 +3177,46 @@ public final class AutonomyCenter {
         }
     }
 
+    private boolean isRecognizedPersonActive(long nowMs) {
+        return lastRecognizedPersonName != null && !lastRecognizedPersonName.isEmpty()
+                && lastRecognizedPersonAtMs > 0L
+                && (nowMs - lastRecognizedPersonAtMs) <= RECOGNIZED_PERSON_VISIBLE_MS;
+    }
+
     /** Fast local on-device face recognition against enrolled KnownPeopleStore (no cloud latency). */
     private void runFastLocalFaceMatch(byte[] jpeg) {
         try {
-            float[] sig = CameraPerception.extractFaceSignature(
+            float[] sigV1 = CameraPerception.extractFaceSignature(
                     jpeg, lastFaceBoxX, lastFaceBoxY, lastFaceBoxW, lastFaceBoxH);
-            KnownPeopleStore.MatchResult match = knownPeopleStore.matchSignature(sig);
-            if (match != null && match.score >= KnownPeopleStore.LOCAL_MATCH_THRESHOLD) {
+            float[][] sigV2Probes = CameraPerception.extractFaceSignatureV2Shifts(
+                    jpeg, lastFaceBoxX, lastFaceBoxY, lastFaceBoxW, lastFaceBoxH);
+            KnownPeopleStore.MatchResult match = knownPeopleStore.matchFace(sigV1, sigV2Probes);
+            float threshold = (match != null && match.isV2)
+                    ? KnownPeopleStore.LOCAL_V2_MATCH_THRESHOLD
+                    : KnownPeopleStore.LOCAL_MATCH_THRESHOLD;
+            float highConfThreshold = (match != null && match.isV2)
+                    ? KnownPeopleStore.LOCAL_V2_HIGH_CONF_THRESHOLD
+                    : KnownPeopleStore.LOCAL_V1_HIGH_CONF_THRESHOLD;
+
+            if (match != null && match.score >= threshold) {
                 String name = match.profile.name;
                 int pct = Math.round(match.score * 100f);
-                boolean newlyRecognized = !name.equalsIgnoreCase(lastRecognizedPersonName);
+                if (name.equalsIgnoreCase(pendingLocalMatchName)) {
+                    pendingLocalMatchHits++;
+                } else {
+                    pendingLocalMatchName = name;
+                    pendingLocalMatchHits = 1;
+                }
+                boolean committed = match.score >= highConfThreshold || pendingLocalMatchHits >= 2;
+                if (!committed) {
+                    return;
+                }
+                long now = System.currentTimeMillis();
+                boolean wasActive = isRecognizedPersonActive(now);
+                boolean newlyRecognized = !wasActive || !name.equalsIgnoreCase(lastRecognizedPersonName);
                 lastRecognizedPersonName = name;
+                lastRecognizedPersonAtMs = now;
+                lastPublishedRecognizedActive = true;
                 knownPeopleStore.markSeen(name);
                 lastFaceIdentity = "Recognized " + name + " (local match · " + pct + "%)";
                 try {
@@ -3175,18 +3230,22 @@ public final class AutonomyCenter {
                 }
                 publishAutonomyUpdate();
                 notifyChanged();
-            } else if (lastFaceIdentity == null || lastFaceIdentity.startsWith("Watching for faces")
-                    || lastFaceIdentity.startsWith("No ")) {
-                lastFaceIdentity = "Human detected (" + Math.max(1, lastDetectedFaces)
-                        + (lastDetectedFaces == 1 ? " face" : " faces") + ") — tap Remember to save name";
-                try {
-                    byte[] thumbJpeg = XiaozhiBridge.resizeJpegMaxEdge(jpeg, 180, 66);
-                    if (thumbJpeg != null && thumbJpeg.length > 0) {
-                        lastFaceThumbB64 = android.util.Base64.encodeToString(thumbJpeg, android.util.Base64.NO_WRAP);
-                    }
-                } catch (Throwable ignored) {}
-                publishAutonomyUpdate();
-                notifyChanged();
+            } else {
+                pendingLocalMatchName = "";
+                pendingLocalMatchHits = 0;
+                if (lastFaceIdentity == null || lastFaceIdentity.startsWith("Watching for faces")
+                        || lastFaceIdentity.startsWith("No ")) {
+                    lastFaceIdentity = "Human detected (" + Math.max(1, lastDetectedFaces)
+                            + (lastDetectedFaces == 1 ? " face" : " faces") + ") — tap Remember to save name";
+                    try {
+                        byte[] thumbJpeg = XiaozhiBridge.resizeJpegMaxEdge(jpeg, 180, 66);
+                        if (thumbJpeg != null && thumbJpeg.length > 0) {
+                            lastFaceThumbB64 = android.util.Base64.encodeToString(thumbJpeg, android.util.Base64.NO_WRAP);
+                        }
+                    } catch (Throwable ignored) {}
+                    publishAutonomyUpdate();
+                    notifyChanged();
+                }
             }
         } catch (Throwable ignored) {}
     }
@@ -3235,6 +3294,8 @@ public final class AutonomyCenter {
                 detectedScene = "person";
                 if (!recognized.isEmpty()) {
                     lastRecognizedPersonName = recognized;
+                    lastRecognizedPersonAtMs = System.currentTimeMillis();
+                    lastPublishedRecognizedActive = true;
                     knownPeopleStore.markSeen(recognized);
                     lastFaceIdentity = recognized + " — " + cleanDesc;
                 } else {
@@ -3679,6 +3740,8 @@ public final class AutonomyCenter {
             o.put("faceScansSent", faceScansSent.get());
             o.put("lastFaceIdentity", lastFaceIdentity);
             o.put("lastRecognizedPersonName", lastRecognizedPersonName);
+            o.put("lastRecognizedPersonAtMs", lastRecognizedPersonAtMs);
+            o.put("recognizedPersonActive", isRecognizedPersonActive(System.currentTimeMillis()));
             o.put("lastFaceThumbB64", lastFaceThumbB64);
             o.put("lastXiaozhiGreeting", xiaozhiBridge.getLastXiaozhiGreeting());
             o.put("lastXiaozhiGreetingAtMs", xiaozhiBridge.getLastXiaozhiGreetingAtMs());
@@ -3937,9 +4000,12 @@ public final class AutonomyCenter {
 
         String thumbB64 = "";
         float[] sig = null;
+        float[] sigV2 = null;
         if (jpeg != null && jpeg.length > 0) {
             detectPassiveFacesAndBox(jpeg);
             sig = CameraPerception.extractFaceSignature(
+                    jpeg, lastFaceBoxX, lastFaceBoxY, lastFaceBoxW, lastFaceBoxH);
+            sigV2 = CameraPerception.extractFaceSignatureV2(
                     jpeg, lastFaceBoxX, lastFaceBoxY, lastFaceBoxW, lastFaceBoxH);
             byte[] thumbJpeg = XiaozhiBridge.resizeJpegMaxEdge(jpeg, 140, 68);
             thumbB64 = android.util.Base64.encodeToString(thumbJpeg, android.util.Base64.NO_WRAP);
@@ -3951,11 +4017,13 @@ public final class AutonomyCenter {
         }
         markInteresting();
 
-        KnownPeopleStore.PersonProfile saved = knownPeopleStore.upsert(cleanName, note, thumbB64, sig);
+        KnownPeopleStore.PersonProfile saved = knownPeopleStore.upsert(cleanName, note, thumbB64, sig, sigV2);
         if (saved == null) {
             return HttpServer.ApiResponse.error("failed to save person");
         }
         lastRecognizedPersonName = saved.name;
+        lastRecognizedPersonAtMs = System.currentTimeMillis();
+        lastPublishedRecognizedActive = true;
         lastFaceIdentity = "Remembered " + saved.name + (enrollFaces > 0 ? " (face locked)" : " (portrait saved)");
         recordThought(thinkingPhase, "face", "Remembered person: " + saved.name
                 + (saved.note.isEmpty() ? "" : (" (" + saved.note + ")")));
@@ -3966,6 +4034,7 @@ public final class AutonomyCenter {
             final String pName = saved.name;
             final String pThumb = thumbB64;
             final float[] pSig = sig;
+            final float[] pSigV2 = sigV2;
             photoExecutor.execute(new Runnable() {
                 @Override public void run() {
                     String q = "Briefly describe key visual appearance traits of " + pName
@@ -3975,7 +4044,7 @@ public final class AutonomyCenter {
                     if (r.ok && !r.text.isEmpty()) {
                         String cleanTraits = CameraPerception.parseAiSceneTags(r.text).cleanText;
                         if (!cleanTraits.isEmpty()) {
-                            knownPeopleStore.upsert(pName, cleanTraits, pThumb, pSig);
+                            knownPeopleStore.upsert(pName, cleanTraits, pThumb, pSig, pSigV2);
                             publishAutonomyUpdate();
                             notifyChanged();
                         }

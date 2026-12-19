@@ -18,9 +18,12 @@ import java.util.concurrent.atomic.AtomicLong;
  * 3D-URDF-verified flat-sole body poses sent via {@link UbxApi#sendPose20(int[], int)}, paired
  * with smooth yellow breathing head LEDs signifying deep thought (slot #5 WiFi LED strictly 0).
  *
- * <p>Supported events: {@code start}, {@code think}, {@code move}, {@code robot_capture}
- * (raises both arms high and cheers silently!), {@code player_capture}, {@code check},
- * {@code robot_checkmate}, {@code player_checkmate}, {@code draw}, {@code reset}.
+ * <p>Supported events (20 total, all silent): {@code start}, {@code think}, {@code move},
+ * {@code robot_capture}, {@code player_capture}, {@code check}, {@code robot_checkmate},
+ * {@code player_checkmate}, {@code draw}, {@code reset}, plus 10 extra reactions:
+ * {@code castle}, {@code en_passant}, {@code promotion}, {@code queen_capture}, {@code facepalm},
+ * {@code fork_threat}, {@code clap_respect}, {@code stretch_focus}, {@code confident_flex},
+ * and {@code curious_peek}.
  */
 public final class ChessGestureCenter {
     private static final String TAG = "ChessGestureCenter";
@@ -37,7 +40,9 @@ public final class ChessGestureCenter {
 
     private static final String[] VALID_EVENTS = {
             "start", "think", "move", "robot_capture", "player_capture",
-            "check", "robot_checkmate", "player_checkmate", "draw", "reset"
+            "check", "robot_checkmate", "player_checkmate", "draw", "reset",
+            "castle", "en_passant", "promotion", "queen_capture", "facepalm",
+            "fork_threat", "clap_respect", "stretch_focus", "confident_flex", "curious_peek"
     };
 
     private final Context appContext;
@@ -305,6 +310,132 @@ public final class ChessGestureCenter {
             return new AutonomousLifeChoreographer.Stage[] {
                     new AutonomousLifeChoreographer.Stage(place, 340, 320, "CHESS_MOVE_PLACE"),
                     new AutonomousLifeChoreographer.Stage(settle, 400, 300, "CHESS_MOVE_SETTLE")
+            };
+        }
+        if ("castle".equals(event)) {
+            // Side-to-side castle shuffle with alternating arm guard (silent king/rook swap)
+            int[] shiftL = pose(new int[]{86, 178, 128}, new int[]{118, 48, 112},
+                    LEG_POISE_R, LEG_POISE_L, 112, 124, 108, 118);
+            int[] shiftR = pose(new int[]{122, 192, 128}, new int[]{154, 62, 112},
+                    LEG_POISE_R, LEG_POISE_L, 124, 112, 132, 118);
+            return new AutonomousLifeChoreographer.Stage[] {
+                    new AutonomousLifeChoreographer.Stage(shiftL, 320, 320, "CHESS_CASTLE_L"),
+                    new AutonomousLifeChoreographer.Stage(shiftR, 340, 320, "CHESS_CASTLE_R"),
+                    new AutonomousLifeChoreographer.Stage(home, 420, 320, "CHESS_CASTLE_HOME")
+            };
+        }
+        if ("en_passant".equals(event)) {
+            // Cheeky sneaky lean + quick look left/right + elbow pump (silent)
+            int[] sneakL = pose(new int[]{84, 168, 136}, new int[]{136, 46, 114},
+                    LEG_POISE_R, LEG_POISE_L, 116, 120, 102, 122);
+            int[] sneakR = pose(new int[]{104, 186, 124}, new int[]{162, 74, 104},
+                    LEG_STRETCH_R, LEG_STRETCH_L, 120, 116, 138, 116);
+            int[] pump = pose(new int[]{68, 160, 122}, new int[]{172, 80, 118},
+                    LEG_STRETCH_R, LEG_STRETCH_L, 118, 118, 120, 112);
+            return new AutonomousLifeChoreographer.Stage[] {
+                    new AutonomousLifeChoreographer.Stage(sneakL, 280, 260, "CHESS_EP_L"),
+                    new AutonomousLifeChoreographer.Stage(sneakR, 280, 260, "CHESS_EP_R"),
+                    new AutonomousLifeChoreographer.Stage(pump, 260, 320, "CHESS_EP_PUMP"),
+                    new AutonomousLifeChoreographer.Stage(home, 440, 300, "CHESS_EP_HOME")
+            };
+        }
+        if ("promotion".equals(event)) {
+            // Regal crown arc overhead + proud slow nod (silent)
+            int[] crown = pose(new int[]{28, 152, 134}, new int[]{212, 88, 106},
+                    LEG_STRETCH_R, LEG_STRETCH_L, 114, 114, 120, 104);
+            int[] nod = pose(new int[]{28, 152, 134}, new int[]{212, 88, 106},
+                    LEG_STRETCH_R, LEG_STRETCH_L, 114, 114, 120, 122);
+            return new AutonomousLifeChoreographer.Stage[] {
+                    new AutonomousLifeChoreographer.Stage(crown, 440, 480, "CHESS_PROMO_CROWN"),
+                    new AutonomousLifeChoreographer.Stage(nod, 300, 360, "CHESS_PROMO_NOD"),
+                    new AutonomousLifeChoreographer.Stage(home, 500, 360, "CHESS_PROMO_HOME")
+            };
+        }
+        if ("queen_capture".equals(event)) {
+            // Dramatic double-arm wide spread + double bounce (silent)
+            int[] wide = pose(new int[]{42, 198, 118}, new int[]{198, 42, 122},
+                    LEG_STRETCH_R, LEG_STRETCH_L, 112, 112, 120, 104);
+            int[] tuck = pose(new int[]{74, 166, 134}, new int[]{166, 74, 106},
+                    LEG_POISE_R, LEG_POISE_L, 122, 122, 120, 122);
+            return new AutonomousLifeChoreographer.Stage[] {
+                    new AutonomousLifeChoreographer.Stage(wide, 340, 420, "CHESS_QUEEN_WIDE"),
+                    new AutonomousLifeChoreographer.Stage(tuck, 260, 280, "CHESS_QUEEN_TUCK"),
+                    new AutonomousLifeChoreographer.Stage(wide, 300, 420, "CHESS_QUEEN_WIDE2"),
+                    new AutonomousLifeChoreographer.Stage(home, 480, 340, "CHESS_QUEEN_HOME")
+            };
+        }
+        if ("facepalm".equals(event)) {
+            // One hand gently to forehead + slow head shake (silent)
+            int[] palmL = pose(new int[]{52, 148, 150}, ARM_HOME_L,
+                    LEG_POISE_R, LEG_POISE_L, 118, 118, 104, 130);
+            int[] palmR = pose(new int[]{52, 148, 150}, ARM_HOME_L,
+                    LEG_POISE_R, LEG_POISE_L, 118, 118, 134, 130);
+            return new AutonomousLifeChoreographer.Stage[] {
+                    new AutonomousLifeChoreographer.Stage(palmL, 420, 380, "CHESS_FACEPALM_L"),
+                    new AutonomousLifeChoreographer.Stage(palmR, 300, 360, "CHESS_FACEPALM_R"),
+                    new AutonomousLifeChoreographer.Stage(home, 480, 340, "CHESS_FACEPALM_HOME")
+            };
+        }
+        if ("fork_threat".equals(event)) {
+            // Double-look tactical scan left then right with guarded arms (silent)
+            int[] scanL = pose(new int[]{92, 176, 136}, new int[]{148, 64, 104},
+                    LEG_POISE_R, LEG_POISE_L, 114, 114, 100, 120);
+            int[] scanR = pose(new int[]{92, 176, 136}, new int[]{148, 64, 104},
+                    LEG_POISE_R, LEG_POISE_L, 114, 114, 140, 120);
+            return new AutonomousLifeChoreographer.Stage[] {
+                    new AutonomousLifeChoreographer.Stage(scanL, 260, 280, "CHESS_SCAN_L"),
+                    new AutonomousLifeChoreographer.Stage(scanR, 320, 280, "CHESS_SCAN_R"),
+                    new AutonomousLifeChoreographer.Stage(home, 400, 300, "CHESS_SCAN_HOME")
+            };
+        }
+        if ("clap_respect".equals(event)) {
+            // Gentle rhythmic two-arm silent applause in front of chest (silent)
+            int[] open = pose(new int[]{86, 188, 128}, new int[]{154, 52, 112},
+                    LEG_STRETCH_R, LEG_STRETCH_L, 118, 118, 120, 114);
+            int[] clap = pose(new int[]{86, 162, 146}, new int[]{154, 78, 94},
+                    LEG_STRETCH_R, LEG_STRETCH_L, 118, 118, 120, 118);
+            return new AutonomousLifeChoreographer.Stage[] {
+                    new AutonomousLifeChoreographer.Stage(open, 260, 160, "CHESS_CLAP_O1"),
+                    new AutonomousLifeChoreographer.Stage(clap, 200, 180, "CHESS_CLAP_C1"),
+                    new AutonomousLifeChoreographer.Stage(open, 220, 160, "CHESS_CLAP_O2"),
+                    new AutonomousLifeChoreographer.Stage(clap, 200, 220, "CHESS_CLAP_C2"),
+                    new AutonomousLifeChoreographer.Stage(home, 420, 300, "CHESS_CLAP_HOME")
+            };
+        }
+        if ("stretch_focus".equals(event)) {
+            // Wide arms stretch + look up slightly then lock back onto board (silent)
+            int[] reach = pose(new int[]{36, 196, 120}, new int[]{204, 44, 120},
+                    LEG_STRETCH_R, LEG_STRETCH_L, 114, 114, 120, 102);
+            int[] settle = pose(new int[]{92, 186, 128}, new int[]{148, 54, 112},
+                    LEG_POISE_R, LEG_POISE_L, 120, 120, 120, 128);
+            return new AutonomousLifeChoreographer.Stage[] {
+                    new AutonomousLifeChoreographer.Stage(reach, 480, 480, "CHESS_STRETCH_UP"),
+                    new AutonomousLifeChoreographer.Stage(settle, 440, 380, "CHESS_STRETCH_SETTLE"),
+                    new AutonomousLifeChoreographer.Stage(home, 420, 300, "CHESS_STRETCH_HOME")
+            };
+        }
+        if ("confident_flex".equals(event)) {
+            // Playful upright double-arm flex pose (silent)
+            int[] flex = pose(new int[]{62, 146, 146}, new int[]{178, 94, 94},
+                    LEG_STRETCH_R, LEG_STRETCH_L, 112, 112, 120, 108);
+            int[] holdTilt = pose(new int[]{62, 146, 146}, new int[]{178, 94, 94},
+                    LEG_STRETCH_R, LEG_STRETCH_L, 112, 112, 128, 110);
+            return new AutonomousLifeChoreographer.Stage[] {
+                    new AutonomousLifeChoreographer.Stage(flex, 380, 460, "CHESS_FLEX_UP"),
+                    new AutonomousLifeChoreographer.Stage(holdTilt, 280, 360, "CHESS_FLEX_POSE"),
+                    new AutonomousLifeChoreographer.Stage(home, 460, 320, "CHESS_FLEX_HOME")
+            };
+        }
+        if ("curious_peek".equals(event)) {
+            // Gentle lean-in with side-to-side head tilt peering at the board (silent)
+            int[] peekL = pose(new int[]{106, 192, 128}, new int[]{134, 48, 112},
+                    LEG_POISE_R, LEG_POISE_L, 116, 116, 106, 134);
+            int[] peekR = pose(new int[]{106, 192, 128}, new int[]{134, 48, 112},
+                    LEG_POISE_R, LEG_POISE_L, 116, 116, 134, 132);
+            return new AutonomousLifeChoreographer.Stage[] {
+                    new AutonomousLifeChoreographer.Stage(peekL, 380, 360, "CHESS_PEEK_L"),
+                    new AutonomousLifeChoreographer.Stage(peekR, 380, 360, "CHESS_PEEK_R"),
+                    new AutonomousLifeChoreographer.Stage(home, 440, 320, "CHESS_PEEK_HOME")
             };
         }
         // Default: "think" — chin ponder tilt looking down at the virtual board

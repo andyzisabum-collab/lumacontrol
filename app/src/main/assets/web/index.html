@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>Luma Control 3.1</title>
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3CradialGradient id='g' cx='34%25' cy='30%25' r='70%25'%3E%3Cstop offset='0%25' stop-color='%23ffffff'/%3E%3Cstop offset='42%25' stop-color='%23bfdbfe'/%3E%3Cstop offset='85%25' stop-color='%236366f1'/%3E%3Cstop offset='100%25' stop-color='%231e1b4b'/%3E%3C/radialGradient%3E%3C/defs%3E%3Ccircle cx='32' cy='32' r='26' fill='url(%23g)'/%3E%3Ccircle cx='32' cy='32' r='30' fill='none' stroke='%23bfdbfe' stroke-opacity='0.35' stroke-width='1.5'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="style.css?v=20261218g">
+<link rel="stylesheet" href="style.css?v=20261219a">
 <script>(function(){try{document.documentElement.setAttribute("data-theme",localStorage.getItem("ui_theme")==="light"?"light":"dark");}catch(e){document.documentElement.setAttribute("data-theme","dark");}})();</script>
 </head>
 <body class="has-log-dock">
@@ -24,9 +24,18 @@
               <stop offset="86%" stop-color="#7c98f8"/>
               <stop offset="100%" stop-color="#3b4b8c"/>
             </radialGradient>
+            <radialGradient id="lumaOrbSunM" cx="50%" cy="50%" r="54%">
+              <stop offset="0%" stop-color="#fffef5"/>
+              <stop offset="32%" stop-color="#fef9c3"/>
+              <stop offset="64%" stop-color="#fde68a"/>
+              <stop offset="88%" stop-color="#fcd34d"/>
+              <stop offset="100%" stop-color="#f59e0b"/>
+            </radialGradient>
           </defs>
-          <circle cx="20" cy="20" r="18.2" stroke="rgba(191,219,254,0.34)" stroke-width="1"/>
-          <circle cx="20" cy="20" r="12.6" fill="url(#lumaOrbM)"/>
+          <circle class="luma-orb-ring-dark" cx="20" cy="20" r="18.2" stroke="rgba(191,219,254,0.34)" stroke-width="1"/>
+          <circle class="luma-orb-ring-light" cx="20" cy="20" r="18.2" stroke="rgba(255,251,235,0.58)" stroke-width="1"/>
+          <circle class="luma-orb-dark" cx="20" cy="20" r="12.6" fill="url(#lumaOrbM)"/>
+          <circle class="luma-orb-light" cx="20" cy="20" r="12.6" fill="url(#lumaOrbSunM)"/>
           <path d="M16.2 12.2C16.6 14.3 17.7 15.4 19.8 15.8C17.7 16.2 16.6 17.3 16.2 19.4C15.8 17.3 14.7 16.2 12.6 15.8C14.7 15.4 15.8 14.3 16.2 12.2Z" fill="#ffffff" fill-opacity="0.92"/>
         </svg>
       </span>
@@ -98,9 +107,18 @@
               <stop offset="86%" stop-color="#7c98f8"/>
               <stop offset="100%" stop-color="#3b4b8c"/>
             </radialGradient>
+            <radialGradient id="lumaOrbSunD" cx="50%" cy="50%" r="54%">
+              <stop offset="0%" stop-color="#fffef5"/>
+              <stop offset="32%" stop-color="#fef9c3"/>
+              <stop offset="64%" stop-color="#fde68a"/>
+              <stop offset="88%" stop-color="#fcd34d"/>
+              <stop offset="100%" stop-color="#f59e0b"/>
+            </radialGradient>
           </defs>
-          <circle cx="20" cy="20" r="18.2" stroke="rgba(191,219,254,0.34)" stroke-width="1"/>
-          <circle cx="20" cy="20" r="12.6" fill="url(#lumaOrbD)"/>
+          <circle class="luma-orb-ring-dark" cx="20" cy="20" r="18.2" stroke="rgba(191,219,254,0.34)" stroke-width="1"/>
+          <circle class="luma-orb-ring-light" cx="20" cy="20" r="18.2" stroke="rgba(255,251,235,0.58)" stroke-width="1"/>
+          <circle class="luma-orb-dark" cx="20" cy="20" r="12.6" fill="url(#lumaOrbD)"/>
+          <circle class="luma-orb-light" cx="20" cy="20" r="12.6" fill="url(#lumaOrbSunD)"/>
           <path d="M16.2 12.2C16.6 14.3 17.7 15.4 19.8 15.8C17.7 16.2 16.6 17.3 16.2 19.4C15.8 17.3 14.7 16.2 12.6 15.8C14.7 15.4 15.8 14.3 16.2 12.2Z" fill="#ffffff" fill-opacity="0.92"/>
         </svg>
       </span>
@@ -502,7 +520,7 @@
 <div id="tab-games" class="tab-page">
   <div class="games-stack">
     <!-- 1. Autonomous Soccer Dropdown (Playable Now) -->
-    <details id="soccerGameCard" class="card games-soccer-card game-dropdown-card">
+    <details id="soccerGameCard" class="card games-soccer-card game-dropdown-card" ontoggle="if(typeof onSoccerCardToggled==='function') onSoccerCardToggled(this.open)">
       <summary class="game-dropdown-summary">
         <div class="game-dropdown-title-wrap">
           <div class="games-coming-icon game-dropdown-icon" aria-hidden="true">⚽</div>
@@ -512,7 +530,6 @@
           </div>
         </div>
         <div class="game-dropdown-meta">
-          <span id="soccerPhaseBadge" class="games-phase-badge" data-phase="idle" data-i18n="games_phase_idle">待命</span>
           <span class="game-dropdown-chevron" aria-hidden="true">▾</span>
         </div>
       </summary>
@@ -621,18 +638,16 @@
     </details>
 
     <!-- 2. Virtual Chess Arena Dropdown -->
-    <details id="chessArenaCard" class="card chess-arena-card game-dropdown-card">
+    <details id="chessArenaCard" class="card chess-arena-card game-dropdown-card" ontoggle="if(typeof onChessCardToggled==='function') onChessCardToggled(this.open)">
       <summary class="game-dropdown-summary">
         <div class="game-dropdown-title-wrap">
           <div class="games-coming-icon chess-icon-badge game-dropdown-icon" aria-hidden="true">♞</div>
           <div class="game-dropdown-text">
             <h2 data-i18n="games_chess_title">西洋棋對弈</h2>
-            <p class="game-dropdown-sub" data-i18n="games_chess_desc">螢幕虛擬棋盤，機械人會以無聲肢體動作與黃色呼吸頭燈回應每一步。</p>
+            <p class="game-dropdown-sub" data-i18n="games_chess_desc">Virtual on-screen chess, played against your robot. Pick between White, Black, or Random while your robot shows Thinking LEDs and reacts with physical gestures (if toggled on)</p>
           </div>
         </div>
         <div class="game-dropdown-meta">
-          <span id="chessLedBadge" class="telemetry-pill pill-amber chess-led-badge" data-i18n="chess_led_on">黃燈呼吸 · 思考中</span>
-          <span id="chessTurnBadge" class="telemetry-pill pill-cyan">White</span>
           <span class="game-dropdown-chevron" aria-hidden="true">▾</span>
         </div>
       </summary>
@@ -661,8 +676,8 @@
 
           <div class="chess-side-col">
             <div class="chess-status-box">
-              <div id="chessStatusText" class="chess-status-main" data-i18n="chess_status_your_turn">輪到你下棋</div>
-              <div id="chessRobotReaction" class="chess-reaction-line" data-i18n="chess_react_ready">機械人已就緒，全程靜音肢體回應。</div>
+              <div id="chessStatusText" class="chess-status-main" data-i18n="chess_status_your_turn">Your turn</div>
+              <div id="chessRobotReaction" class="chess-reaction-line">Your Robot's Reaction: Ready to play — physical reactions only.</div>
               <div id="chessStatsLine" class="chess-stats-line">W 0 · D 0 · L 0</div>
             </div>
 
@@ -686,7 +701,7 @@
 
             <div class="chess-toggles">
               <label class="inline-soft-toggle" for="chessGesturesToggle">
-                <span data-i18n="chess_toggle_gestures">無聲肢體回應</span>
+                <span data-i18n="chess_toggle_gestures">Physical Robot Reactions</span>
                 <span class="cyber-switch">
                   <input id="chessGesturesToggle" type="checkbox" checked onchange="chessToggleGestures(this.checked)">
                   <span class="cyber-switch-track"></span>
@@ -705,7 +720,6 @@
               <button type="button" onclick="chessNewGame()" data-i18n="chess_new_btn">新對局</button>
               <button type="button" id="chessUndoBtn" class="secondary" onclick="chessUndoMove()" data-i18n="chess_undo_btn">悔棋</button>
               <button type="button" id="chessResignBtn" class="secondary" onclick="chessResign()" data-i18n="chess_resign_btn">認輸</button>
-              <button type="button" class="secondary" onclick="chessTestCheer()" data-i18n="chess_cheer_btn">測試舉手歡呼</button>
             </div>
 
             <div class="chess-log-wrap">

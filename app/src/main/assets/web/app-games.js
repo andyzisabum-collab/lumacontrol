@@ -18,6 +18,8 @@
   ];
 
   let gamesTabVisible = false;
+  let soccerCardOpen = false;
+  let soccerLedActiveSent = false;
   let soccerState = {
     running: false,
     phase: "IDLE",
@@ -501,7 +503,6 @@
   function renderSoccerUi() {
     const playBtn = el("soccerPlayBtn");
     const stopBtn = el("soccerStopBtn");
-    const badge = el("soccerPhaseBadge");
     const eventText = el("soccerLiveEvent");
     const statPhase = el("soccerStatPhase");
     const statKicks = el("soccerStatKicks");
@@ -522,10 +523,6 @@
     }
 
     const pText = phaseLabel(soccerState.phase);
-    if (badge) {
-      badge.textContent = pText;
-      badge.setAttribute("data-phase", String(soccerState.phase || "IDLE").toLowerCase());
-    }
     if (statPhase) statPhase.textContent = pText;
     if (statKicks) statKicks.textContent = String(soccerState.kickCount || 0);
     if (statLeg) statLeg.textContent = legLabel(soccerState.lastKickLeg);
@@ -659,8 +656,43 @@
     });
   };
 
+  function isSoccerCardActive() {
+    const card = el("soccerGameCard");
+    return !!(gamesTabVisible && (card ? card.open : soccerCardOpen));
+  }
+
+  function syncSoccerLed(forceOff) {
+    const shouldBeOn = !forceOff && isSoccerCardActive();
+    if (shouldBeOn === soccerLedActiveSent) return;
+    soccerLedActiveSent = shouldBeOn;
+    if (typeof api === "function") {
+      api("games/soccer/led", { enabled: shouldBeOn ? "true" : "false" }).catch(function () {});
+    }
+  }
+
+  window.isGamesSoccerRunning = function () {
+    return !!soccerState.running;
+  };
+
+  window.onSoccerCardToggled = function (open) {
+    soccerCardOpen = !!open;
+    if (soccerCardOpen) {
+      // Collapse Chess card so Soccer's white/off checkerboard cleanly owns the head LEDs.
+      const chessCard = el("chessArenaCard");
+      if (chessCard && chessCard.open) {
+        chessCard.open = false;
+      }
+      syncSoccerLed(false);
+    } else {
+      syncSoccerLed(true);
+    }
+  };
+
   window.onGamesTabVisibilityChanged = function (visible) {
     gamesTabVisible = !!visible;
+    const sc = el("soccerGameCard");
+    soccerCardOpen = !!(sc && sc.open);
+    syncSoccerLed(!gamesTabVisible);
     try {
       if (typeof chessOnGamesVisibilityChanged === "function") {
         chessOnGamesVisibilityChanged(gamesTabVisible);
@@ -687,6 +719,8 @@
   });
 
   function initGamesTab() {
+    const sc = el("soccerGameCard");
+    soccerCardOpen = !!(sc && sc.open);
     renderSoccerUi();
     // Sync initial server state (color, walkMode, whether soccer is already running)
     refreshSoccerStatus();

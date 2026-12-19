@@ -947,6 +947,8 @@ public final class ApiDispatcher {
                 return soccerCenter != null ? soccerCenter.stop() : HttpServer.ApiResponse.error("soccer not initialised");
             case "games/soccer/config":
                 return soccerCenter != null ? soccerCenter.setConfig(query) : HttpServer.ApiResponse.error("soccer not initialised");
+            case "games/soccer/led":
+                return soccerCenter != null ? soccerCenter.ledResponse(query) : HttpServer.ApiResponse.error("soccer not initialised");
             case "games/chess/led":
                 return chessGestureCenter != null ? chessGestureCenter.ledResponse(query) : HttpServer.ApiResponse.error("chess not initialised");
             case "games/chess/gesture":

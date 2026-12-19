@@ -185,11 +185,12 @@
       || s.thinkingPhase === "RESTING"
       || s.thinkingPhase === "SLACKENED"
       || s.thinkingPhase === "BORED_RESTING";
+    const recognizedActive = !!(s.recognizedPersonActive && s.lastRecognizedPersonName);
     const socialActive = !restingActive && (s.thinkingPhase === "GREETING_HUMAN"
       || s.thinkingPhase === "LOOKING_UP"
       || !!s.faceLocked
       || !!s.headTiltedUp
-      || !!s.lastRecognizedPersonName);
+      || recognizedActive);
 
     const orb = el("autonomyOrb");
     if (orb) {
@@ -203,7 +204,13 @@
 
     const phaseBadge = el("autonomyPhaseBadge");
     if (phaseBadge) {
-      phaseBadge.textContent = phaseLabel(s.thinkingPhase, s);
+      if (recognizedActive && !s.servosSlackened) {
+        phaseBadge.textContent = isEn()
+          ? ("I see " + s.lastRecognizedPersonName + "!")
+          : ("我看到 " + s.lastRecognizedPersonName + "！");
+      } else {
+        phaseBadge.textContent = phaseLabel(s.thinkingPhase, s);
+      }
     }
 
     const moodBadge = el("autonomyMoodBadge");

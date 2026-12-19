@@ -260,9 +260,27 @@ public final class SoccerCenter {
             controlThread.setDaemon(true);
             controlThread.start();
         }
-        try { ledCenter.setSoccerHeadLed(true); } catch (Throwable ignored) {}
+        try { ledCenter.setSoccerRunHeadLed(true); } catch (Throwable ignored) {}
         Log.i(TAG, "Soccer started: color=" + ballColor.id + " walkMode=" + soccerWalkMode);
         return HttpServer.ApiResponse.ok(statusJson());
+    }
+
+    /** HTTP handler for {@code games/soccer/led?enabled=true|false} when the Soccer card opens/closes. */
+    public HttpServer.ApiResponse ledResponse(Map<String, String> query) {
+        boolean enabled = ApiValidator.requireBoolean(query, "enabled");
+        if (MotionLock.isFull() && enabled) {
+            return HttpServer.ApiResponse.ok("{\"ok\":true,\"enabled\":false,\"cardEnabled\":false,\"locked\":true}");
+        }
+        try {
+            if (ledCenter != null) {
+                ledCenter.setSoccerCardHeadLed(enabled);
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "setSoccerCardHeadLed failed: " + t.getMessage());
+        }
+        boolean active = ledCenter != null && ledCenter.isSoccerHeadActive();
+        return HttpServer.ApiResponse.ok("{\"ok\":true,\"enabled\":" + active
+                + ",\"cardEnabled\":" + enabled + "}");
     }
 
     public synchronized HttpServer.ApiResponse stop() {
@@ -272,6 +290,7 @@ public final class SoccerCenter {
 
     public void shutdown() {
         shutdownRequested = true;
+        try { if (ledCenter != null) ledCenter.setSoccerCardHeadLed(false); } catch (Throwable ignored) {}
         stopInternal("Shutdown");
     }
 
@@ -316,7 +335,7 @@ public final class SoccerCenter {
         try { walkCenter.setGazeOffset(0.0, 0.0); } catch (Throwable ignored) {}
         try { walkCenter.release(); } catch (Throwable ignored) {}
         try { ubxPlayer.stop(); } catch (Throwable ignored) {}
-        try { ledCenter.setSoccerHeadLed(false); } catch (Throwable ignored) {}
+        try { ledCenter.setSoccerRunHeadLed(false); } catch (Throwable ignored) {}
         try {
             if (standUpAfter && actionDirect != null && !isSlackened() && !MotionLock.isLocked()) {
                 actionDirect.standUp();
@@ -581,7 +600,7 @@ public final class SoccerCenter {
         try {
             // Lock head downward during ALL .ubx turns from the very first millisecond!
             ubxPlayer.setForcedHeadTiltDeg(SoccerBallLogic.SOCCER_LOOK_DOWN_TILT);
-            try { ledCenter.setSoccerHeadLed(true); } catch (Throwable ignored) {}
+            try { ledCenter.setSoccerRunHeadLed(true); } catch (Throwable ignored) {}
             lookDownNow(320);
             if (!sleepInterruptibly(380)) return;
 
@@ -741,7 +760,7 @@ public final class SoccerCenter {
             try { walkCenter.setGazeOffset(0.0, 0.0); } catch (Throwable ignored) {}
             try { walkCenter.release(); } catch (Throwable ignored) {}
             try { ubxPlayer.stop(); } catch (Throwable ignored) {}
-            try { ledCenter.setSoccerHeadLed(false); } catch (Throwable ignored) {}
+            try { ledCenter.setSoccerRunHeadLed(false); } catch (Throwable ignored) {}
         }
     }
 
