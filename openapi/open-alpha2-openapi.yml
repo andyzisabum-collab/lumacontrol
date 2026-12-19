@@ -7161,7 +7161,7 @@ paths:
         schema:
           type: string
           enum:
-          - off
+          - 'off'
           - one
           - all
       - $ref: '#/components/parameters/PanelToken'
