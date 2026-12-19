@@ -10292,9 +10292,9 @@ paths:
       tags:
       - stream
       summary: 相簿檔案串流 (jpg／mp4，支援 HTTP Range)
-      description: 播放 `/sdcard/DCIM/Alpha2` 內嘅 mp4／下載檔案。`name` 要同 `/api/camera/photos`
+      description: '播放 `/sdcard/DCIM/Alpha2` 內嘅 mp4／下載檔案。`name` 要同 `/api/camera/photos`
         回傳完全一樣；支援 `Range: bytes=...`（回 206），瀏覽器可以 seek。面板 token 啟用後要認證
-        （`<video>` 設不到 header，用 `?panel_token=` query；缺／錯回 401）。
+        （`<video>` 設不到 header，用 `?panel_token=` query；缺／錯回 401）。'
       parameters:
       - name: name
         in: query
@@ -10335,7 +10335,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/OkWrapper'
         '416':
-          description: Range 無法滿足（Content-Range: bytes */total）
+          description: 'Range 無法滿足（Content-Range: bytes */total）'
           content:
             application/json:
               schema:
