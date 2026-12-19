@@ -1258,17 +1258,6 @@ const Alpha2Api = (function() {
     return api('servo/enable/get', params);
   }
 
-  function servoRuntimeDisable(params) {
-    // 僅限本次執行期（RAM）停用／恢復舵機，重開機或斷電自動復原
-    if (params && params.id != null) assertRange(Number(params.id), 1, 22, 'id');
-    return api('servo/runtime-disable', params);
-  }
-
-  function servoRuntimeGet(params) {
-    // 查詢目前僅限本次執行期停用的舵機狀態
-    return api('servo/runtime-disable/get', params);
-  }
-
   function servoHardware(params) {
     if (params && params.id != null) assertRange(Number(params.id), 1, 22, 'id');
     // 讀單顆舵機硬件資訊（胸 cmd33 live query，純讀）
@@ -1310,6 +1299,17 @@ const Alpha2Api = (function() {
   function servoReadAll(params) {
     // 逐顆實際讀取全部 22 軸 trim（tuner 掃描 offset 用，官方節奏約十幾 ms 一粒）
     return api('servo/read-all', params);
+  }
+
+  function servoRuntimeDisable(params) {
+    if (params && params.id != null) assertRange(Number(params.id), 1, 22, 'id');
+    // Runtime-only (RAM) disable or restore a servo without persisting
+    return api('servo/runtime-disable', params);
+  }
+
+  function servoRuntimeDisableGet(params) {
+    // Get current runtime-only (RAM) disabled servo state
+    return api('servo/runtime-disable/get', params);
   }
 
   function servoSlacken(params) {
@@ -1549,11 +1549,6 @@ const Alpha2Api = (function() {
     return sysApi('discover', params);
   }
 
-  function systemUiTheme(params) {
-    // Sync web panel light/dark theme with the native on-robot Luma Control screen
-    return sysApi('ui/theme', params);
-  }
-
   function systemMusicList(params) {
     // (system) 列出 /sdcard/Music 音樂清單 (MusicController)
     return sysApi('music/list', params);
@@ -1593,6 +1588,12 @@ const Alpha2Api = (function() {
     if (params && params.percent != null) assertRange(Number(params.percent), 0, 100, 'percent');
     // (system) 設定音量 0-100%
     return sysApi('music/volume', params);
+  }
+
+  function systemUiTheme(params) {
+    if (params && params.theme != null) assertEnum(params.theme, ['light', 'dark'], 'theme');
+    // Get or set light/dark UI theme synchronized with the robot screen
+    return sysApi('ui/theme', params);
   }
 
   // ── upload ──────────────────────────────────────────────
@@ -1940,8 +1941,6 @@ const Alpha2Api = (function() {
     servoCalibrate,
     servoEnable,
     servoEnableGet,
-    servoRuntimeDisable,
-    servoRuntimeGet,
     servoHardware,
     servoHardwareAll,
     servoModifyId,
@@ -1949,6 +1948,8 @@ const Alpha2Api = (function() {
     servoPowerOn,
     servoRead,
     servoReadAll,
+    servoRuntimeDisable,
+    servoRuntimeDisableGet,
     servoSlacken,
     servoSonar,
     servoSonarGet,
@@ -1994,7 +1995,6 @@ const Alpha2Api = (function() {
     systemAuthStatus,
     systemAuthVerify,
     systemDiscover,
-    systemUiTheme,
     systemMusicList,
     systemMusicPause,
     systemMusicPlay,
@@ -2003,6 +2003,7 @@ const Alpha2Api = (function() {
     systemMusicStatus,
     systemMusicStop,
     systemMusicVolume,
+    systemUiTheme,
     walkImproved,
     walkMode,
     walkSpeed,

@@ -3369,6 +3369,65 @@ paths:
                       items:
                         type: integer
       operationId: servoVersionAll_get
+  /api/servo/runtime-disable:
+    get:
+      tags:
+      - servo
+      summary: Runtime-only (RAM) disable or restore a servo without persisting
+      parameters:
+      - $ref: '#/components/parameters/PanelToken'
+      - name: id
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 22
+      - name: disabled
+        in: query
+        required: false
+        schema:
+          type: boolean
+      - name: clear
+        in: query
+        required: false
+        schema:
+          type: boolean
+      responses:
+        '401':
+          description: Unauthorized (when panel token is enabled)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OkWrapper'
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OkWrapper'
+      operationId: servoRuntimeDisable_get
+  /api/servo/runtime-disable/get:
+    get:
+      tags:
+      - servo
+      summary: Get current runtime-only (RAM) disabled servo state
+      parameters:
+      - $ref: '#/components/parameters/PanelToken'
+      responses:
+        '401':
+          description: Unauthorized (when panel token is enabled)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OkWrapper'
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OkWrapper'
+      operationId: servoRuntimeDisableGet_get
   /api/servo/hardware:
     get:
       tags:
@@ -9110,6 +9169,35 @@ paths:
                           sizeBytes:
                             type: integer
       operationId: systemMusicList_get
+  /api/system/ui/theme:
+    get:
+      tags:
+      - system
+      summary: Get or set light/dark UI theme synchronized with the robot screen
+      parameters:
+      - $ref: '#/components/parameters/PanelToken'
+      - name: theme
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - light
+          - dark
+      responses:
+        '401':
+          description: Unauthorized (when panel token is enabled)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OkWrapper'
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OkWrapper'
+      operationId: systemUiTheme_get
   /api/system/discover:
     get:
       tags:

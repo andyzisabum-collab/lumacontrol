@@ -93,8 +93,8 @@
   }
 
   function syncState(silent) {
-    if (!window.Alpha2Api || typeof Alpha2Api.servoRuntimeGet !== "function") return Promise.resolve(null);
-    return Alpha2Api.servoRuntimeGet({}).then(function (json) {
+    if (!window.Alpha2Api || typeof Alpha2Api.servoRuntimeDisableGet !== "function") return Promise.resolve(null);
+    return Alpha2Api.servoRuntimeDisableGet({}).then(function (json) {
       if (!adoptResponse(json) && !silent) {
         setStatus(t("choreo_sync_failed"), "warn");
       }
