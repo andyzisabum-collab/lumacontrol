@@ -1,4 +1,4 @@
-# Open Alpha2
+# Luma Control 3.0
 
 > Language: English (this file) | [繁體中文](README_zh-Hant.md)
 
@@ -37,7 +37,7 @@ Swagger UI for the OpenAPI spec.
 
 ## Build / install
 
-Temurin JDK 11, Gradle 7.0 (wrapper), AGP 4.2.2, Android SDK (`compileSdk 25`),
+Temurin JDK 17+, Gradle 9.3.1 (wrapper), AGP 9.1.1, Android SDK (`compileSdk 25`),
 NDK `21.4.7075529`, CMake `3.10.2.4988404`. Vosk/JNA AARs are vendored in
 `app/libs`, so `--offline` builds need no Maven.
 
