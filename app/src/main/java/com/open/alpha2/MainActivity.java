@@ -719,7 +719,7 @@ public class MainActivity extends Activity implements XiaozhiBridge.HostState, G
 
         ensureRuntimePermissions();
 
-        Log.i(TAG, "Luma Control 3.1 - reachable at " + scheme + "://" + ip
+        Log.i(TAG, "Luma Control 3.2 - reachable at " + scheme + "://" + ip
                 + ":" + HttpServer.PORT + "/ from any browser on the same network");
         registerPanelUrlReceiver();
 

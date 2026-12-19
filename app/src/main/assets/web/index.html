@@ -3,9 +3,9 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-<title>Luma Control 3.1</title>
+<title>Luma Control 3.2</title>
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3CradialGradient id='g' cx='34%25' cy='30%25' r='70%25'%3E%3Cstop offset='0%25' stop-color='%23ffffff'/%3E%3Cstop offset='42%25' stop-color='%23bfdbfe'/%3E%3Cstop offset='85%25' stop-color='%236366f1'/%3E%3Cstop offset='100%25' stop-color='%231e1b4b'/%3E%3C/radialGradient%3E%3C/defs%3E%3Ccircle cx='32' cy='32' r='26' fill='url(%23g)'/%3E%3Ccircle cx='32' cy='32' r='30' fill='none' stroke='%23bfdbfe' stroke-opacity='0.35' stroke-width='1.5'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="style.css?v=20261219b">
+<link rel="stylesheet" href="style.css?v=20261219g">
 <script>(function(){try{document.documentElement.setAttribute("data-theme",localStorage.getItem("ui_theme")==="light"?"light":"dark");}catch(e){document.documentElement.setAttribute("data-theme","dark");}})();</script>
 </head>
 <body class="has-log-dock">
@@ -56,7 +56,7 @@
             <circle cx="167" cy="23.2" r="2.5" fill="#93c5fd"/>
           </svg>
         </span>
-        <span class="luma-control-sub">control <span class="luma-version-pill">3.1</span></span>
+        <span class="luma-control-sub">control <span class="luma-version-pill">3.2</span></span>
       </span>
     </div>
   </header>
@@ -139,11 +139,11 @@
             <circle cx="167" cy="23.2" r="2.5" fill="#93c5fd"/>
           </svg>
         </span>
-        <span class="luma-control-sub">control <span class="luma-version-pill">3.1</span></span>
+        <span class="luma-control-sub">control <span class="luma-version-pill">3.2</span></span>
       </span>
     </div>
     <!-- 版本字串：入頁由 /api/status 的 appVersion（= build.gradle versionName）自動填，見 app-status.js refreshAppVersion() -->
-    <span class="side-brand-sub" id="sideBrandVersion">3.1</span>
+    <span class="side-brand-sub" id="sideBrandVersion">3.2</span>
   </div>
   <button class="tab-btn active" data-tab="tab-autonomy" onclick="switchTab('tab-autonomy')" data-i18n="nav_autonomy">✨ 主頁</button>
   <button class="tab-btn" data-tab="tab-games" onclick="switchTab('tab-games')" data-i18n="nav_games">🏆 遊戲</button>
@@ -1113,9 +1113,44 @@
         <div id="choreoSvgWrap" class="choreo-svg-wrap"></div>
       </section>
 
-      <section class="card choreo-list-card">
-        <div id="choreoGroups" class="choreo-groups"></div>
-      </section>
+      <div class="choreo-right-col">
+        <details id="choreoDescDropdown" class="card game-dropdown-card choreo-dropdown-card">
+          <summary class="game-dropdown-summary">
+            <div class="game-dropdown-title-wrap">
+              <div class="games-coming-icon game-dropdown-icon" aria-hidden="true">🧩</div>
+              <div class="game-dropdown-text">
+                <h2 data-i18n="choreo_desc_dropdown_title">Servo Descriptions / ID</h2>
+                <p class="game-dropdown-sub" data-i18n="choreo_desc_dropdown_sub">Expand to view all 22 servo IDs, torque classes, and names. Tap any card to mute or re-enable.</p>
+              </div>
+            </div>
+            <div class="game-dropdown-meta">
+              <span class="game-dropdown-chevron" aria-hidden="true">▾</span>
+            </div>
+          </summary>
+          <div class="game-dropdown-body">
+            <div id="choreoGroups" class="choreo-groups"></div>
+          </div>
+        </details>
+
+        <details id="puppetModeCard" class="card games-coming-card game-dropdown-card choreo-dropdown-card is-disabled" aria-disabled="true" ontoggle="if(this.open)this.open=false">
+          <summary class="game-dropdown-summary" tabindex="-1" aria-disabled="true" onclick="return false" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();return false;}">
+            <div class="game-dropdown-title-wrap">
+              <div class="games-coming-icon game-dropdown-icon" aria-hidden="true">🤖</div>
+              <div class="game-dropdown-text">
+                <h2 data-i18n="choreo_puppet_title">Puppet Mode</h2>
+                <p class="game-dropdown-sub" data-i18n="choreo_puppet_desc">Record and replay poses by physically moving your robot's joints.</p>
+              </div>
+            </div>
+            <div class="game-dropdown-meta">
+              <span class="game-soon-ring-badge">
+                <span class="game-soon-ring" aria-hidden="true"></span>
+                <span data-i18n="games_coming_soon_tag">即將推出</span>
+              </span>
+              <span class="game-dropdown-chevron" aria-hidden="true">▾</span>
+            </div>
+          </summary>
+        </details>
+      </div>
     </div>
 
     <section class="card choreo-note-card">
@@ -2511,9 +2546,9 @@
        3. 中間檔案之間沒有排序依賴（function hoisting），保持原 section 順序方便對照。
      尾段 inline <script> 會覆寫 window.onAccelSample，假設 app-accel.js 已定義原本版本——
      所以全部 <script src> 一定要行完才到那個 inline script。 -->
-<script src="app-core.js?v=20261219c"></script>
+<script src="app-core.js?v=20261219f"></script>
 <script src="api-client.js?v=20261219c"></script>
-<script src="app-status.js?v=20261219b"></script>
+<script src="app-status.js?v=20261219e"></script>
 <script src="app-actions.js?v=20261218b"></script>
 <script src="app-speech.js?v=20261117a"></script>
 <script src="app-vosk.js?v=20261001a"></script>
@@ -2537,7 +2572,7 @@
 <script src="app-autonomy.js?v=20261218d"></script>
 <script src="app-games.js?v=20261218b"></script>
 <script src="app-chess.js?v=20261218b"></script>
-<script src="app-choreograph.js?v=20261219b"></script>
+<script src="app-choreograph.js?v=20261219f"></script>
 <script src="app-log.js?v=20261218d"></script>
 
 <!-- ============================================================

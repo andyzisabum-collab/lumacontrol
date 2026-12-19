@@ -1,4 +1,4 @@
-# Luma Control 3.1
+# Luma Control 3.2
 
 > Language: English (this file) | [繁體中文](README_zh-Hant.md)
 
@@ -8,14 +8,14 @@ port `8888`; open `http://<robot-ip>:8888/` from a browser on the same Wi-Fi for
 the full control panel. `/blockly.html` is a block-programming page; `/docs` is
 Swagger UI for the OpenAPI spec.
 
-## What's New in Luma Control 3 & 3.1
+## What's New in Luma Control 3 & 3.2
 
-### Luma Control 3.1
+### Luma Control 3.2
 - **Dark theme by default** — boots directly into the obsidian liquid-glass dark
   theme (switchable to the light golden-orange liquid-glass theme from the top
   header menu).
 - **Redesigned on-robot app screen** — replaces the old light Open Alpha2 screen
-  with a dark liquid-glass **Luma Control 3.1** status screen featuring an
+  with a dark liquid-glass **Luma Control 3.2** status screen featuring an
   animated orb emblem, `ONLINE` badge, one-tap `Copy URL` card, and live
   **SONAR / PIR / MODE** tiles refreshing every **0.5 s**.
 - **20 new Autonomous Life acts** — expanded the repertoire to **40 acts** with

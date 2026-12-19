@@ -24,14 +24,14 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 
 /**
- * Native on-robot status screen styled to match both Luma Control 3.1 web
+ * Native on-robot status screen styled to match both Luma Control 3.2 web
  * interface themes (Dark Obsidian Glass & Light White/Golden-Orange Glass).
  *
  * Uses pure Android framework Views/Drawables for full API 19+ compatibility.
  */
 final class LumaStatusScreen {
 
-    // Exact Luma Control 3.1 dark palette (mirrors assets/web/style.css)
+    // Exact Luma Control 3.2 dark palette (mirrors assets/web/style.css)
     static final int BG_OBSIDIAN = 0xFF090B10;
     private static final int DARK_BRAND_TOP = 0xE0242E4A;
     private static final int DARK_BRAND_MID = 0xEB13192A;
@@ -60,7 +60,7 @@ final class LumaStatusScreen {
     private static final int DARK_BTN_INK = 0xFF0B1220;
     private static final int DARK_FOOTER = 0x8898A1B3;
 
-    // Exact Luma Control 3.1 light palette (mirrors html[data-theme="light"] in assets/web/style.css)
+    // Exact Luma Control 3.2 light palette (mirrors html[data-theme="light"] in assets/web/style.css)
     static final int BG_LIGHT_CREAM = 0xFFFFF4E0;
     private static final int LIGHT_BRAND_TOP = 0xFFFBBF24;
     private static final int LIGHT_BRAND_MID = 0xFFF59E0B;
@@ -146,7 +146,7 @@ final class LumaStatusScreen {
         LinearLayout content = new LinearLayout(context);
         content.setOrientation(LinearLayout.VERTICAL);
         content.setGravity(Gravity.CENTER_HORIZONTAL);
-        content.setPadding(dp(density, 20), dp(density, 24), dp(density, 20), dp(density, 24));
+        content.setPadding(dp(density, 14), dp(density, 18), dp(density, 14), dp(density, 18));
 
         // ---- Top brand row: Liquid-glass LUMA pill + ONLINE pill ----
         LinearLayout header = new LinearLayout(context);
@@ -154,7 +154,7 @@ final class LumaStatusScreen {
         header.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout.LayoutParams headerLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        headerLp.bottomMargin = dp(density, 18);
+        headerLp.bottomMargin = dp(density, 14);
         header.setLayoutParams(headerLp);
 
         brandPill = new LinearLayout(context);
@@ -166,8 +166,8 @@ final class LumaStatusScreen {
         brandPill.setLayoutParams(brandPillLp);
 
         orbView = new LumaOrbView(context);
-        LinearLayout.LayoutParams orbLp = new LinearLayout.LayoutParams(dp(density, 38), dp(density, 38));
-        orbLp.rightMargin = dp(density, 11);
+        LinearLayout.LayoutParams orbLp = new LinearLayout.LayoutParams(dp(density, 48), dp(density, 48));
+        orbLp.rightMargin = dp(density, 10);
         brandPill.addView(orbView, orbLp);
 
         LinearLayout brandStack = new LinearLayout(context);
@@ -175,11 +175,11 @@ final class LumaStatusScreen {
 
         wordmarkView = new TextView(context);
         wordmarkView.setText("LUMA");
-        wordmarkView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 21);
+        wordmarkView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 28);
         wordmarkView.setTextColor(Color.WHITE);
         wordmarkView.setTypeface(lumaBold);
         if (Build.VERSION.SDK_INT >= 21) {
-            wordmarkView.setLetterSpacing(0.16f);
+            wordmarkView.setLetterSpacing(0.12f);
         }
         wordmarkView.setIncludeFontPadding(false);
         brandStack.addView(wordmarkView);
@@ -191,21 +191,21 @@ final class LumaStatusScreen {
 
         controlLabelView = new TextView(context);
         controlLabelView.setText("control");
-        controlLabelView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
-        controlLabelView.setTypeface(lumaFont != null ? lumaFont : Typeface.DEFAULT);
+        controlLabelView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        controlLabelView.setTypeface(lumaBold);
         if (Build.VERSION.SDK_INT >= 21) {
-            controlLabelView.setLetterSpacing(0.10f);
+            controlLabelView.setLetterSpacing(0.06f);
         }
         subRow.addView(controlLabelView);
 
         versionPillView = new TextView(context);
-        versionPillView.setText("3.1");
-        versionPillView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f);
+        versionPillView.setText("3.2");
+        versionPillView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
         versionPillView.setTypeface(lumaBold);
-        versionPillView.setPadding(dp(density, 6.5f), dp(density, 1.5f), dp(density, 6.5f), dp(density, 1.5f));
+        versionPillView.setPadding(dp(density, 8), dp(density, 2), dp(density, 8), dp(density, 2));
         LinearLayout.LayoutParams vpLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        vpLp.leftMargin = dp(density, 6);
+        vpLp.leftMargin = dp(density, 7);
         subRow.addView(versionPillView, vpLp);
 
         brandStack.addView(subRow);
@@ -218,19 +218,19 @@ final class LumaStatusScreen {
         onlinePill = new LinearLayout(context);
         onlinePill.setOrientation(LinearLayout.HORIZONTAL);
         onlinePill.setGravity(Gravity.CENTER_VERTICAL);
-        onlinePill.setPadding(dp(density, 10), dp(density, 5), dp(density, 10), dp(density, 5));
+        onlinePill.setPadding(dp(density, 12), dp(density, 7), dp(density, 12), dp(density, 7));
 
         onlineDot = new View(context);
-        LinearLayout.LayoutParams dotLp = new LinearLayout.LayoutParams(dp(density, 7), dp(density, 7));
-        dotLp.rightMargin = dp(density, 6);
+        LinearLayout.LayoutParams dotLp = new LinearLayout.LayoutParams(dp(density, 10), dp(density, 10));
+        dotLp.rightMargin = dp(density, 7);
         onlinePill.addView(onlineDot, dotLp);
 
         onlineText = new TextView(context);
         onlineText.setText("ONLINE");
-        onlineText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
+        onlineText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
         onlineText.setTypeface(lumaBold);
         if (Build.VERSION.SDK_INT >= 21) {
-            onlineText.setLetterSpacing(0.08f);
+            onlineText.setLetterSpacing(0.06f);
         }
         onlinePill.addView(onlineText);
         header.addView(onlinePill);
@@ -240,12 +240,12 @@ final class LumaStatusScreen {
         // ---- Subtitle ----
         subtitleView = new TextView(context);
         subtitleView.setText("Open this address in a browser on the same Wi-Fi network");
-        subtitleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
-        subtitleView.setTypeface(lumaFont != null ? lumaFont : Typeface.DEFAULT);
+        subtitleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16.5f);
+        subtitleView.setTypeface(lumaBold);
         subtitleView.setLineSpacing(dp(density, 2), 1f);
         LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        subLp.bottomMargin = dp(density, 16);
+        subLp.bottomMargin = dp(density, 14);
         subtitleView.setLayoutParams(subLp);
         content.addView(subtitleView);
 
@@ -257,7 +257,7 @@ final class LumaStatusScreen {
 
         panelLinkView = new TextView(context);
         panelLinkView.setText(initialUrl);
-        panelLinkView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
+        panelLinkView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 24);
         panelLinkView.setTypeface(lumaBold);
         panelLinkView.setGravity(Gravity.CENTER);
         panelLinkView.setPadding(dp(density, 14), dp(density, 18), dp(density, 14), dp(density, 18));
@@ -274,8 +274,8 @@ final class LumaStatusScreen {
 
         tapHintView = new TextView(context);
         tapHintView.setText("Tap URL or button to copy");
-        tapHintView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
-        tapHintView.setTypeface(lumaFont != null ? lumaFont : Typeface.DEFAULT);
+        tapHintView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        tapHintView.setTypeface(lumaBold);
         tapHintView.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         btnRow.addView(tapHintView);
 
@@ -317,9 +317,9 @@ final class LumaStatusScreen {
 
         // ---- Subtle bottom brand note ----
         footerView = new TextView(context);
-        footerView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        footerView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
         footerView.setGravity(Gravity.CENTER);
-        footerView.setTypeface(lumaFont != null ? lumaFont : Typeface.DEFAULT);
+        footerView.setTypeface(lumaBold);
         LinearLayout.LayoutParams footLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         footLp.topMargin = dp(density, 4);
@@ -404,8 +404,8 @@ final class LumaStatusScreen {
 
         // Footer
         footerView.setText(light
-                ? "Luma Control 3.1 · Light Glass Interface"
-                : "Luma Control 3.1 · Dark Glass Interface");
+                ? "Luma Control 3.2 · Light Glass Interface"
+                : "Luma Control 3.2 · Dark Glass Interface");
         footerView.setTextColor(light ? LIGHT_FOOTER : DARK_FOOTER);
 
         // Re-apply theme-aware colors to current live sensor readings immediately
@@ -502,14 +502,14 @@ final class LumaStatusScreen {
 
         TextView lbl = new TextView(context);
         lbl.setText(label);
-        lbl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f);
+        lbl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
         lbl.setTypeface(bold);
-        if (Build.VERSION.SDK_INT >= 21) lbl.setLetterSpacing(0.10f);
+        if (Build.VERSION.SDK_INT >= 21) lbl.setLetterSpacing(0.08f);
         tile.addView(lbl);
 
         TextView val = new TextView(context);
         val.setText(initialVal);
-        val.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        val.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
         val.setTypeface(bold != null ? bold : (regular != null ? regular : Typeface.DEFAULT_BOLD));
         val.setSingleLine(true);
         val.setPadding(0, dp(density, 4), 0, 0);
@@ -544,10 +544,10 @@ final class LumaStatusScreen {
     private static TextView makeSectionLabel(Context context, float density, Typeface bold, String text) {
         TextView label = new TextView(context);
         label.setText(text);
-        label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+        label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
         label.setTypeface(bold);
         if (Build.VERSION.SDK_INT >= 21) {
-            label.setLetterSpacing(0.11f);
+            label.setLetterSpacing(0.08f);
         }
         label.setPadding(0, 0, 0, dp(density, 10));
         return label;
@@ -557,13 +557,13 @@ final class LumaStatusScreen {
         Button b = new Button(context);
         b.setText(text);
         b.setAllCaps(false);
-        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17.5f);
         b.setTypeface(bold);
         b.setMinWidth(dp(density, 48));
         b.setMinHeight(dp(density, 48));
         b.setMinimumWidth(dp(density, 48));
         b.setMinimumHeight(dp(density, 48));
-        b.setPadding(dp(density, 18), dp(density, 10), dp(density, 18), dp(density, 10));
+        b.setPadding(dp(density, 20), dp(density, 12), dp(density, 20), dp(density, 12));
         if (Build.VERSION.SDK_INT >= 21) {
             b.setBackgroundTintList(null);
             b.setStateListAnimator(null);
@@ -629,7 +629,7 @@ final class LumaStatusScreen {
         return Math.round(value * density);
     }
 
-    /** Soft radial-glow backdrop mirroring Luma Control 3.1 dark & light mode CSS. */
+    /** Soft radial-glow backdrop mirroring Luma Control 3.2 dark & light mode CSS. */
     private static final class AmbientGlowView extends View {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private boolean lightMode = false;
@@ -715,7 +715,7 @@ final class LumaStatusScreen {
         }
     }
 
-    /** Crisp Canvas rendering of the Luma Control 3.1 orb emblem (blue in dark, sunlit yellow in light). */
+    /** Crisp Canvas rendering of the Luma Control 3.2 orb emblem (blue in dark, sunlit yellow in light). */
     private static final class LumaOrbView extends View {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Path star = new Path();

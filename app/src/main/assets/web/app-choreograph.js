@@ -7,31 +7,32 @@
 
   // Anatomical front-facing coordinates inside SVG viewBox="0 0 340 468".
   // Viewer-left = robot Right arm/leg; viewer-right = robot Left arm/leg.
+  // arrow: { x, y, dir: "ud" | "lr" } places a crisp double-headed arrow showing movement axis.
   const NODE_POS = {
-    19: { x: 170, y: 80,  r: 16, label: "YAW" },
-    20: { x: 170, y: 42,  r: 16, label: "PITCH" },
+    19: { x: 170, y: 80,  r: 16, arrow: { x: 199, y: 80,  dir: "lr" } },
+    20: { x: 170, y: 42,  r: 16, arrow: { x: 197, y: 42,  dir: "ud" } },
 
-    1:  { x: 112, y: 126, r: 16 },
-    2:  { x: 74,  y: 138, r: 15 },
-    3:  { x: 64,  y: 194, r: 15 },
+    1:  { x: 112, y: 126, r: 16, arrow: { x: 112, y: 98,  dir: "ud" } },
+    2:  { x: 74,  y: 138, r: 15, arrow: { x: 74,  y: 113, dir: "lr" } },
+    3:  { x: 64,  y: 194, r: 15, arrow: { x: 38,  y: 194, dir: "ud" } },
     17: { x: 58,  y: 250, r: 15 },
 
-    4:  { x: 228, y: 126, r: 16 },
-    5:  { x: 266, y: 138, r: 15 },
-    6:  { x: 276, y: 194, r: 15 },
+    4:  { x: 228, y: 126, r: 16, arrow: { x: 228, y: 98,  dir: "ud" } },
+    5:  { x: 266, y: 138, r: 15, arrow: { x: 266, y: 113, dir: "lr" } },
+    6:  { x: 276, y: 194, r: 15, arrow: { x: 302, y: 194, dir: "ud" } },
     18: { x: 282, y: 250, r: 15 },
 
-    7:  { x: 134, y: 254, r: 15 },
-    8:  { x: 128, y: 292, r: 15 },
-    9:  { x: 128, y: 344, r: 15 },
-    10: { x: 128, y: 396, r: 15 },
-    11: { x: 114, y: 432, r: 14 },
+    7:  { x: 134, y: 254, r: 15, arrow: { x: 106, y: 254, dir: "lr" } },
+    8:  { x: 128, y: 292, r: 15, arrow: { x: 103, y: 292, dir: "ud" } },
+    9:  { x: 128, y: 344, r: 15, arrow: { x: 103, y: 344, dir: "ud" } },
+    10: { x: 128, y: 396, r: 15, arrow: { x: 103, y: 396, dir: "ud" } },
+    11: { x: 114, y: 432, r: 14, arrow: { x: 114, y: 455, dir: "lr" } },
 
-    12: { x: 206, y: 254, r: 15 },
-    13: { x: 212, y: 292, r: 15 },
-    14: { x: 212, y: 344, r: 15 },
-    15: { x: 212, y: 396, r: 15 },
-    16: { x: 226, y: 432, r: 14 },
+    12: { x: 206, y: 254, r: 15, arrow: { x: 234, y: 254, dir: "lr" } },
+    13: { x: 212, y: 292, r: 15, arrow: { x: 237, y: 292, dir: "ud" } },
+    14: { x: 212, y: 344, r: 15, arrow: { x: 237, y: 344, dir: "ud" } },
+    15: { x: 212, y: 396, r: 15, arrow: { x: 237, y: 396, dir: "ud" } },
+    16: { x: 226, y: 432, r: 14, arrow: { x: 226, y: 455, dir: "lr" } },
 
     21: { x: 142, y: 190, r: 13 },
     22: { x: 198, y: 190, r: 13 },
@@ -267,11 +268,26 @@
 
       const txt = mk("text", {
         x: pos.x,
-        y: pos.y + (pos.label ? 4 : 4.5),
+        y: pos.y + 4.5,
         class: "choreo-node-id",
         "text-anchor": "middle",
       }, g);
       txt.textContent = String(id);
+
+      if (pos.arrow) {
+        const ax = pos.arrow.x;
+        const ay = pos.arrow.y;
+        const ag = mk("g", { class: "choreo-arrow", "aria-hidden": "true" }, g);
+        if (pos.arrow.dir === "ud") {
+          mk("line", { x1: ax, y1: ay - 8, x2: ax, y2: ay + 8 }, ag);
+          mk("polyline", { points: (ax - 3.5) + "," + (ay - 4.5) + " " + ax + "," + (ay - 8.5) + " " + (ax + 3.5) + "," + (ay - 4.5) }, ag);
+          mk("polyline", { points: (ax - 3.5) + "," + (ay + 4.5) + " " + ax + "," + (ay + 8.5) + " " + (ax + 3.5) + "," + (ay + 4.5) }, ag);
+        } else {
+          mk("line", { x1: ax - 8, y1: ay, x2: ax + 8, y2: ay }, ag);
+          mk("polyline", { points: (ax - 4.5) + "," + (ay - 3.5) + " " + (ax - 8.5) + "," + ay + " " + (ax - 4.5) + "," + (ay + 3.5) }, ag);
+          mk("polyline", { points: (ax + 4.5) + "," + (ay - 3.5) + " " + (ax + 8.5) + "," + ay + " " + (ax + 4.5) + "," + (ay + 3.5) }, ag);
+        }
+      }
 
       if (st === "muted") {
         // Subtle diagonal mute slash inside node ring

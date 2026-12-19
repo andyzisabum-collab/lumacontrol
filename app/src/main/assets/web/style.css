@@ -4151,11 +4151,14 @@ body.has-log-dock main {
    Slacken Servos Control & Frosted Glass Confirmation Modal
    ============================================================================ */
 
-.cockpit-pulse-orb.resting .orb-core {
-  background: radial-gradient(circle at 35% 30%, #e5e7eb 0%, #94a3b8 48%, #475569 100%);
-  box-shadow: 0 0 22px rgba(148, 163, 184, 0.25);
-  opacity: 0.72;
+.cockpit-pulse-orb.resting {
+  opacity: 0.74;
   animation: orb-breathe 7.2s ease-in-out infinite;
+}
+.cockpit-pulse-orb.resting .orb-core {
+  background: transparent;
+  box-shadow: none;
+  opacity: 0;
 }
 .cockpit-pulse-orb.resting .orb-ring {
   border-color: rgba(148, 163, 184, 0.22);
@@ -4723,7 +4726,7 @@ body.has-log-dock main {
 }
 
 /* ============================================================
- * Luma Control 3.1 · Version Pill & Disabled Safe Walk
+ * Luma Control 3.2 · Version Pill & Disabled Safe Walk
  * ============================================================ */
 .luma-version-pill {
   display: inline-flex;
@@ -5470,7 +5473,7 @@ html:not([data-theme="light"]) .tab-btn.active {
     0 6px 18px rgba(0, 0, 0, 0.22);
 }
 
-html:not([data-theme="light"]) button:not(.secondary):not(.danger-btn):not(.reboot-btn):not(.tab-btn):not(.sub-tab-btn):not(.cortex-spark-btn):not(.games-btn-play):not(.games-btn-stop):not(.games-color-chip):not(.chess-sq):not(.chip):not(.eq-preset-sq):not(.servo-sw):not(.luma-modal-deny):not(.luma-modal-confirm):not(.autonomy-sensor-pill):not(.category-btn):not(.vosk-model-btn):not(.slacken-btn) {
+html:not([data-theme="light"]) button:not(.secondary):not(.danger-btn):not(.reboot-btn):not(.tab-btn):not(.sub-tab-btn):not(.cortex-spark-btn):not(.games-btn-play):not(.games-btn-stop):not(.games-color-chip):not(.chess-sq):not(.chip):not(.eq-preset-sq):not(.servo-sw):not(.luma-modal-deny):not(.luma-modal-confirm):not(.autonomy-sensor-pill):not(.category-btn):not(.vosk-model-btn):not(.slacken-btn):not(.choreo-servo-card):not(.choreo-reenable-btn) {
   background: linear-gradient(180deg, #ffffff 0%, #e5edfb 100%);
   color: #0b1220;
   border: 1px solid rgba(255, 255, 255, 0.65);
@@ -5740,7 +5743,7 @@ html[data-theme="light"] .log-time {
 }
 
 /* Primary Buttons (Golden-Orange Liquid Glass) */
-html[data-theme="light"] button:not(.secondary):not(.danger-btn):not(.reboot-btn):not(.tab-btn):not(.sub-tab-btn):not(.cortex-spark-btn):not(.games-btn-stop):not(.games-color-chip):not(.chess-sq):not(.chip):not(.eq-preset-sq):not(.servo-sw):not(.luma-modal-deny):not(.luma-modal-confirm):not(.autonomy-sensor-pill):not(.category-btn):not(.vosk-model-btn):not(.slacken-btn) {
+html[data-theme="light"] button:not(.secondary):not(.danger-btn):not(.reboot-btn):not(.tab-btn):not(.sub-tab-btn):not(.cortex-spark-btn):not(.games-btn-stop):not(.games-color-chip):not(.chess-sq):not(.chip):not(.eq-preset-sq):not(.servo-sw):not(.luma-modal-deny):not(.luma-modal-confirm):not(.autonomy-sensor-pill):not(.category-btn):not(.vosk-model-btn):not(.slacken-btn):not(.choreo-servo-card):not(.choreo-reenable-btn) {
   background: linear-gradient(160deg, #fbbf24 0%, #f59e0b 48%, #ea580c 100%);
   color: #ffffff;
   border: 1px solid rgba(255, 255, 255, 0.72);
@@ -5749,7 +5752,7 @@ html[data-theme="light"] button:not(.secondary):not(.danger-btn):not(.reboot-btn
     inset 0 1.5px 0 rgba(255, 255, 255, 0.62),
     inset 0 -1.5px 0 rgba(180, 83, 9, 0.22);
 }
-html[data-theme="light"] button:not(.secondary):not(.danger-btn):not(.reboot-btn):not(.tab-btn):not(.sub-tab-btn):not(.cortex-spark-btn):not(.games-btn-stop):not(.games-color-chip):not(.chess-sq):not(.chip):not(.eq-preset-sq):not(.servo-sw):not(.luma-modal-deny):not(.luma-modal-confirm):not(.autonomy-sensor-pill):not(.category-btn):not(.vosk-model-btn):not(.slacken-btn):hover {
+html[data-theme="light"] button:not(.secondary):not(.danger-btn):not(.reboot-btn):not(.tab-btn):not(.sub-tab-btn):not(.cortex-spark-btn):not(.games-btn-stop):not(.games-color-chip):not(.chess-sq):not(.chip):not(.eq-preset-sq):not(.servo-sw):not(.luma-modal-deny):not(.luma-modal-confirm):not(.autonomy-sensor-pill):not(.category-btn):not(.vosk-model-btn):not(.slacken-btn):not(.choreo-servo-card):not(.choreo-reenable-btn):hover {
   background: linear-gradient(160deg, #fcd34d 0%, #fb923c 50%, #ea580c 100%);
   box-shadow:
     0 10px 26px rgba(234, 88, 12, 0.30),
@@ -6475,6 +6478,9 @@ html[data-theme="light"] .top-prefs-divider {
   border-color: rgba(129, 140, 248, 0.5);
   color: #ffffff;
 }
+.choreo-reenable-btn:hover:not(:disabled) {
+  background: linear-gradient(135deg, #3b82f6, #6366f1);
+}
 .choreo-reenable-btn:disabled {
   opacity: 0.42;
   cursor: not-allowed;
@@ -6548,6 +6554,15 @@ html[data-theme="light"] .top-prefs-divider {
   grid-template-columns: minmax(290px, 370px) minmax(0, 1fr);
   gap: 16px;
   align-items: start;
+}
+.choreo-right-col {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+.choreo-dropdown-card {
+  margin-bottom: 0;
 }
 @media (max-width: 860px) {
   .choreo-layout {
@@ -6681,6 +6696,23 @@ html[data-theme="light"] .top-prefs-divider {
   stroke-linecap: round;
   pointer-events: none;
 }
+.choreo-arrow line,
+.choreo-arrow polyline {
+  fill: none;
+  stroke: #7dd3fc;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+.choreo-node.is-muted .choreo-arrow line,
+.choreo-node.is-muted .choreo-arrow polyline {
+  stroke: #fca5a5;
+}
+.choreo-node.is-saved-off .choreo-arrow line,
+.choreo-node.is-saved-off .choreo-arrow polyline {
+  stroke: rgba(148, 163, 184, 0.7);
+}
 
 .choreo-groups {
   display: flex;
@@ -6729,12 +6761,18 @@ html[data-theme="light"] .top-prefs-divider {
 .choreo-servo-card:hover,
 .choreo-servo-card.is-hover {
   transform: translateY(-1px);
+  background: rgba(30, 41, 59, 0.78);
   border-color: rgba(125, 211, 252, 0.65);
   box-shadow: 0 6px 16px rgba(2, 6, 23, 0.28);
 }
 .choreo-servo-card.is-muted {
   background: rgba(127, 29, 29, 0.26);
   border-color: rgba(248, 113, 113, 0.58);
+}
+.choreo-servo-card.is-muted:hover,
+.choreo-servo-card.is-muted.is-hover {
+  background: rgba(153, 27, 27, 0.36);
+  border-color: rgba(252, 165, 165, 0.8);
 }
 .choreo-servo-card.is-saved-off {
   opacity: 0.68;
@@ -6863,6 +6901,12 @@ html[data-theme="light"] .choreo-node.is-saved-off .choreo-node-bg {
   stroke: #64748b;
 }
 html[data-theme="light"] .choreo-node.is-saved-off .choreo-node-id { fill: #334155; }
+html[data-theme="light"] .choreo-arrow line,
+html[data-theme="light"] .choreo-arrow polyline { stroke: #0284c7; }
+html[data-theme="light"] .choreo-node.is-muted .choreo-arrow line,
+html[data-theme="light"] .choreo-node.is-muted .choreo-arrow polyline { stroke: #dc2626; }
+html[data-theme="light"] .choreo-node.is-saved-off .choreo-arrow line,
+html[data-theme="light"] .choreo-node.is-saved-off .choreo-arrow polyline { stroke: #64748b; }
 html[data-theme="light"] .choreo-node.is-hover .choreo-node-halo,
 html[data-theme="light"] .choreo-node:focus-visible .choreo-node-halo {
   stroke: #9a3412;
@@ -6881,12 +6925,18 @@ html[data-theme="light"] .choreo-servo-card {
 }
 html[data-theme="light"] .choreo-servo-card:hover,
 html[data-theme="light"] .choreo-servo-card.is-hover {
+  background: rgba(255, 255, 255, 0.96);
   border-color: rgba(234, 88, 12, 0.58);
   box-shadow: 0 6px 16px rgba(180, 83, 9, 0.14);
 }
 html[data-theme="light"] .choreo-servo-card.is-muted {
   background: rgba(254, 226, 226, 0.82);
   border-color: rgba(220, 38, 38, 0.55);
+}
+html[data-theme="light"] .choreo-servo-card.is-muted:hover,
+html[data-theme="light"] .choreo-servo-card.is-muted.is-hover {
+  background: rgba(254, 202, 202, 0.92);
+  border-color: rgba(185, 28, 28, 0.72);
 }
 html[data-theme="light"] .choreo-card-id,
 html[data-theme="light"] .choreo-card-name { color: #451a03; }
@@ -6918,6 +6968,9 @@ html[data-theme="light"] .choreo-reenable-btn {
   background: linear-gradient(135deg, #f59e0b, #ea580c);
   border-color: rgba(234, 88, 12, 0.45);
   color: #ffffff;
+}
+html[data-theme="light"] .choreo-reenable-btn:hover:not(:disabled) {
+  background: linear-gradient(135deg, #fbbf24, #f97316);
 }
 
 

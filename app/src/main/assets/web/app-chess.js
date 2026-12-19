@@ -1,4 +1,4 @@
-// Open Alpha2 / Luma Control 3.1 — Virtual Chess Arena (app-chess.js)
+// Open Alpha2 / Luma Control 3.2 — Virtual Chess Arena (app-chess.js)
 // Complete legal chess engine + alpha-beta AI + custom SVG pieces + silent robot gestures
 // + yellow breathing head LEDs signifying deep thought (NO sound effects!).
 (function () {
