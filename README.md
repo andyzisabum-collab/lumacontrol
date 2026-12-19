@@ -8,6 +8,58 @@ port `8888`; open `http://<robot-ip>:8888/` from a browser on the same Wi-Fi for
 the full control panel. `/blockly.html` is a block-programming page; `/docs` is
 Swagger UI for the OpenAPI spec.
 
+## What's New in Luma Control 3 & 3.1
+
+### Luma Control 3.1
+- **Dark theme by default** — boots directly into the obsidian liquid-glass dark
+  theme (switchable to the light golden-orange liquid-glass theme from the top
+  header menu).
+- **Redesigned on-robot app screen** — replaces the old light Open Alpha2 screen
+  with a dark liquid-glass **Luma Control 3.1** status screen featuring an
+  animated orb emblem, `ONLINE` badge, one-tap `Copy URL` card, and live
+  **SONAR / PIR / MODE** tiles refreshing every **0.5 s**.
+- **20 new Autonomous Life acts** — expanded the repertoire to **40 acts** with
+  **13 extra procedural soundscapes** (27 rendered cues total).
+- **Xiaozhi vision & self-take-photo fixes** — fixed photo upload so Xiaozhi can
+  actually see captured photos (TLS 1.2 + bundled CA verification for HTTPS,
+  plain HTTP allowed for LAN endpoints, synced device/client IDs, 12 s shutter
+  budget with preview-frame fallback, and removed duplicate thumbnail resizing
+  on manual analysis).
+- **Faster wall safety & live sensor switching** — sonar and PIR polling/UI
+  refresh upgraded to **0.5 s**, live WebSocket updates when switching sensors,
+  stale-sonar recovery, and removed redundant PIR-off serial chatter in Sonar
+  mode. Wall sensor options match real hardware: **Sonar + Camera**,
+  **PIR + Camera**, or **Camera Only** (no robot carries both Sonar and PIR).
+- **Emergency backup & slow-walk backup** — sonar readings **`≤ 30 cm`** trigger
+  an immediate **≥ 7 s emergency backup** (bypassing the 3 s hold). Slow-walk
+  mode now properly performs the **10 s backup** just like Cycle mode (`5 s` on
+  Fast walk).
+- **Fall Recovery OFF strictly obeyed** — when Fall Recovery is turned off in
+  Status, accelerometer sampling, orientation checks, and `BackStand` /
+  `FrontStand` get-up actions are ignored across both Autonomous Life and Power
+  Back On.
+- **Slacken / Power Back On button colors** — the single toggle button now stays
+  red for **Slacken Servos** and green for **Power Back On** in both dark and
+  light themes.
+- **Legacy PIR broadcast sync** — `com.ubtech.securityCamera.pirStatus` updates
+  the live PIR state cleanly.
+- **Games tab guard** — the **Boxing** ("Coming Soon") dropdown blocks click,
+  keyboard, focus, and programmatic/assistive toggling.
+
+### Luma Control 3
+- **12-tab liquid-glass control panel** — added **Home** (Autonomous Life
+  cockpit) and **Games** (**Soccer**, **Chess**, and **Boxing** coming soon).
+- **Top header preferences menu** — Language (`EN` / `中文`) and Theme
+  (`Dark` / `Light`) toggles moved out of Status into the header dropdown.
+- **Panel token removed** — no password/token lock screen on boot or browser
+  load for instant LAN access.
+- **Fast Static default gait** (`105 ms` period) alongside **Cycle** mode and
+  **Slow** (`165 ms`, currently marked under construction in the UI).
+- **Priority Slacken Servos / Power Back On** button with confirmation modal,
+  plus **Fall Slacken (>80°)** in Status.
+- **Overheat protection fix** — triggers only on real warning frames
+  (`level == 1`) instead of telemetry info frames (`level == 2`).
+
 ## Requirements
 
 - Robot: `alpha2_10005` 5-mic (Android 5.1.1) or `alpha2_10002` 2-mic
@@ -21,18 +73,16 @@ Swagger UI for the OpenAPI spec.
 
 ## Security
 
-- **Trusted LAN only** — plain HTTP, the token travels in clear text.
-- The panel is password-protected by default. On first launch the robot shows a
-  token (`XXXXX-XXXXX`) on its screen; the browser asks once. Every `/api/*`,
-  `/upload/*`, `/stream/*` and `/ws` call needs `Authorization: Bearer <token>`
-  (`?panel_token=` for `<img>`/WebSocket clients). Change or disable it in the
-  Experiment tab. Guessing is throttled per IP (HTTP 429 + `Retry-After`).
-  Clearing app data generates a new token.
-- Downloads (actions pack, Google TTS APK, Vosk models) use strict TLS (system
-  CAs + bundled Mozilla CA list, refresh with `scripts/update-cacert.py`),
-  restricted redirects and zip-slip / size-limited extraction. If a download
-  fails with a certificate error, check the robot's clock.
-- **Known gap**: Xiaozhi OTA + WebSocket connections skip certificate
+- **Trusted LAN only** — plain HTTP with no login or panel token required.
+  Legacy tokens are automatically cleared on startup; only expose port `8888`
+  on a trusted local network.
+- Downloads (actions pack, Google TTS APK, Vosk models) and HTTPS camera vision
+  uploads use strict TLS (`BundledCaSsl`: system CAs + bundled Mozilla CA list,
+  refresh with `scripts/update-cacert.py`), restricted redirects, and zip-slip /
+  size-limited extraction. Plain HTTP is allowed for self-hosted LAN vision
+  endpoints. If an HTTPS download or upload fails with a certificate error,
+  check the robot's clock.
+- **Known gap**: Xiaozhi OTA + WebSocket connections still skip certificate
   verification (`XiaozhiTrustAllSsl`).
 
 ## Build / install
@@ -56,10 +106,22 @@ uploads `open-alpha2-beta8.7.apk`.
 
 ## Control panel (`app/src/main/assets/web/`)
 
-English / Traditional Chinese, 10 tabs, live updates over WebSocket.
+English / Traditional Chinese and Dark (default) / Light liquid-glass themes in
+the top header menu; **12 tabs**, live updates over WebSocket.
 
-- **Status** — language, volume, device info, sonar chart, PIR alert,
-  accelerometer chart with tilt → LED, fall self-recovery switch.
+- **Home (Autonomous Life)** — **Slacken Servos / Power Back On** priority
+  toggle (red/green with confirmation modal), Autonomous Life roaming (**40**
+  acts with procedural soundscapes), thinking mode, auto-kick objects, follow
+  me, periodic look-at-world & face recognition greeting, living idle motion,
+  always-listening toggle, walk mode (**Fast** static default, **Cycle**, and
+  **Slow** marked under construction in the UI), and wall detection sensor
+  (**Sonar + Camera**, **PIR + Camera**, or **Camera Only** — **0.5 s** refresh,
+  `60 cm` / `> 3 s` backup, and immediate `≤ 30 cm` **≥ 7 s** emergency backup).
+- **Games** — collapsible cards for **Soccer** (multiplayer PvP marked Coming
+  Soon), **Chess**, and **Boxing** (locked, Coming Soon).
+- **Status** — volume, device info, sonar chart, PIR alert, accelerometer chart
+  with tilt → LED, **Fall Recovery** switch (off = accelerometer & get-up actions
+  completely ignored), and **Fall Slacken (>80°)**.
 - **Actions** — action list by category, play/stop, speed 0.5–2.0x.
 - **Servo** — 22 joints with live drag; live angle read-back
   (`servo/back-angle-all`, `servo/angle`, `servo/angle-restore`); servo
@@ -74,17 +136,20 @@ English / Traditional Chinese, 10 tabs, live updates over WebSocket.
   equalizer, random-motion and disco-LED options.
 - **LED** — head / eye / mouth presets.
 - **Camera** — MJPEG stream, snapshot, hi-res photo, mp4 recording, zoom,
-  pan-tilt joystick, mic listening, face tracking, colour tracking and object tracking (box a target in the preview; with
-  optional walk-follow). Album lists robot photos and mp4 videos (in-browser playback); photos
-  open in a zoomable/pannable viewer.
+  pan-tilt joystick, mic listening, face tracking, colour tracking and object
+  tracking (box a target in the preview; with optional walk-follow). Album lists
+  robot photos and mp4 videos (in-browser playback); photos open in a
+  zoomable/pannable viewer.
 - **Xiaozhi** — AI voice-chat bridge: pairing, connect, text chat, TTS output
-  choice, custom OTA/server, per-tool MCP enable/disable.
-- **Experiment** — panel token, boot-voice mode, resource downloads (Vosk
-  models, actions pack, Google TTS APK), **servo on/off switch** (default
-  1–20 on, 21–22 off; off = servo released first, then no TX/RX at all —
-  API, actions, IK, gamepad and reads all skip it; saved across restarts),
-  22-axis servo angle tuner with offset backup/restore, robot ID changer,
-  chest firmware upgrade, ONNX policy card, event log.
+  choice, custom OTA/server, per-tool MCP enable/disable, and working vision
+  photo analysis.
+- **Experiment** — boot-voice mode, resource downloads (Vosk models, actions
+  pack, Google TTS APK), ONNX policy card, **servo on/off switch** (default
+  1–20 on, 21–22 off; off = servo released first, then no TX/RX at all — API,
+  actions, IK, gamepad and reads all skip it; saved across restarts), group
+  mirror & multi-robot sync dance, 22-axis servo angle tuner with offset
+  backup/restore, servo ID changer, servo firmware upgrade, robot ID changer,
+  chest firmware upgrade, and WebSocket event log dock.
 - **Blockly** (`blockly.html`) — visual programming over the same API.
 
 Experimental (not yet verified on hardware): ONNX policy playback
@@ -107,15 +172,16 @@ actions), and backward walking.
 
 ## HTTP API
 
-Single source of truth: `openapi/open-alpha2-openapi.yml` (**238 paths**:
-228 under `/api/*`, plus `/upload/*`, `/stream/camera`, `/stream/mic`, `/ws`).
+Single source of truth: `openapi/open-alpha2-openapi.yml` (**295 paths**:
+284 under `/api/*`, plus `/upload/*`, `/stream/camera`, `/stream/album`,
+`/stream/mic`, `/ws`, `/`, and `/blockly.html`).
 `/api/system/*`, `/api/direct/*` and `/api/xiaozhi/*` are separate families;
 the browser calls the rest under `/api/alpha2/*`.
 
 Served on the robot: `/docs`, `/openapi.yml`, `/asyncapi.yml`,
 `/.well-known/openapi.json`, `/apis.yml`, `/llms.txt`.
 
-`assets/web/api-client.js` (228 typed wrappers) and `McpToolsGenerated.java`
+`assets/web/api-client.js` (285 typed wrappers) and `McpToolsGenerated.java`
 (29 MCP tools) are generated — never hand-edit:
 
 ```bash
@@ -137,7 +203,8 @@ exposes 29 tools: `self.robot.*` (actions, servos, LEDs, speak),
 
 - JVM unit/e2e tests (no Android needed): `scripts/test-apivalidator.py`
   (app tests + `app/src/e2e`), `test-serialcodec.py`, `test-headkeypoller.py`,
-  `test-policy.py`, `test-gaitwalker.py`.
+  `test-policy.py`, `test-gaitwalker.py`, `test-living-engine.py`,
+  `test-ubx-sync.py`, `test-youtube-music.py`.
 - `policy_tool.py` packs a policy for `policy/load`; `ubx_*.py` analyse `.ubx`
   action files; `ubx_to_gait.py` builds `assets/gait/walk_*.json`.
 - CI `check-openapi.yml` runs the drift checks, YAML validation, all tests above
@@ -153,7 +220,7 @@ exposes 29 tools: `self.robot.*` (actions, servos, LEDs, speak),
 
 ## Layout
 
-```
+```text
 app/                         UI server, API, all centers (com.open.alpha2)
   src/main/assets/web/       control panel + Blockly + generated api-client.js
   src/main/assets/semantic/  10 intent libraries
@@ -173,6 +240,8 @@ docs/                        onnx-policy.md, AlphaDeus comparison, legacy-beta3
 - No servo current feedback; the Servo tab shows the command pose plus
   on-demand angle reads. Chest `cmd6` reads briefly relax that servo — use
   `servo/angle-restore` to keep it loaded.
+- App polling refreshes sonar/PIR every **0.5 s**, though the chest MCU hardware
+  itself updates sonar roughly once per second.
 - After a chest firmware flash, power-cycle the robot; the power LED goes
   blue → red → green, and steady green means done.
 
