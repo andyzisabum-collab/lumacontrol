@@ -545,6 +545,17 @@ public final class DeviceStatus implements SensorEventListener {
 
     public boolean hasAccelerometer() { return accelerometerSensor != null; }
 
+    public boolean isAccelerometerPersistedEnabled() {
+        return appContext.getSharedPreferences(PREFS_ACCEL, Context.MODE_PRIVATE)
+                .getBoolean(KEY_ACCEL_ENABLED, false);
+    }
+
+    public boolean isWalkAccelerometerHeld() {
+        synchronized (walkAccelLock) {
+            return walkAccelRefs > 0;
+        }
+    }
+
     /**
      * 開啟／關閉加速度計資料饋送。可安全重複呼叫——若已處於所要求的狀態則為空
      * 操作。registerListener()／unregisterListener() 必須在有 Looper 的執行

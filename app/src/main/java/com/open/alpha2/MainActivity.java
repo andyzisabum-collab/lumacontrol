@@ -61,16 +61,6 @@ public class MainActivity extends Activity implements XiaozhiBridge.HostState, G
 
     static final String PREFS_NAME = "robotpanel";
 
-    // 機身狀態頁配色：清爽淺色卡片（與連線資訊／密碼顯示一致，實際控制介面在瀏覽器端 http://<robot-ip>:8888/）
-    private static final int UI_BG = 0xFFF5F7FA;
-    private static final int UI_CARD = 0xFFFFFFFF;
-    private static final int UI_BORDER = 0xFFE2E6EC;
-    private static final int UI_TEXT = 0xFF1C2126;
-    private static final int UI_MUTED = 0xFF6B7280;
-    private static final int UI_ACCENT = 0xFF3B7DFF;
-    private static final int UI_ACCENT_DOWN = 0xFF2563EB;
-    private static final int UI_TOKEN_BG = 0xFFF8FAFC;
-    private static final float UI_VALUE_TEXT_SP = 32f;
     private static final int REQ_RUNTIME_PERMS = 0x7201;
 
     // (蹲下站起；停止語義不變，見 actionDirect.stopActionWithRecovery())。
@@ -91,8 +81,20 @@ public class MainActivity extends Activity implements XiaozhiBridge.HostState, G
 
     // -- WiFi 指示燈 -----------------------------------------------
     private BroadcastReceiver panelUrlReceiver;
+    private LumaStatusScreen statusScreen;
     private TextView panelLinkView;
     private String currentPanelUrl;
+    private final Runnable uiSensorRefreshRunnable = new Runnable() {
+        @Override public void run() {
+            if (statusScreen != null) {
+                String mode = autonomyCenter != null ? autonomyCenter.getWallSensorMode() : "sonar";
+                int sonarCm = sonarCenter != null ? sonarCenter.getSonarDistanceCm() : -1;
+                int pirState = sonarCenter != null ? sonarCenter.getPirTriggeredState() : -1;
+                statusScreen.updateSensors(mode, sonarCm, pirState);
+            }
+            mainHandler.postDelayed(this, 500L);
+        }
+    };
     private final CameraController cameraController = new CameraController();
     private final AudioController audioController = new AudioController();
     private final AudioPlaybackController audioPlaybackController = new AudioPlaybackController();
@@ -634,78 +636,30 @@ public class MainActivity extends Activity implements XiaozhiBridge.HostState, G
         currentPanelUrl = scheme + "://" + ip + ":" + HttpServer.PORT + "/";
 
         if (Build.VERSION.SDK_INT >= 21) {
-            getWindow().setStatusBarColor(UI_ACCENT);
+            getWindow().setStatusBarColor(LumaStatusScreen.BG_OBSIDIAN);
+            getWindow().setNavigationBarColor(LumaStatusScreen.BG_OBSIDIAN);
         }
 
-        ScrollView scrollView = new ScrollView(this);
-        scrollView.setBackgroundColor(UI_BG);
-        scrollView.setFillViewport(true);
-
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(UI_BG);
-        root.setPadding(dp(20), dp(24), dp(20), dp(24));
-
-        TextView titleView = new TextView(this);
-        titleView.setText("Luma Control");
-        titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22);
-        titleView.setTextColor(UI_TEXT);
-        titleView.setTypeface(Typeface.DEFAULT_BOLD);
-        titleView.setPadding(0, 0, 0, dp(4));
-        root.addView(titleView);
-
-        TextView subtitleView = new TextView(this);
-        subtitleView.setText("請以同一網絡上的瀏覽器開啟以下網址\nOpen this URL in a browser on the same network");
-        subtitleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        subtitleView.setTextColor(UI_MUTED);
-        subtitleView.setLineSpacing(dp(2), 1f);
-        subtitleView.setPadding(0, 0, 0, dp(16));
-        root.addView(subtitleView);
-
-        // ---- 面板網址 card：label → 數值 → Copy 掣 ----
-        LinearLayout urlCard = makeCard();
-        urlCard.addView(makeCardLabel("面板網址 · PANEL URL"));
-
-        panelLinkView = new TextView(this);
-        panelLinkView.setText(currentPanelUrl);
-        panelLinkView.setTextSize(TypedValue.COMPLEX_UNIT_SP, UI_VALUE_TEXT_SP);
-        panelLinkView.setTextColor(UI_ACCENT);
-        panelLinkView.setTypeface(Typeface.DEFAULT_BOLD);
-        panelLinkView.setGravity(Gravity.CENTER);
-        panelLinkView.setPadding(dp(12), dp(14), dp(12), dp(14));
-        panelLinkView.setBackground(makeRoundedRect(UI_TOKEN_BG, UI_BORDER, 10));
-        panelLinkView.setLineSpacing(dp(4), 1f);
-        panelLinkView.setContentDescription("Web control panel URL, tap to copy");
-        urlCard.addView(panelLinkView, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        Button copyUrlBtn = makePrimaryButton("複製網址 / Copy URL");
-        copyUrlBtn.setContentDescription("Copy web control panel URL");
         View.OnClickListener copyAction = new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 String urlToCopy = currentPanelUrl != null ? currentPanelUrl : ("http://" + deviceStatus.getWifiIp() + ":" + HttpServer.PORT + "/");
                 ClipboardManager clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
                 if (clipboard != null) {
-                    clipboard.setPrimaryClip(ClipData.newPlainText("Alpha2 panel URL", urlToCopy));
-                    Toast.makeText(MainActivity.this, "已複製網址 / URL copied", Toast.LENGTH_SHORT).show();
+                    clipboard.setPrimaryClip(ClipData.newPlainText("Luma Control URL", urlToCopy));
+                    Toast.makeText(MainActivity.this, "URL copied", Toast.LENGTH_SHORT).show();
                 }
             }
         };
-        panelLinkView.setOnClickListener(copyAction);
-        copyUrlBtn.setOnClickListener(copyAction);
-        urlCard.addView(makeCardActionRow(copyUrlBtn));
-        root.addView(urlCard);
 
-        scrollView.addView(root);
-        setContentView(scrollView);
-        // Theme.Material.Light 預設有 ActionBar；requestWindowFeature(FEATURE_NO_TITLE)
-        // 只保證沒有標題，不一定拆走 ActionBar，所以再明確 hide 一次。
+        statusScreen = new LumaStatusScreen(this, currentPanelUrl, copyAction);
+        panelLinkView = statusScreen.panelLinkView;
+        setContentView(statusScreen.rootView);
         if (getActionBar() != null) getActionBar().hide();
 
         ensureRuntimePermissions();
 
-        Log.i(TAG, "Open Alpha2 - reachable at " + scheme + "://" + ip
+        Log.i(TAG, "Luma Control 3.1 - reachable at " + scheme + "://" + ip
                 + ":" + HttpServer.PORT + "/ from any browser on the same network");
         registerPanelUrlReceiver();
 
@@ -1373,6 +1327,7 @@ public class MainActivity extends Activity implements XiaozhiBridge.HostState, G
         }
         // 逐個 null-guard（onCreate 中途炸/早退再 destroy）。
         mainHandler.removeCallbacks(bootVoiceRunnable);
+        mainHandler.removeCallbacks(uiSensorRefreshRunnable);
         if (chessGestureCenter != null) {
             try { chessGestureCenter.shutdown(); } catch (Throwable ignored) {}
         }
@@ -1468,6 +1423,14 @@ public class MainActivity extends Activity implements XiaozhiBridge.HostState, G
         super.onResume();
         // Wi-Fi IP 可能喺 pause 期間轉咗而 receiver 冇補到，入返畫面再對一次。
         updatePanelUrlDisplay();
+        mainHandler.removeCallbacks(uiSensorRefreshRunnable);
+        mainHandler.post(uiSensorRefreshRunnable);
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        mainHandler.removeCallbacks(uiSensorRefreshRunnable);
     }
 
     // -- 機身狀態頁 UI helper（與 web panel 卡片式配色一致） ----------------------
@@ -1506,66 +1469,7 @@ public class MainActivity extends Activity implements XiaozhiBridge.HostState, G
         }
     }
 
-    private LinearLayout makeCard() {
-        LinearLayout card = new LinearLayout(this);
-        card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackground(makeRoundedRect(UI_CARD, UI_BORDER, 14));
-        card.setPadding(dp(16), dp(14), dp(16), dp(14));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.bottomMargin = dp(12);
-        card.setLayoutParams(lp);
-        return card;
-    }
-
-    private TextView makeCardLabel(String text) {
-        TextView label = new TextView(this);
-        label.setText(text);
-        label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
-        label.setTextColor(UI_MUTED);
-        label.setTypeface(Typeface.DEFAULT_BOLD);
-        label.setAllCaps(false);
-        label.setPadding(0, 0, 0, dp(8));
-        return label;
-    }
-
-    /** 卡片底部動作列：兩張卡嘅 Copy 掣都用同一個位、同一個樣式。 */
-    private LinearLayout makeCardActionRow(View action) {
-        LinearLayout row = new LinearLayout(this);
-        row.setGravity(Gravity.END);
-        row.setPadding(0, dp(10), 0, 0);
-        row.addView(action);
-        return row;
-    }
-
-    private Button makePrimaryButton(String text) {
-        Button b = new Button(this);
-        b.setText(text);
-        b.setAllCaps(false);
-        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-        b.setTextColor(Color.WHITE);
-        b.setTypeface(Typeface.DEFAULT_BOLD);
-        b.setBackground(primaryButtonBackground());
-        b.setMinWidth(dp(48));
-        b.setMinHeight(dp(48));
-        b.setMinimumWidth(dp(48));
-        b.setMinimumHeight(dp(48));
-        b.setPadding(dp(16), dp(10), dp(16), dp(10));
-        if (Build.VERSION.SDK_INT >= 21) {
-            b.setBackgroundTintList(null);
-            b.setStateListAnimator(null);
-            b.setElevation(0f);
-        }
-        return b;
-    }
-
-    private Drawable primaryButtonBackground() {
-        StateListDrawable states = new StateListDrawable();
-        states.addState(new int[]{android.R.attr.state_pressed},
-                makeRoundedRect(UI_ACCENT_DOWN, 0, 10));
-        states.addState(new int[]{}, makeRoundedRect(UI_ACCENT, 0, 10));
-        return states;
-    }
+    // Legacy UI card helpers removed — see LumaStatusScreen.java.
 
     private void updatePanelUrlDisplay() {
         final String newIp = deviceStatus.getWifiIp();

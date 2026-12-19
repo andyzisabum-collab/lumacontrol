@@ -282,15 +282,34 @@ public final class FallRecoveryCenter implements FallMonitor {
             ensureAccel();
             startWorker();
         } else {
+            fallEpisode = false;
+            episodeFell = false;
+            earlyRelaxed = false;
+            rerelaxAtMs = -1L;
+            stuckSinceMs = -1L;
+            earlyTiltSinceMs = -1L;
+            earlyFreefallSinceMs = -1L;
+            detector.reset();
             if (!fallSlackenEnabled && sessionHolds == 0) {
                 lastEvent = "disabled";
                 stopWorker();
+                turnOffAccelIfIdle();
             }
         }
         prefs.edit().putBoolean(KEY_ON, enabled).apply();
         publish();
         Log.i(TAG, "fall recovery " + (on ? "enabled" : "disabled"));
         return null;
+    }
+
+    public boolean isEnabled() {
+        return enabled;
+    }
+
+    private void turnOffAccelIfIdle() {
+        if (!deviceStatus.isAccelerometerPersistedEnabled() && !deviceStatus.isWalkAccelerometerHeld()) {
+            setAccelOn(false);
+        }
     }
 
     private synchronized String setFallSlackenEnabledInternal(boolean on) {
@@ -345,8 +364,10 @@ public final class FallRecoveryCenter implements FallMonitor {
 
     /** Returns true while a fall, early-relax episode, or automatic/manual get-up is in progress. */
     public boolean isFallOrRecoveryActive() {
+        if (manualRecovery) return true;
+        if (!enabled) return false;
         FallRecoveryDetector.State st = detector.state();
-        return fallEpisode || manualRecovery || relaxed
+        return fallEpisode || relaxed
                 || st == FallRecoveryDetector.State.FALLEN
                 || st == FallRecoveryDetector.State.RECOVERING;
     }
@@ -392,6 +413,25 @@ public final class FallRecoveryCenter implements FallMonitor {
      * <p>Must be called from a background thread (blocks while sampling accel &amp; standing up).</p>
      */
     public PowerOnResult powerBackOnWithOrientationCheck() {
+        // When Fall Recovery is OFF in Status, never enable the accelerometer or trigger BackStand/FrontStand get-up actions.
+        if (!enabled) {
+            relaxed = false;
+            earlyRelaxed = false;
+            fallEpisode = false;
+            episodeFell = false;
+            fallSlackenLatched = false;
+            manualSlackenLatched = false;
+            fallSlackenTiltSinceMs = -1L;
+            rerelaxAtMs = -1;
+            boolean sent = actionDirect.standUp();
+            sleepQuiet(2050);
+            lastAction = "StandUp";
+            lastEvent = "power-on (fall recovery off; accel & get-up skipped)";
+            Log.i(TAG, lastEvent + " sent=" + sent);
+            publish();
+            return new PowerOnResult(sent, "unknown", "StandUp", Double.NaN, Double.NaN, 1,
+                    sent ? null : "chest controller unavailable");
+        }
         boolean accelWasOn = deviceStatus.isAccelerometerEnabled();
         boolean turnedAccelOn = false;
         try {
@@ -604,7 +644,10 @@ public final class FallRecoveryCenter implements FallMonitor {
             if (!prefs.getBoolean(KEY_ON, false)) {
                 enabled = false;
                 lastEvent = "disabled (walk follow ended)";
-                stopWorker();
+                if (!fallSlackenEnabled) {
+                    stopWorker();
+                    turnOffAccelIfIdle();
+                }
                 publish();
                 Log.i(TAG, "fall recovery disabled again (walk follow ended)");
             }

@@ -65,6 +65,7 @@ public final class AutonomyCenter {
     private static final long KICK_COOLDOWN_MS = 8_000L;
     private static final long BACKUP_DURATION_FAST_MS = 5_000L;  // ~5s backup on Fast walk
     private static final long BACKUP_DURATION_SLOW_MS = 10_000L; // ~10s backup on Slow walk
+    private static final long EMERGENCY_BACKUP_MIN_MS = 7_000L;  // >=7s emergency backup at <=30 cm
     private static final long CORNER_WINDOW_MS = 14_000L;
     private static final long BOREDOM_REST_MS = 75_000L;
     private static final int MAX_THOUGHT_LOG = 14;
@@ -308,6 +309,7 @@ public final class AutonomyCenter {
         try {
             if (sonarCenter != null) {
                 sonarCenter.applyAutoSonarThreshold(0);
+                sonarCenter.resetSonarReading();
             }
             if (DirectProbes.isChestReady(appContext)) {
                 HardwareDirectManager.get(appContext).chest().configureSonar(0);
@@ -322,7 +324,7 @@ public final class AutonomyCenter {
             sonarCenter.setPirEnabled(true);
         } else if (usesSonarForWalls()) {
             sonarCenter.setPirEnabled(false);
-            ensureObstacleSonarConfigured(false);
+            ensureObstacleSonarConfigured(false, true);
         } else {
             // Camera-only mode: explicitly shut BOTH sonar and PIR off
             shutOffSonarBestEffort();
@@ -330,7 +332,7 @@ public final class AutonomyCenter {
         }
     }
 
-    /** Polls the currently selected wall sensor (sonar or PIR) at 1 s; stops completely in camera-only mode. */
+    /** Polls the currently selected wall sensor (sonar or PIR) every 500 ms; stops completely in camera-only mode. */
     private synchronized void syncWallSensorPollThread() {
         boolean needPoll = !shutdownRequested && (usesSonarForWalls() || usesPirForWalls());
         if (!needPoll) {
@@ -359,13 +361,13 @@ public final class AutonomyCenter {
                         }
                     } catch (Throwable ignored) {}
                     try {
-                        Thread.sleep(1000L);
+                        Thread.sleep(500L);
                     } catch (InterruptedException ie) {
                         break;
                     }
                 }
             }
-        }, "WallSensorPoll1s");
+        }, "WallSensorPoll500ms");
         t.setDaemon(true);
         wallSensorPollThread = t;
         t.start();
@@ -1549,8 +1551,9 @@ public final class AutonomyCenter {
                     sonarWallSinceMs = 0L;
                 }
                 long sonarWallHeldMs = (sonarWallSinceMs > 0L) ? Math.max(0L, now - sonarWallSinceMs) : 0L;
-                boolean sonarWall = useSonar && sonarCm > 0 && sonarCm <= sonarWallThresholdCm
-                        && sonarWallHeldMs > SONAR_WALL_HOLD_MS;
+                boolean sonarEmergency = useSonar && sonarCm > 0 && sonarCm <= CLOSE_BACKUP_SONAR_CM;
+                boolean sonarWall = useSonar && sonarCm > 0
+                        && (sonarEmergency || (sonarCm <= sonarWallThresholdCm && sonarWallHeldMs > SONAR_WALL_HOLD_MS));
                 boolean pirWall = usePir && pirTriggeredNow && consecutiveFaceFrames < 2 && consecutiveLegsFrames < 2;
                 boolean sonarConfirmsOpen = useSonar && sonarCm > (sonarWallThresholdCm + 25);
                 boolean visualWall = pastWalkLeadIn && !sonarConfirmsOpen
@@ -1963,12 +1966,21 @@ public final class AutonomyCenter {
                             wallSource = "Camera wall ahead (" + Math.round(wallConfidence * 100f) + "%)";
                         }
 
-                        // Step 1: ALWAYS back up FIRST (~5s on Fast walk, ~10s on Slow walk)
+                        // Step 1: ALWAYS back up FIRST (~5s on Fast walk, ~10s on Slow walk, >=7s emergency at <=30 cm)
                         long backupMs = resolveBackupDurationMs();
+                        if (sonarEmergency) {
+                            backupMs = Math.max(EMERGENCY_BACKUP_MIN_MS, backupMs);
+                        }
                         thinkingPhase = "BACKING_UP";
-                        String backMsg = bigTurn
-                                ? ("Corner detected (" + wallSource + ") — backing up for " + (backupMs / 1000L) + "s before turning.")
-                                : ("Obstacle ahead (" + wallSource + ") — backing up for " + (backupMs / 1000L) + "s before turning.");
+                        String backMsg;
+                        if (sonarEmergency) {
+                            backMsg = "Emergency obstacle at " + sonarCm + " cm — backing up immediately for "
+                                    + (backupMs / 1000L) + "s!";
+                        } else if (bigTurn) {
+                            backMsg = "Corner detected (" + wallSource + ") — backing up for " + (backupMs / 1000L) + "s before turning.";
+                        } else {
+                            backMsg = "Obstacle ahead (" + wallSource + ") — backing up for " + (backupMs / 1000L) + "s before turning.";
+                        }
                         recordThought("BACKING_UP", "avoid", backMsg);
                         publishAutonomyUpdate();
                         if (!walkTimedStep(true, 1.0f, backupMs)) break;
@@ -3506,20 +3518,29 @@ public final class AutonomyCenter {
     }
 
     private void ensureObstacleSonarConfigured() {
-        ensureObstacleSonarConfigured(true);
+        ensureObstacleSonarConfigured(true, false);
     }
 
     private void ensureObstacleSonarConfigured(boolean markExplicit) {
+        ensureObstacleSonarConfigured(markExplicit, false);
+    }
+
+    private void ensureObstacleSonarConfigured(boolean markExplicit, boolean forceKick) {
         try {
             if (sonarCenter == null) return;
-            sonarCenter.setPirEnabled(usesPirForWalls());
+            // Hardware robots carry EITHER sonar OR PIR (never both). Do NOT spam cmd=72 [0] every 500 ms here;
+            // applyWallSensorHardwareLocked() already configures the selected sensor cleanly on mode change.
             if (!usesSonarForWalls()) return;
             int curTh = sonarCenter.getSonarThreshold();
             int target = Math.max(curTh, DEFAULT_AVOID_SONAR_CM);
             long now = System.currentTimeMillis();
             boolean needsThreshold = curTh < DEFAULT_AVOID_SONAR_CM;
-            boolean needsPingKick = sonarCenter.getSonarDistanceCm() < 0
-                    && (now - lastSonarKickAtMs) >= 4_000L;
+            long lastSonarAt = sonarCenter.getLastSonarUpdatedAtMs();
+            boolean sonarMissing = sonarCenter.getSonarDistanceCm() < 0;
+            boolean sonarStale = lastSonarAt > 0L && (now - lastSonarAt) >= 3_000L;
+            boolean needsPingKick = forceKick
+                    || (sonarMissing && (now - lastSonarKickAtMs) >= 1_500L)
+                    || (sonarStale && (now - lastSonarKickAtMs) >= 2_000L);
             if (!needsThreshold && !needsPingKick) {
                 return;
             }
@@ -3528,7 +3549,7 @@ public final class AutonomyCenter {
             }
             if (HardwareDirectManager.get(appContext).chest().configureSonar(target)) {
                 lastSonarKickAtMs = now;
-                if (curTh != target) {
+                if (curTh != target || forceKick) {
                     if (markExplicit) {
                         sonarCenter.applySonarThreshold(target);
                     } else {
@@ -4070,7 +4091,7 @@ public final class AutonomyCenter {
      */
     private void performOrientationCheckedStandUp(String prefix) {
         FallRecoveryCenter frc = this.fallRecoveryCenter;
-        if (frc != null) {
+        if (frc != null && frc.isEnabled()) {
             recordThought("AWAKENING", "action",
                     prefix + " — checking orientation with accelerometer...");
             publishAutonomyUpdate();
@@ -4089,6 +4110,11 @@ public final class AutonomyCenter {
                 recordThought("AWAKENING", "action",
                         prefix + ": powered servos back on into standing pose.");
             }
+        } else if (frc != null) {
+            recordThought("AWAKENING", "action",
+                    prefix + " — Fall Recovery is off, powering servos back on (no accelerometer / get-up actions).");
+            publishAutonomyUpdate();
+            frc.powerBackOnWithOrientationCheck();
         } else {
             recordThought("AWAKENING", "action", prefix + " — powering servos back on...");
             publishAutonomyUpdate();
@@ -4118,8 +4144,12 @@ public final class AutonomyCenter {
         final long genAtStart = slackenGeneration;
         thinkingPhase = "AWAKENING";
         livingIdle.notifyExternalMotionYield();
+        FallRecoveryCenter frcCheck = this.fallRecoveryCenter;
+        boolean fallRecoveryOn = frcCheck != null && frcCheck.isEnabled();
         recordThought("AWAKENING", "action",
-                "Powering back on — checking orientation with accelerometer...");
+                fallRecoveryOn
+                        ? "Powering back on — checking orientation with accelerometer..."
+                        : "Powering back on — Fall Recovery is off, standing smoothly without accelerometer.");
         publishAutonomyUpdate();
         notifyChanged();
 

@@ -614,7 +614,8 @@ function appendLog(msg) {
   }
   if ((msg.type === "autonomy_update" || msg.type === "ai_vision" || msg.type === "face_recognition"
       || msg.type === "servo_slackened" || msg.type === "xiaozhi_person_greet"
-      || msg.type === "xiaozhi_state" || msg.type === "xiaozhi_mic_state")
+      || msg.type === "xiaozhi_state" || msg.type === "xiaozhi_mic_state"
+      || msg.type === "sonar_obstacle" || msg.type === "alpha2_pir_state")
       && msg.data && typeof autonomyHandleEvent === "function") {
     try { autonomyHandleEvent(msg.type, msg.data); } catch (e) {}
   }

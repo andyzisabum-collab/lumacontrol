@@ -208,6 +208,7 @@ public class RobotEventReceiver extends BroadcastReceiver {
                     Object pirStatus = readAny(intent, "pirStatus");
                     boolean triggered = toUnsignedByteInt(pirStatus) == 1;
                     EventBus.get().publish("alpha2_pir_state", "{\"triggered\":" + triggered + "}");
+                    MainActivity.onPirStateReceived(triggered);
                     break;
                 }
                 case RobotWire.SONAR_DISTANCE_ACTION: {

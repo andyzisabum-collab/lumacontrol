@@ -130,6 +130,31 @@ public final class SonarCenter {
         // 上面只是清旗不夠：已經正在著紫燈的時候改大 threshold，下一個 false 幀會
         // 因 triggered==sonarLedActive 提早 return，紫燈永久不關——這裡即關。
         ledCenter.applyObstacleIndicator(false);
+        EventBus.get().publish("sonar_obstacle",
+                "{\"distanceCm\":" + lastSonarDistanceCm
+                        + (lastSonarFilteredMm >= 0.0 ? (",\"distanceMm\":" + (Math.round(lastSonarFilteredMm * 10.0) / 10.0)) : "")
+                        + ",\"confidence\":" + lastSonarConfidence
+                        + ",\"triggered\":false"
+                        + ",\"thresholdCm\":" + distanceCm + "}");
+    }
+
+    /** Clears cached sonar distance/filter state and notifies live UI immediately when sonar is shut off. */
+    public void resetSonarReading() {
+        synchronized (sonarFilterLock) {
+            for (int i = 0; i < sonarWindowMm.length; i++) sonarWindowMm[i] = 0;
+            sonarWindowCount = 0;
+            sonarWindowHead = 0;
+            sonarPendingJumpCount = 0;
+            sonarZeroStreak = 0;
+        }
+        lastSonarDistanceCm = -1;
+        lastSonarRawMm = -1;
+        lastSonarFilteredMm = -1.0;
+        lastSonarConfidence = 0;
+        lastSonarUpdatedAtMs = 0L;
+        sonarLedActive = false;
+        EventBus.get().publish("sonar_obstacle",
+                "{\"distanceCm\":-1,\"distanceMm\":-1,\"confidence\":0,\"triggered\":false,\"thresholdCm\":" + sonarThresholdCm + "}");
     }
 
     /** XiaozhiBridge.HostState 轉交用：讀最新 sonar 距離（-1＝未收過讀數）。 */
@@ -150,6 +175,9 @@ public final class SonarCenter {
 
     /** Estimated reading stability confidence (0..100%). */
     public int getSonarConfidence() { return lastSonarConfidence; }
+
+    /** Timestamp (ms) of the last received hardware 0x8B sonar frame (0 if none yet). */
+    public long getLastSonarUpdatedAtMs() { return lastSonarUpdatedAtMs; }
 
     /** XiaozhiBridge.HostState 轉交用：讀最新 PIR 狀態（-1＝未收過事件；逾時未收到 EXIT 自動清回 0 防卡死）。 */
     public int getPirTriggeredState() {
@@ -174,11 +202,16 @@ public final class SonarCenter {
 
     /** Enables or disables the chest PIR sensor (used when user selects PIR wall detection). */
     public boolean setPirEnabled(final boolean enabled) {
+        boolean wasEnabled = pirEnabled;
+        int prevState = lastPirTriggeredState;
         pirExplicitlyConfigured = true;
         pirEnabled = enabled;
         if (!enabled) {
             lastPirTriggeredState = 0;
             lastPirClearAtMs = System.currentTimeMillis();
+            if (wasEnabled || prevState != 0) {
+                EventBus.get().publish("alpha2_pir_state", "{\"triggered\":false}");
+            }
         }
         try {
             if (directChestReady()) {
