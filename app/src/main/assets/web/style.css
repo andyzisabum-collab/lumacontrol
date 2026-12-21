@@ -6560,16 +6560,40 @@ html[data-theme="light"] .top-prefs-divider {
   font-weight: 700;
   line-height: 1.4;
 }
-#tab-choreograph.is-slacken-locked .choreo-diagram-card,
-#tab-choreograph.is-slacken-locked .choreo-dropdown-card {
-  filter: grayscale(1);
-  opacity: 0.48;
-  pointer-events: none;
-  user-select: none;
+#tab-choreograph.is-slacken-locked .choreo-skel {
+  opacity: 0.55;
+}
+#tab-choreograph.is-slacken-locked .choreo-dot.is-active {
+  background: #64748b;
+  box-shadow: none;
+  opacity: 0.6;
 }
 #tab-choreograph.is-slacken-locked .choreo-node,
 #tab-choreograph.is-slacken-locked .choreo-servo-card {
   cursor: not-allowed;
+  pointer-events: none;
+}
+#tab-choreograph.is-slacken-locked .choreo-node.is-active .choreo-node-bg {
+  fill: rgba(71, 85, 105, 0.72);
+  stroke: rgba(148, 163, 184, 0.48);
+}
+#tab-choreograph.is-slacken-locked .choreo-node.is-active .choreo-node-id {
+  fill: rgba(203, 213, 225, 0.8);
+}
+#tab-choreograph.is-slacken-locked .choreo-node.is-active .choreo-arrow line,
+#tab-choreograph.is-slacken-locked .choreo-node.is-active .choreo-arrow polyline {
+  stroke: rgba(148, 163, 184, 0.55);
+}
+#tab-choreograph.is-slacken-locked .choreo-node.is-active {
+  opacity: 0.55;
+}
+#tab-choreograph.is-slacken-locked .choreo-servo-card.is-active {
+  filter: grayscale(1);
+  opacity: 0.48;
+}
+#tab-choreograph.is-slacken-locked .choreo-servo-card.is-muted,
+#tab-choreograph.is-slacken-locked .choreo-servo-card.is-saved-off {
+  opacity: 0.92;
 }
 #tab-choreograph.is-slacken-locked #choreoReenableAllBtn {
   opacity: 0.45;
@@ -6685,19 +6709,15 @@ html[data-theme="light"] .top-prefs-divider {
   stroke: #7dd3fc;
   stroke-width: 1.8;
 }
-.choreo-node.is-muted .choreo-node-bg {
+.choreo-node.is-muted .choreo-node-bg,
+.choreo-node.is-saved-off .choreo-node-bg {
   fill: rgba(153, 27, 27, 0.92);
   stroke: #fca5a5;
   stroke-width: 2;
 }
-.choreo-node.is-muted .choreo-node-halo {
+.choreo-node.is-muted .choreo-node-halo,
+.choreo-node.is-saved-off .choreo-node-halo {
   stroke: rgba(248, 113, 113, 0.45);
-}
-.choreo-node.is-saved-off .choreo-node-bg {
-  fill: rgba(51, 65, 85, 0.78);
-  stroke: rgba(148, 163, 184, 0.45);
-  stroke-width: 1.4;
-  stroke-dasharray: 3 2;
 }
 .choreo-node.is-busy {
   opacity: 0.55;
@@ -6733,12 +6753,10 @@ html[data-theme="light"] .top-prefs-divider {
   pointer-events: none;
 }
 .choreo-node.is-muted .choreo-arrow line,
-.choreo-node.is-muted .choreo-arrow polyline {
-  stroke: #fca5a5;
-}
+.choreo-node.is-muted .choreo-arrow polyline,
 .choreo-node.is-saved-off .choreo-arrow line,
 .choreo-node.is-saved-off .choreo-arrow polyline {
-  stroke: rgba(148, 163, 184, 0.7);
+  stroke: #fca5a5;
 }
 
 .choreo-groups {
@@ -6792,18 +6810,17 @@ html[data-theme="light"] .top-prefs-divider {
   border-color: rgba(125, 211, 252, 0.65);
   box-shadow: 0 6px 16px rgba(2, 6, 23, 0.28);
 }
-.choreo-servo-card.is-muted {
+.choreo-servo-card.is-muted,
+.choreo-servo-card.is-saved-off {
   background: rgba(127, 29, 29, 0.26);
   border-color: rgba(248, 113, 113, 0.58);
 }
 .choreo-servo-card.is-muted:hover,
-.choreo-servo-card.is-muted.is-hover {
+.choreo-servo-card.is-muted.is-hover,
+.choreo-servo-card.is-saved-off:hover,
+.choreo-servo-card.is-saved-off.is-hover {
   background: rgba(153, 27, 27, 0.36);
   border-color: rgba(252, 165, 165, 0.8);
-}
-.choreo-servo-card.is-saved-off {
-  opacity: 0.68;
-  border-style: dashed;
 }
 .choreo-servo-card.is-busy {
   opacity: 0.55;
@@ -6857,13 +6874,10 @@ html[data-theme="light"] .top-prefs-divider {
   background: rgba(16, 185, 129, 0.16);
   color: #6ee7b7;
 }
-.choreo-card-state.is-muted {
+.choreo-card-state.is-muted,
+.choreo-card-state.is-saved-off {
   background: rgba(239, 68, 68, 0.24);
   color: #fecaca;
-}
-.choreo-card-state.is-saved-off {
-  background: rgba(100, 116, 139, 0.26);
-  color: #cbd5e1;
 }
 .choreo-note-title {
   font-size: 13px;
@@ -6919,21 +6933,29 @@ html[data-theme="light"] .choreo-node.is-active .choreo-node-bg {
   fill: #0ea5e9;
   stroke: #ffffff;
 }
-html[data-theme="light"] .choreo-node.is-muted .choreo-node-bg {
+html[data-theme="light"] .choreo-node.is-muted .choreo-node-bg,
+html[data-theme="light"] .choreo-node.is-saved-off .choreo-node-bg {
   fill: #dc2626;
   stroke: #fee2e2;
 }
-html[data-theme="light"] .choreo-node.is-saved-off .choreo-node-bg {
-  fill: #cbd5e1;
-  stroke: #64748b;
-}
-html[data-theme="light"] .choreo-node.is-saved-off .choreo-node-id { fill: #334155; }
+html[data-theme="light"] .choreo-node.is-saved-off .choreo-node-id { fill: #f8fafc; }
 html[data-theme="light"] .choreo-arrow line,
 html[data-theme="light"] .choreo-arrow polyline { stroke: #0284c7; }
 html[data-theme="light"] .choreo-node.is-muted .choreo-arrow line,
-html[data-theme="light"] .choreo-node.is-muted .choreo-arrow polyline { stroke: #dc2626; }
+html[data-theme="light"] .choreo-node.is-muted .choreo-arrow polyline,
 html[data-theme="light"] .choreo-node.is-saved-off .choreo-arrow line,
-html[data-theme="light"] .choreo-node.is-saved-off .choreo-arrow polyline { stroke: #64748b; }
+html[data-theme="light"] .choreo-node.is-saved-off .choreo-arrow polyline { stroke: #dc2626; }
+html[data-theme="light"] #tab-choreograph.is-slacken-locked .choreo-node.is-active .choreo-node-bg {
+  fill: #cbd5e1;
+  stroke: #94a3b8;
+}
+html[data-theme="light"] #tab-choreograph.is-slacken-locked .choreo-node.is-active .choreo-node-id {
+  fill: #475569;
+}
+html[data-theme="light"] #tab-choreograph.is-slacken-locked .choreo-node.is-active .choreo-arrow line,
+html[data-theme="light"] #tab-choreograph.is-slacken-locked .choreo-node.is-active .choreo-arrow polyline {
+  stroke: #94a3b8;
+}
 html[data-theme="light"] .choreo-node.is-hover .choreo-node-halo,
 html[data-theme="light"] .choreo-node:focus-visible .choreo-node-halo {
   stroke: #9a3412;
@@ -6956,12 +6978,15 @@ html[data-theme="light"] .choreo-servo-card.is-hover {
   border-color: rgba(234, 88, 12, 0.58);
   box-shadow: 0 6px 16px rgba(180, 83, 9, 0.14);
 }
-html[data-theme="light"] .choreo-servo-card.is-muted {
+html[data-theme="light"] .choreo-servo-card.is-muted,
+html[data-theme="light"] .choreo-servo-card.is-saved-off {
   background: rgba(254, 226, 226, 0.82);
   border-color: rgba(220, 38, 38, 0.55);
 }
 html[data-theme="light"] .choreo-servo-card.is-muted:hover,
-html[data-theme="light"] .choreo-servo-card.is-muted.is-hover {
+html[data-theme="light"] .choreo-servo-card.is-muted.is-hover,
+html[data-theme="light"] .choreo-servo-card.is-saved-off:hover,
+html[data-theme="light"] .choreo-servo-card.is-saved-off.is-hover {
   background: rgba(254, 202, 202, 0.92);
   border-color: rgba(185, 28, 28, 0.72);
 }
@@ -6983,13 +7008,10 @@ html[data-theme="light"] .choreo-card-state.is-active {
   background: rgba(16, 185, 129, 0.14);
   color: #047857;
 }
-html[data-theme="light"] .choreo-card-state.is-muted {
+html[data-theme="light"] .choreo-card-state.is-muted,
+html[data-theme="light"] .choreo-card-state.is-saved-off {
   background: rgba(220, 38, 38, 0.16);
   color: #991b1b;
-}
-html[data-theme="light"] .choreo-card-state.is-saved-off {
-  background: rgba(148, 163, 184, 0.24);
-  color: #475569;
 }
 html[data-theme="light"] .choreo-reenable-btn {
   background: linear-gradient(135deg, #f59e0b, #ea580c);

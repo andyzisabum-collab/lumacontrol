@@ -170,7 +170,7 @@ final class ChestHeadReactions {
     }
 
     private void onDcState(byte[] params) {
-        if (params.length < 1) return;
+        if (params.length < 1 || DirectChestController.isShuttingDown()) return;
         boolean chargePlay = PowerControl.isChargePlayOpen();
         DirectChestController chest = HardwareDirectManager.get(host.context()).chest();
         if (params[0] == 0) {
@@ -224,8 +224,8 @@ final class ChestHeadReactions {
      * 動作起唔到就唔關馬達電（站住時斷電會跌）。
      */
     private void squatThenPowerOff() {
-        if (DirectChestController.isGlobalSlackened()) {
-            Log.i(TAG, "0x92 overheat ignored while Slacken Servos is active");
+        if (DirectChestController.isGlobalSlackened() || DirectChestController.isShuttingDown()) {
+            Log.i(TAG, "0x92 overheat ignored while Slacken Servos or shutdown is active");
             return;
         }
         final long now = SystemClock.elapsedRealtime();
@@ -239,8 +239,8 @@ final class ChestHeadReactions {
                 boolean off = false;
                 ActionDirect ad = host.actionDirect();
                 try {
-                    if (DirectChestController.isGlobalSlackened()) {
-                        Log.i(TAG, "0x92 overheat squat aborted while Slacken Servos is active");
+                    if (DirectChestController.isGlobalSlackened() || DirectChestController.isShuttingDown()) {
+                        Log.i(TAG, "0x92 overheat squat aborted while Slacken Servos or shutdown is active");
                         return;
                     }
                     if (ad != null) {

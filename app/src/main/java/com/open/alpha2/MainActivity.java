@@ -374,11 +374,17 @@ public class MainActivity extends Activity implements XiaozhiBridge.HostState, G
                         Log.w(TAG, "official boot standup skipped: chest serial unavailable after 30s");
                         return;
                     }
+                    if (com.ubtechinc.alpha.hardware.DirectChestController.isShuttingDown()) {
+                        Log.i(TAG, "official boot standup skipped: shutting down");
+                        return;
+                    }
                     boolean stood = actionDirect.officialBootStandup();
                     Log.i(TAG, "official boot standup sent=" + stood);
                     // 站姿與 START 握手完成（或失敗）先放行外部 servo 指令；
                     // 下面電池 warm-up 純讀，不必再擋。
-                    bootServoReady = true;
+                    if (!com.ubtechinc.alpha.hardware.DirectChestController.isShuttingDown()) {
+                        bootServoReady = true;
+                    }
                     // 電池固件 warm-up：智能電池 UART 閒置會睡（深睡實測要 poke
                     // ~10 下先醒）。開機熱身：第一輪 10s，不得隔 2s 再一輪 4s，
                     // 之後面板／API 一問即回。純讀，失敗不影響開機。
@@ -395,8 +401,10 @@ public class MainActivity extends Activity implements XiaozhiBridge.HostState, G
                         Log.w(TAG, "battery fw warm-up failed", t);
                     }
                 } finally {
-                    // 站姿／握手完成（或失敗）先放行外部 servo 指令。
-                    bootServoReady = true;
+                    // 站姿／握手完成（或失敗）先放行外部 servo 指令（關機中絕不放行）。
+                    if (!com.ubtechinc.alpha.hardware.DirectChestController.isShuttingDown()) {
+                        bootServoReady = true;
+                    }
                 }
             }
         }, "LocalServicesInit").start();
@@ -959,6 +967,22 @@ public class MainActivity extends Activity implements XiaozhiBridge.HostState, G
         // stripSerialFrame() 之後 payload = [0x80, param0, param1, param2]；
         // param1 = 電量 0-100，param2 = 充電 flag。Android BatteryManager 在
         // Alpha2 是 present=false placeholder，見 DeviceStatus.onChestPower()。
+        if (plen >= 1 && payload[0] == RobotWire.CHES_SEND_SHUTDOWN) {
+            // Latch IMMEDIATELY before any other chest frame handling so Living Presence or
+            // background loops cannot send a single standing pose while the robot crouches to shut down.
+            com.ubtechinc.alpha.hardware.DirectChestController.setShuttingDown(true);
+            try {
+                onChestShutdownNotify();
+            } catch (Throwable t) {
+                Log.w(TAG, "onChestShutdownNotify failed", t);
+            }
+            return;
+        }
+        // 全部其他胸板事件：關機進行中不再觸發充電重切／低電蹲下／任何舵機動作。
+        if (com.ubtechinc.alpha.hardware.DirectChestController.isShuttingDown()) {
+            EventBus.get().publish("chest_rcv", "{\"hex\":\"" + toHex(frame, frame.length) + "\"}");
+            return;
+        }
         if (plen >= 4 && payload[0] == (byte) 0x80 && deviceStatus != null) {
             boolean chargingNow = payload[3] != 0;
             if (chargingNow && !lastChestCharging) {
@@ -1006,16 +1030,6 @@ public class MainActivity extends Activity implements XiaozhiBridge.HostState, G
         } catch (Throwable t) {
             Log.w(TAG, "chest reactions failed", t);
         }
-        // CHES_SEND_SHUTDWON (cmd 0x83) = 胸板通知 Android「我要斷電」。本 App
-        // 收到後停動作／語音（唔播原廠告別 TTS），即刻送胸板 0x02＋頭板 0x16，
-        // 再 500ms 反射 IPowerManager.shutdown。
-        if (plen >= 1 && payload[0] == RobotWire.CHES_SEND_SHUTDOWN) {
-            try {
-                onChestShutdownNotify();
-            } catch (Throwable t) {
-                Log.w(TAG, "onChestShutdownNotify failed", t);
-            }
-        }
         // 全部 chest_rcv 照 publish；前端 Event Log 有「胸板原始回報」toggle：
         // 開 = 連 0x80/0x8B/0x8D 都顯示，關 = 全部 chest_rcv 不顯示（其他 event 照舊）。
         // logcat 的 DirectSerialPort RX hex 照樣保留（0x8B/0x8D 有 counter 靜音）。
@@ -1051,11 +1065,12 @@ public class MainActivity extends Activity implements XiaozhiBridge.HostState, G
      * 重複的 0x83 由上層 {@link PowerControl#beginShutdown()} 擋掉。
      */
     private void onChestShutdownNotify() {
+        com.ubtechinc.alpha.hardware.DirectChestController.setShuttingDown(true);
         if (!PowerControl.beginShutdown()) {
             Log.i(TAG, "chest 0x83 shutdown notify ignored (already shutting down)");
             return;
         }
-        Log.i(TAG, "chest 0x83 shutdown notify: graceful shutdown start");
+        Log.i(TAG, "chest 0x83 shutdown notify: graceful shutdown start (all motion/Living Presence stopped)");
         EventBus.get().publish("chest_shutdown", "{}");
         prepareForShutdown();
         PowerControl.sendShutdownFrames(this);
@@ -1068,6 +1083,10 @@ public class MainActivity extends Activity implements XiaozhiBridge.HostState, G
     static boolean standUpForPowerSave() {
         MainActivity m = sInstance;
         if (m == null || m.actionDirect == null) return false;
+        if (com.ubtechinc.alpha.hardware.DirectChestController.isShuttingDown()) {
+            Log.i(TAG, "power save stand-up suppressed (shutting down)");
+            return false;
+        }
         if (com.ubtechinc.alpha.hardware.DirectChestController.isGlobalSlackened()) {
             Log.i(TAG, "power save stand-up suppressed (Slacken Servos active)");
             return false;
@@ -1080,14 +1099,51 @@ public class MainActivity extends Activity implements XiaozhiBridge.HostState, G
         }
     }
 
-    /** PowerControl 關機前共用（HTTP 面板／0x83）：停動作、小智播放、TTS。
-     *  唔會再播任何告別語。 */
+    /** PowerControl 關機前共用（HTTP 面板／0x83）：立刻封鎖所有舵機指令、停 Living Presence 與全部運動中心。
+     *  絕不播 STOP_RECOVERY 或任何告別語，讓胸板平順完成關機下蹲。 */
     static void prepareForShutdown() {
+        com.ubtechinc.alpha.hardware.DirectChestController.setShuttingDown(true);
         MainActivity m = sInstance;
-        if (m != null) m.prepareForShutdownInternal();
+        if (m != null) m.prepareForShutdownInternal(true);
     }
 
-    private void prepareForShutdownInternal() {
+    /** 進入省電模式前共用：暫停 Living Presence 與全部運動中心，但保留離開省電後恢復的能力。 */
+    static void prepareForPowerSave() {
+        MainActivity m = sInstance;
+        if (m != null) m.prepareForShutdownInternal(false);
+    }
+
+    /** 離開省電模式後恢復 Living Presence（僅在未關機且未 Slacken 時）。 */
+    static void resumeFromPowerSave() {
+        MainActivity m = sInstance;
+        if (m != null && m.autonomyCenter != null
+                && !com.ubtechinc.alpha.hardware.DirectChestController.isShuttingDown()
+                && !com.ubtechinc.alpha.hardware.DirectChestController.isGlobalSlackened()) {
+            try { m.autonomyCenter.pauseForPowerSave(false); } catch (Throwable ignored) {}
+        }
+    }
+
+    private void prepareForShutdownInternal(boolean permanentShutdown) {
+        if (permanentShutdown) {
+            com.ubtechinc.alpha.hardware.DirectChestController.setShuttingDown(true);
+            bootServoReady = false;
+        }
+        if (autonomyCenter != null) {
+            try {
+                if (permanentShutdown) autonomyCenter.shutdown();
+                else autonomyCenter.pauseForPowerSave(true);
+            } catch (Throwable t) {
+                Log.w(TAG, "shutdown: stop autonomy/living idle failed", t);
+            }
+        }
+        if (fallRecoveryCenter != null) { try { fallRecoveryCenter.shutdown(); } catch (Throwable ignored) {} }
+        if (soccerCenter != null) { try { soccerCenter.stopInternalWithoutStandUp(permanentShutdown ? "shutdown" : "power_save"); } catch (Throwable ignored) {} }
+        if (chessGestureCenter != null) { try { chessGestureCenter.stop(); } catch (Throwable ignored) {} }
+        if (faceTrackCenter != null) { try { faceTrackCenter.stop(); } catch (Throwable ignored) {} }
+        if (colorTrackCenter != null) { try { colorTrackCenter.stop(); } catch (Throwable ignored) {} }
+        if (objectTrackCenter != null) { try { objectTrackCenter.stop(); } catch (Throwable ignored) {} }
+        if (walkCenter != null) { try { walkCenter.stopNow(); } catch (Throwable ignored) {} }
+        if (policyCenter != null) { try { policyCenter.stopResponse(); } catch (Throwable ignored) {} }
         try {
             ubxPlayer.stop();
         } catch (Throwable t) {

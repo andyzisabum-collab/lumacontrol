@@ -426,6 +426,7 @@ public final class AutonomyCenter {
     private boolean isServosBusyForLivingIdle() {
         if (shutdownRequested || servosSlackened || crouchInProgress.get() || kickInProgress.get()
                 || powerOnInProgress.get()
+                || com.ubtechinc.alpha.hardware.DirectChestController.isShuttingDown()
                 || thinkingEnabled || roamingEnabled || isFollowHumanEnabled() || isRobotBusyWithMotion()
                 || PowerControl.isInSavePower()
                 || com.ubtechinc.alpha.hardware.DirectChestController.isExternalMotionActive()
@@ -780,7 +781,17 @@ public final class AutonomyCenter {
         });
     }
 
+    public void pauseForPowerSave(boolean paused) {
+        if (paused) {
+            livingIdle.setPowerSavePaused(true);
+            stopAllMotion();
+        } else if (!shutdownRequested && !DirectChestController.isShuttingDown() && !servosSlackened) {
+            livingIdle.setPowerSavePaused(false);
+        }
+    }
+
     public void stopAllMotion() {
+        livingIdle.notifyExternalMotionYield();
         synchronized (modeLock) {
             if (thinkingEnabled) stopThinkingInternal();
             if (roamingEnabled) stopRoamingInternal();
@@ -4242,7 +4253,7 @@ public final class AutonomyCenter {
      * animations ({@code BackStand} / {@code FrontStand}) to get up cleanly.
      */
     public HttpServer.ApiResponse powerBackOnNowResponse() {
-        if (shutdownRequested) {
+        if (shutdownRequested || DirectChestController.isShuttingDown()) {
             return HttpServer.ApiResponse.badRequest("autonomy center shutting down");
         }
         if (MotionLock.isLocked()) {
@@ -4269,7 +4280,8 @@ public final class AutonomyCenter {
         Thread t = new Thread(new Runnable() {
             @Override public void run() {
                 try {
-                    if (shutdownRequested || slackenGeneration != genAtStart || MotionLock.isLocked()) return;
+                    if (shutdownRequested || DirectChestController.isShuttingDown()
+                            || slackenGeneration != genAtStart || MotionLock.isLocked()) return;
                     // Release Authority #1 (global slacken) ONLY for this explicit Home > Power Back On action.
                     // Authority #2 (Choreograph / ServoEnableMask) remains strictly preserved and enforced.
                     DirectChestController.setGlobalSlackened(false);

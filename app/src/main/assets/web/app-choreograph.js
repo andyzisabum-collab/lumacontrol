@@ -1,5 +1,5 @@
 // Open Alpha2 — Choreograph tab (app-choreograph.js)
-// Interactive servo map & runtime-only servo mute controls (RAM only, resets on reboot).
+// Interactive servo map & Choreograph servo mute controls (persisted across restarts).
 
 (function () {
   const SERVO_8KG = new Set([2, 3, 5, 6, 17, 18, 19, 20]);
@@ -477,8 +477,8 @@
         }
       }
 
-      if (st === "muted") {
-        // Subtle diagonal mute slash inside node ring
+      if (st === "muted" || st === "saved-off") {
+        // Diagonal ban slash inside disabled node ring
         const d = pos.r * 0.72;
         mk("line", {
           x1: pos.x - d, y1: pos.y + d,
@@ -500,8 +500,7 @@
   }
 
   function statusTextOf(st) {
-    if (st === "muted") return t("choreo_state_muted");
-    if (st === "saved-off") return t("choreo_state_saved_off");
+    if (st === "muted" || st === "saved-off") return t("choreo_state_muted");
     return t("choreo_state_active");
   }
 

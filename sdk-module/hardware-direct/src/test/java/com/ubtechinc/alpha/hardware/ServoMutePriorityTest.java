@@ -58,6 +58,7 @@ public final class ServoMutePriorityTest {
     }
 
     private static void reset() {
+        DirectChestController.setShuttingDown(false);
         DirectChestController.setGlobalSlackened(false);
         ServoEnableMask.clearRuntimeDisabled();
         ServoEnableMask.setMask(ServoEnableMask.DEFAULT_MASK);
@@ -265,6 +266,54 @@ public final class ServoMutePriorityTest {
         ServoEnableMask.setRuntimeDisabled(12, true);
         ServoEnableMask.clearRuntimeDisabled();
         check(ServoEnableMask.isEnabled(3) && ServoEnableMask.isEnabled(12), "clearRuntimeDisabled restores muted servos");
+
+        // 13. Shutdown latch (0x83 / power-button hold): blocks ALL servo motion, idle, reads (incl. cmd 6),
+        //     and wakes while allowing 0x02[0] shutdown handshake, 0x19[0] motor power off, 0x40[1,1], 0x35[0].
+        reset();
+        DirectChestController.setShuttingDown(true);
+        check(MotionLock.refusesPlay("anything"), "shutdown blocks MotionLock play");
+        check(MotionLock.refusesTx(), "shutdown blocks MotionLock TX");
+        int[] shutdownBlockedCmds = {3, 5, 6, 10, 12, 13, 14, 16, 17, 23, 33, 52};
+        for (int cmd : shutdownBlockedCmds) {
+            check(DirectChestController.isBlockedByShutdown((byte) cmd, new byte[]{6, 0, 90, 0, 50}, 0, 5),
+                    "shutdown blocks cmd " + cmd);
+        }
+        check(DirectChestController.isBlockedByShutdown((byte) 0x01, null, 0, 0),
+                "shutdown blocks 0x01 START");
+        check(DirectChestController.isBlockedByShutdown((byte) 0x35, new byte[]{2}, 0, 1),
+                "shutdown blocks 0x35[2]");
+        check(DirectChestController.isBlockedByShutdown((byte) 0x35, new byte[]{1}, 0, 1),
+                "shutdown blocks 0x35[1]");
+        check(DirectChestController.isBlockedByShutdown((byte) 0x19, new byte[]{1}, 0, 1),
+                "shutdown blocks 0x19[1]");
+        check(DirectChestController.isBlockedByShutdown((byte) 0x40, new byte[]{0, 0}, 0, 2),
+                "shutdown blocks 0x40[0,0]");
+        check(DirectChestController.isRawFrameBlockedByServoMask(
+                longFrame(0x05, 0x00, 3, new byte[22]), null),
+                "shutdown blocks raw cmd 3 idle/standup frame");
+        check(DirectChestController.isRawFrameBlockedByServoMask(
+                longFrame(0x09, 0x02, 5, (byte) 6, (byte) 0, (byte) 100, (byte) 0, (byte) 50), null),
+                "shutdown blocks non-standard raw cmd 5 frame");
+        // Allowed safe shutdown commands
+        check(!DirectChestController.isBlockedByShutdown((byte) 0x02, new byte[]{0}, 0, 1),
+                "shutdown allows 0x02[0] CHEST_CMD_STOP handshake");
+        check(!DirectChestController.isBlockedByShutdown((byte) 0x19, new byte[]{0}, 0, 1),
+                "shutdown allows 0x19[0] motor power off");
+        check(!DirectChestController.isBlockedByShutdown((byte) 0x40, new byte[]{1, 1}, 0, 2),
+                "shutdown allows 0x40[1,1] enter power save");
+        check(!DirectChestController.isBlockedByShutdown((byte) 0x35, new byte[]{0}, 0, 1),
+                "shutdown allows 0x35[0] charge play off");
+        DirectChestController.setShuttingDown(false);
+        check(!MotionLock.refusesTx(), "MotionLock TX works again when not shutting down");
+
+        // 14. Persisted Choreograph mask bulk restore
+        reset();
+        int savedMask = (1 << (5 - 1)) | (1 << (19 - 1));
+        ServoEnableMask.setRuntimeDisabledMask(savedMask);
+        check(ServoEnableMask.getRuntimeDisabledMask() == savedMask, "setRuntimeDisabledMask stores exact bits");
+        check(!ServoEnableMask.isEnabled(5) && !ServoEnableMask.isEnabled(19), "restored Choreograph mutes block 5 & 19");
+        check(ServoEnableMask.isEnabled(6), "unmuted servo 6 remains enabled after Choreograph restore");
+        check(!ServoEnableMask.allCoreEnabled(), "restored core mute forces cmd 5 sequential fallback");
 
         System.out.println("ServoMutePriorityTest: passed=" + passed + " failed=" + failed);
         if (failed > 0) {

@@ -39,10 +39,15 @@ public final class UbxApi {
         this.ubxPlayer = ubxPlayer;
         this.actionDirect = actionDirect;
         this.chestQuery = chestQuery;
-        // 舵機啟用遮罩：由 SharedPreferences 還原（沒有存過＝預設 1-20 開、21-22 關）。
+        // 舵機啟用遮罩與 Choreograph 停用清單：由 SharedPreferences 還原（必須在開機站姿與 Living Presence 之前執行）。
         try {
             android.content.SharedPreferences sp = appContext.getSharedPreferences(SERVO_ENABLE_PREFS, Context.MODE_PRIVATE);
             ServoEnableMask.setMask(sp.getInt(SERVO_ENABLE_KEY, ServoEnableMask.DEFAULT_MASK));
+            int choreoDisabled = sp.getInt(SERVO_CHOREO_DISABLED_KEY, 0);
+            ServoEnableMask.setRuntimeDisabledMask(choreoDisabled);
+            if (choreoDisabled != 0) {
+                Log.i(TAG, "restored Choreograph disabled servos: [" + ServoEnableMask.toCsv(choreoDisabled) + "]");
+            }
         } catch (Throwable t) {
             Log.w(TAG, "servo enable mask restore failed, using default", t);
         }
@@ -50,6 +55,19 @@ public final class UbxApi {
 
     private static final String SERVO_ENABLE_PREFS = "servo_enable";
     private static final String SERVO_ENABLE_KEY = "mask";
+    private static final String SERVO_CHOREO_DISABLED_KEY = "choreo_disabled_mask";
+
+    private void persistRuntimeDisabledMask() {
+        try {
+            // Use commit() so a sudden power-off right after muting still persists to disk.
+            appContext.getSharedPreferences(SERVO_ENABLE_PREFS, Context.MODE_PRIVATE)
+                    .edit()
+                    .putInt(SERVO_CHOREO_DISABLED_KEY, ServoEnableMask.getRuntimeDisabledMask())
+                    .commit();
+        } catch (Throwable t) {
+            Log.w(TAG, "choreo disabled mask persist failed", t);
+        }
+    }
 
     private static final String SLACKEN_CHOREO_LOCK_MSG =
             "Slacken servos button was pressed, reactivate in the Home tab to use Choreograph";
@@ -112,7 +130,8 @@ public final class UbxApi {
                 return slackenLockedServoResponse();
             }
             ServoEnableMask.clearRuntimeDisabled();
-            Log.i(TAG, "runtime servo disables cleared");
+            persistRuntimeDisabledMask();
+            Log.i(TAG, "choreograph servo disables cleared (persisted)");
             return servoEnableJson();
         }
         int id = ApiValidator.requireIntRange(query, "id", ApiValidator.SERVO_ID_MIN, ApiValidator.SERVO_ID_MAX);
@@ -126,18 +145,20 @@ public final class UbxApi {
             // Authority #2: flips runtimeDisabledMask BEFORE waiting on SERVO_TX_LOCK, preempts
             // active multi-servo loops, and sends cmd 6 torque-cut atomically under SERVO_TX_LOCK.
             slackened = chest.muteServoAndCutTorque(id);
+            persistRuntimeDisabledMask();
             if (cq != null) cq.drainAbsAngleReplies(1000L);
             // Async follow-up cuts catch any frame already buffered in the chest MCU UART FIFO.
             chest.scheduleFollowUpTorqueCut(id, cq == null ? null : new Runnable() {
                 @Override public void run() { cq.drainAbsAngleReplies(600L); }
             });
-            Log.i(TAG, "servo #" + id + " runtime-disabled (authority #2, instant, slackened=" + slackened + ", RAM only)");
+            Log.i(TAG, "servo #" + id + " choreograph-disabled (authority #2, instant, slackened=" + slackened + ", persisted)");
         } else {
             if (com.ubtechinc.alpha.hardware.DirectChestController.isGlobalSlackened()) {
                 return slackenLockedServoResponse();
             }
             ServoEnableMask.setRuntimeDisabled(id, false);
-            Log.i(TAG, "servo #" + id + " runtime re-enabled");
+            persistRuntimeDisabledMask();
+            Log.i(TAG, "servo #" + id + " choreograph re-enabled (persisted)");
         }
         int m = ServoEnableMask.getMask();
         int rt = ServoEnableMask.getRuntimeDisabledMask();
@@ -344,7 +365,10 @@ public final class UbxApi {
      */
     public boolean sendIdlePose20(int[] angles, int timeMs) {
         if (angles == null || angles.length < 20) return false;
-        if (ubxPlayer.isPlaying() || ubxPlayer.isWalking()
+        if (com.ubtechinc.alpha.hardware.DirectChestController.isShuttingDown()
+                || com.ubtechinc.alpha.hardware.DirectChestController.isGlobalSlackened()
+                || PowerControl.isInSavePower()
+                || ubxPlayer.isPlaying() || ubxPlayer.isWalking()
                 || com.ubtechinc.alpha.hardware.DirectChestController.isExternalMotionActive()) {
             return false;
         }

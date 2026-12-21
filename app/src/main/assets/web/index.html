@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>Luma Control 3.2</title>
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3CradialGradient id='g' cx='34%25' cy='30%25' r='70%25'%3E%3Cstop offset='0%25' stop-color='%23ffffff'/%3E%3Cstop offset='42%25' stop-color='%23bfdbfe'/%3E%3Cstop offset='85%25' stop-color='%236366f1'/%3E%3Cstop offset='100%25' stop-color='%231e1b4b'/%3E%3C/radialGradient%3E%3C/defs%3E%3Ccircle cx='32' cy='32' r='26' fill='url(%23g)'/%3E%3Ccircle cx='32' cy='32' r='30' fill='none' stroke='%23bfdbfe' stroke-opacity='0.35' stroke-width='1.5'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="style.css?v=20261221b">
+<link rel="stylesheet" href="style.css?v=20261221d">
 <script>(function(){try{document.documentElement.setAttribute("data-theme",localStorage.getItem("ui_theme")==="light"?"light":"dark");}catch(e){document.documentElement.setAttribute("data-theme","dark");}})();</script>
 </head>
 <body class="has-log-dock">
@@ -1079,7 +1079,7 @@
       <div class="choreo-hero-head">
         <div>
           <h2 data-i18n="choreo_heading">🎭 編排與舵機停用</h2>
-          <p class="hint choreo-subtitle" data-i18n="choreo_subtitle">點擊機身圖或下方卡片，可即時切斷扭力並於本次開機內完全停用該舵機（純記憶體，重開機或斷電即自動恢復）。</p>
+          <p class="hint choreo-subtitle" data-i18n="choreo_subtitle">點擊機身圖或下方卡片，可即時切斷扭力並完全停用該舵機（狀態會自動儲存，下次開機仍會記得）。</p>
         </div>
         <div class="choreo-actions">
           <button type="button" class="secondary" onclick="choreoRefresh()" data-i18n="choreo_refresh_btn">🔄 同步狀態</button>
@@ -1095,13 +1095,13 @@
           <strong id="choreoActiveCount" class="choreo-stat-val">20 / 22</strong>
         </div>
         <div class="choreo-stat">
-          <span class="choreo-stat-lbl" data-i18n="choreo_stat_muted">本次停用</span>
+          <span class="choreo-stat-lbl" data-i18n="choreo_stat_muted">已停用</span>
           <strong id="choreoMutedCount" class="choreo-stat-val is-muted">0</strong>
         </div>
         <div id="choreoPacketBadge" class="choreo-pill is-atomic" data-i18n="choreo_pkt_cmd3">封包：cmd 3（單封包同步 20 軸）</div>
       </div>
 
-      <div id="choreoMutedList" class="choreo-muted-list">目前沒有本次停用的舵機。</div>
+      <div id="choreoMutedList" class="choreo-muted-list">目前沒有停用的舵機。</div>
       <div id="choreoStatusMsg" class="choreo-status-msg" role="status" aria-live="polite"></div>
     </section>
 
@@ -1109,8 +1109,7 @@
       <section class="card choreo-diagram-card">
         <div class="choreo-legend">
           <span class="choreo-legend-item"><i class="choreo-dot is-active"></i><span data-i18n="choreo_legend_active">啟用中</span></span>
-          <span class="choreo-legend-item"><i class="choreo-dot is-muted"></i><span data-i18n="choreo_legend_muted">本次停用</span></span>
-          <span class="choreo-legend-item"><i class="choreo-dot is-saved-off"></i><span data-i18n="choreo_legend_saved_off">實驗頁已停用</span></span>
+          <span class="choreo-legend-item"><i class="choreo-dot is-muted"></i><span data-i18n="choreo_legend_muted">已停用</span></span>
         </div>
         <div id="choreoSvgWrap" class="choreo-svg-wrap"></div>
       </section>
@@ -1157,7 +1156,7 @@
 
     <section class="card choreo-note-card">
       <div class="choreo-note-title" data-i18n="choreo_hw_note_title">ℹ️ 硬體通訊說明</div>
-      <p class="hint choreo-note-body" data-i18n="choreo_hw_note_body">所有舵機均實體連接至胸口 MCU（/dev/ttyS1），Android 主板無法直接驅動舵機線。cmd 3 會一次覆寫 1–20 全部舵機；停用任何核心舵機（1–20，包括頭部 #19/#20）時，系統會自動切換為逐軸 cmd 5 發送其餘舵機，確保壞舵機完全安靜。停用狀態僅存於記憶體，關機重開即復原。</p>
+      <p class="hint choreo-note-body" data-i18n="choreo_hw_note_body">所有舵機均實體連接至胸口 MCU（/dev/ttyS1），Android 主板無法直接驅動舵機線。cmd 3 會一次覆寫 1–20 全部舵機；停用任何核心舵機（1–20，包括頭部 #19/#20）時，系統會自動切換為逐軸 cmd 5 發送其餘舵機，確保壞舵機完全安靜。停用清單會儲存於本機，重開機或斷電後仍會保留。</p>
     </section>
   </div>
 
@@ -2548,7 +2547,7 @@
        3. 中間檔案之間沒有排序依賴（function hoisting），保持原 section 順序方便對照。
      尾段 inline <script> 會覆寫 window.onAccelSample，假設 app-accel.js 已定義原本版本——
      所以全部 <script src> 一定要行完才到那個 inline script。 -->
-<script src="app-core.js?v=20261221b"></script>
+<script src="app-core.js?v=20261221d"></script>
 <script src="api-client.js?v=20261219c"></script>
 <script src="app-status.js?v=20261219e"></script>
 <script src="app-actions.js?v=20261218b"></script>
@@ -2574,7 +2573,7 @@
 <script src="app-autonomy.js?v=20261221b"></script>
 <script src="app-games.js?v=20261218b"></script>
 <script src="app-chess.js?v=20261218b"></script>
-<script src="app-choreograph.js?v=20261221b"></script>
+<script src="app-choreograph.js?v=20261221d"></script>
 <script src="app-log.js?v=20261218d"></script>
 
 <!-- ============================================================

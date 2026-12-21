@@ -99,10 +99,13 @@ final class PowerControl {
     /** 原廠 robotTakeARest(true)。0x40 [1,1] 會令機身蹲低，離開時才送站姿企返起身。 */
     private static boolean enterPowerSave(HardwareDirectManager hw) {
         stopStateLed(hw);
-        // 對應原廠 stopActionPlay／onStopPlay／stopSpeechAndEnterIdleMode／STOPTTS broadcast。
-        MainActivity.prepareForShutdown();
+        // Pause Living Presence and all active motion without latching permanent shutdown.
+        MainActivity.prepareForPowerSave();
         boolean sent = hw.chest().sendPowerSave(true);
         inSavePower.set(sent);
+        if (!sent) {
+            MainActivity.resumeFromPowerSave();
+        }
         return sent;
     }
 
@@ -111,6 +114,10 @@ final class PowerControl {
      * 再送固定站姿企返起身；頭鍵總停等路徑本身會播回位動作，傳 false 免得打架。
      */
     private static boolean leavePowerSave(HardwareDirectManager hw, boolean standUp) {
+        if (com.ubtechinc.alpha.hardware.DirectChestController.isShuttingDown()) {
+            Log.i(TAG, "leavePowerSave suppressed while shutting down");
+            return false;
+        }
         if (com.ubtechinc.alpha.hardware.DirectChestController.isGlobalSlackened()) {
             Log.i(TAG, "leavePowerSave suppressed while Slacken Servos is active");
             return false;
@@ -120,6 +127,7 @@ final class PowerControl {
         boolean sent = hw.chest().sendPowerSave(false);
         if (sent) {
             inSavePower.set(false);
+            MainActivity.resumeFromPowerSave();
             if (standUp) scheduleStandUp(500L);
         }
         return sent;
@@ -192,8 +200,9 @@ final class PowerControl {
         if (query.containsKey("target") || query.containsKey("cmd") || query.containsKey("param")) {
             return experimentalSend(ctx, query, "power_off", POWER_OFF_DEFAULT_CMD);
         }
+        com.ubtechinc.alpha.hardware.DirectChestController.setShuttingDown(true);
         boolean first = beginShutdown();
-        // 同原廠一樣先停動作／播放，免得動作播放同胸板「坐低／放舵機」打架。
+        // 同原廠一樣先封鎖舵機指令並停 Living Presence／動作／播放，免得同胸板「坐低／放舵機」打架。
         MainActivity.prepareForShutdown();
         HardwareDirectManager hw = HardwareDirectManager.get(ctx);
         // 原廠 f.b() 對 len=0 都會補一個 0x00；V352 handler 靠 payload[0]==0 分辨真關機。

@@ -25,7 +25,7 @@ public final class ServoEnableMask {
 
     private static final Object MASK_LOCK = new Object();
     private static volatile int mask = DEFAULT_MASK;
-    /** Pure-RAM runtime-only disable mask (NEVER persisted; resets to 0 on power-off / restart). */
+    /** Choreograph disabled-servo mask (persisted via UbxApi SharedPreferences across restarts). */
     private static volatile int runtimeDisabledMask = 0;
 
     public static int getMask() {
@@ -34,6 +34,12 @@ public final class ServoEnableMask {
 
     public static int getRuntimeDisabledMask() {
         return runtimeDisabledMask;
+    }
+
+    public static void setRuntimeDisabledMask(int m) {
+        synchronized (MASK_LOCK) {
+            runtimeDisabledMask = m & ALL;
+        }
     }
 
     public static int getEffectiveMask() {

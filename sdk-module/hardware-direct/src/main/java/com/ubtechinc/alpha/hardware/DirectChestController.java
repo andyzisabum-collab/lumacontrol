@@ -94,11 +94,34 @@ public final class DirectChestController {
             new java.util.concurrent.atomic.AtomicInteger(0);
     /** Authority #1 RAM latch: true while Slacken Servos is active until Home > Power Back On is pressed. */
     private static volatile boolean sGlobalSlackened = false;
+    /** Shutdown latch: true once chest 0x83 or Power Off begins so Living Presence/motion never fight power-off crouch. */
+    private static volatile boolean sShuttingDown = false;
     private static volatile long sLastMaskBlockWarnMs = 0L;
     private static volatile long sLastSlackenBlockWarnMs = 0L;
+    private static volatile long sLastShutdownBlockWarnMs = 0L;
 
     public static boolean isGlobalSlackened() {
         return sGlobalSlackened;
+    }
+
+    public static boolean isShuttingDown() {
+        return sShuttingDown;
+    }
+
+    public static void setShuttingDown(boolean shuttingDown) {
+        if (shuttingDown) {
+            // Flip immediately BEFORE waiting on SERVO_TX_LOCK so any in-flight LivingIdle
+            // or multi-servo loop aborts on its very next instruction.
+            sShuttingDown = true;
+            synchronized (SERVO_TX_LOCK) {
+                sShuttingDown = true;
+            }
+            android.util.Log.i("DirectChest", "Shutdown servo gate LATCHED — all servo motion/idle/wake blocked");
+        } else {
+            synchronized (SERVO_TX_LOCK) {
+                sShuttingDown = false;
+            }
+        }
     }
 
     public static void setGlobalSlackened(boolean slackened) {
@@ -183,9 +206,63 @@ public final class DirectChestController {
         return false;
     }
 
+    private static void warnShutdownBlocked(String msg) {
+        long now = System.currentTimeMillis();
+        if (now - sLastShutdownBlockWarnMs >= 5_000L) {
+            sLastShutdownBlockWarnMs = now;
+            android.util.Log.w("DirectChest", "BLOCKED by power-off shutdown latch: " + msg);
+        }
+    }
+
+    /**
+     * Blocks all servo motion, idle poses, config, upgrade, reads (including cmd 6 so nothing cuts
+     * torque mid-crouch), and wake/power-save-exit commands once shutdown (0x83 / Power Off) starts.
+     * Explicitly allows shutdown handshake 0x02[0], motor power off 0x19[0], power save enter
+     * 0x40[1,1], and charge-play off 0x35[0].
+     */
+    static boolean isBlockedByShutdown(byte cmd, byte[] param, int off, int len) {
+        if (!sShuttingDown) return false;
+        int c = cmd & 0xFF;
+        if (c == (RobotWire.CHEST_CMD_SENDMOTOR & 0xFF)
+                || c == (RobotWire.CHEST_SET_ALL_ANGLE & 0xFF)
+                || c == (RobotWire.CHES_CMD_MOTORANGLE & 0xFF)
+                || c == 6
+                || c == (RobotWire.CHEST_CMD_MODIFY_SERVO_ID & 0xFF)
+                || c == (RobotWire.CHEST_CMD_WRITE_TRIM & 0xFF)
+                || c == (RobotWire.CHEST_CMD_READ_SERVO & 0xFF)
+                || c == (RobotWire.CHEST_CMD_READ_MOTOR_VERSION & 0xFF)
+                || c == (RobotWire.CHEST_CMD_UPGRADE_MOTOR_START & 0xFF)
+                || c == (RobotWire.CHEST_CMD_UPGRADE_MOTOR_PAGE & 0xFF)
+                || c == 23
+                || c == (RobotWire.CHEST_CMD_READ_MOTOR_HARDWARE & 0xFF)) {
+            warnShutdownBlocked("cmd=" + c);
+            return true;
+        }
+        if (c == (RobotWire.CHEST_CMD_START & 0xFF)) {
+            warnShutdownBlocked("CHEST_CMD_START (0x01)");
+            return true;
+        }
+        if (c == (RobotWire.CHEST_CMD_CHANGE_PLAY & 0xFF)
+                && (param == null || len < 1 || (param[off] & 0xFF) != 0)) {
+            warnShutdownBlocked("CHARGE_PLAY (0x35)");
+            return true;
+        }
+        if (c == 0x19 && (param == null || len < 1 || param[off] != 0)) {
+            warnShutdownBlocked("MOTOR_POWER ON/UNKNOWN (0x19)");
+            return true;
+        }
+        if (c == (RobotWire.CHEST_POWER_SAVE & 0xFF)
+                && (param == null || len < 1 || param[off] == 0)) {
+            warnShutdownBlocked("POWER_SAVE EXIT/UNKNOWN (0x40)");
+            return true;
+        }
+        return false;
+    }
+
     /** 單舵機：用本 package 的 DeveloperPacketData 打包，保持與原廠完全一致 */
     public boolean setSingleServo(byte id, int angle, short time) {
         if (id < 1 || id > 22) return false;
+        if (sShuttingDown) { warnShutdownBlocked("setSingleServo id=" + id); return false; }
         if (MotionLock.refusesTx()) return false; // 低電量運動鎖
         // 角度單位與 servo/one 一致（0-255；MCP schema 與 spec 上限）：不鉗位直接
         // 截 byte 會 wrap 猛扯。time 照舊下限 20，上限跟 spec 32767。
@@ -196,6 +273,7 @@ public final class DirectChestController {
             return false;
         }
         synchronized (SERVO_TX_LOCK) {
+            if (sShuttingDown) { warnShutdownBlocked("setSingleServo id=" + id); return false; }
             // Authority #1: Slacken Servos / Home > Power Back On latch
             if (sGlobalSlackened || sPendingSlackenPriority.get() > 0) {
                 warnSlackenBlocked("setSingleServo id=" + id);
@@ -234,6 +312,7 @@ public final class DirectChestController {
      * 單舵機微調一律 cmd 5（setSingleServo）。
      */
     public boolean setAllServos(int[] angles, short time) {
+        if (sShuttingDown) { warnShutdownBlocked("setAllServos"); return false; }
         claimExternalMotion((long) clampTime(time) + EXTERNAL_MOTION_SETTLE_MS);
         sLastIdleMoveEndNs = 0L;
         byte cmd = HardwareVersion.is2Mic()
@@ -244,15 +323,17 @@ public final class DirectChestController {
 
     /**
      * LivingIdle 專用全組指令：不會觸發外部優先權鎖，並在送出前最後一刻原子檢查
-     * {@link #isExternalMotionActive()}，確保永遠不會打斷或搶佔任何舞蹈、步行或手動動作。
+     * {@link #isExternalMotionActive()} 與關機閘門，確保永遠不會打斷任何舞蹈、步行、手動動作
+     * 或電源鍵關機下蹲。
      */
     public boolean setAllServosIdle(int[] angles, short time) {
+        if (sShuttingDown || sGlobalSlackened) return false;
         short clamped = clampTime(time);
         byte cmd = HardwareVersion.is2Mic()
                 ? RobotWire.CHEST_SET_ALL_ANGLE
                 : RobotWire.CHEST_CMD_SENDMOTOR;
         synchronized (MOTION_CLAIM_LOCK) {
-            if (isExternalMotionActive()) return false;
+            if (sShuttingDown || sGlobalSlackened || isExternalMotionActive()) return false;
             boolean sent = sendAllServos(angles, clamped, cmd);
             if (sent) {
                 sLastIdleMoveEndNs = System.nanoTime() + (long) clamped * 1_000_000L;
@@ -263,8 +344,7 @@ public final class DirectChestController {
 
     private boolean sendSingleServoNoClaim(byte id, int angle, short time) {
         if (id < 1 || id > 22) return false;
-        if (MotionLock.refusesTx()) return false;
-        if (sGlobalSlackened) return false;
+        if (sShuttingDown || sGlobalSlackened || MotionLock.refusesTx()) return false;
         if (!ServoEnableMask.isEnabled(id)) return false;
         angle = clampAngle(angle);
         time = clampTime(time);
@@ -278,6 +358,10 @@ public final class DirectChestController {
 
     private boolean sendAllServos(int[] angles, short time, byte cmd) {
         if (angles == null || (angles.length != 20 && angles.length != 22)) return false;
+        if (sShuttingDown) {
+            warnShutdownBlocked("sendAllServos cmd=" + (cmd & 0xFF));
+            return false;
+        }
         if (sGlobalSlackened || sPendingSlackenPriority.get() > 0) {
             warnSlackenBlocked("sendAllServos cmd=" + (cmd & 0xFF));
             return false;
@@ -287,6 +371,10 @@ public final class DirectChestController {
         boolean fallbackPerServo = !ServoEnableMask.allCoreEnabled();
         if (!fallbackPerServo) {
             synchronized (SERVO_TX_LOCK) {
+                if (sShuttingDown) {
+                    warnShutdownBlocked("sendAllServos cmd=" + (cmd & 0xFF));
+                    return false;
+                }
                 if (sGlobalSlackened || sPendingSlackenPriority.get() > 0) {
                     warnSlackenBlocked("sendAllServos cmd=" + (cmd & 0xFF));
                     return false;
@@ -316,17 +404,21 @@ public final class DirectChestController {
         boolean any = false, ok = true;
         for (int i = 0; i < angles.length; i++) {
             int id = i + 1;
-            if (sGlobalSlackened || sPendingSlackenPriority.get() > 0) return false;
+            if (sShuttingDown || sGlobalSlackened || sPendingSlackenPriority.get() > 0) return false;
             if (!ServoEnableMask.isEnabled(id)) continue;
             int yields = 0;
             while (sPendingMutePriority.get() > 0 && yields < 64) {
-                if (sGlobalSlackened || sPendingSlackenPriority.get() > 0) return false;
+                if (sShuttingDown || sGlobalSlackened || sPendingSlackenPriority.get() > 0) return false;
                 yields++;
                 Thread.yield();
             }
-            if (sGlobalSlackened || sPendingSlackenPriority.get() > 0 || MotionLock.refusesTx()) return false;
+            if (sShuttingDown || sGlobalSlackened || sPendingSlackenPriority.get() > 0 || MotionLock.refusesTx()) return false;
             if (!ServoEnableMask.isEnabled(id)) continue;
             synchronized (SERVO_TX_LOCK) {
+                if (sShuttingDown) {
+                    warnShutdownBlocked("sendAllServos cmd=" + (cmd & 0xFF));
+                    return false;
+                }
                 if (sGlobalSlackened || sPendingSlackenPriority.get() > 0) {
                     warnSlackenBlocked("sendAllServos cmd=" + (cmd & 0xFF));
                     return false;
@@ -403,12 +495,12 @@ public final class DirectChestController {
                 long[] gaps = new long[]{40L, 120L, 220L, 420L};
                 for (long g : gaps) {
                     try { Thread.sleep(g); } catch (InterruptedException e) { Thread.currentThread().interrupt(); return; }
-                    if (!ServoEnableMask.isRuntimeDisabled(id)) return;
+                    if (sShuttingDown || !ServoEnableMask.isRuntimeDisabled(id)) return;
                     if (onBeforeEachCut != null) {
                         try { onBeforeEachCut.run(); } catch (Throwable ignored) {}
                     }
                     if (!cutTorqueIfRuntimeDisabled(id)) {
-                        if (!ServoEnableMask.isRuntimeDisabled(id)) return;
+                        if (sShuttingDown || !ServoEnableMask.isRuntimeDisabled(id)) return;
                     }
                 }
             }
@@ -419,9 +511,9 @@ public final class DirectChestController {
 
     /** Sends a follow-up raw cmd 6 torque-cut frame ONLY while {@code id} is runtime-disabled. */
     public boolean cutTorqueIfRuntimeDisabled(int id) {
-        if (id < 1 || id > ServoEnableMask.COUNT) return false;
+        if (sShuttingDown || id < 1 || id > ServoEnableMask.COUNT) return false;
         synchronized (SERVO_TX_LOCK) {
-            if (!ServoEnableMask.isRuntimeDisabled(id)) return false;
+            if (sShuttingDown || !ServoEnableMask.isRuntimeDisabled(id)) return false;
             return sendRawTorqueCutLocked(id);
         }
     }
@@ -435,6 +527,7 @@ public final class DirectChestController {
     }
 
     private boolean reCutRuntimeDisabledLocked() {
+        if (sShuttingDown) return false;
         int maskNow = ServoEnableMask.getRuntimeDisabledMask();
         if (maskNow == 0) return false;
         boolean any = false;
@@ -447,13 +540,13 @@ public final class DirectChestController {
     }
 
     private void scheduleFollowUpRuntimeReCut() {
-        if (ServoEnableMask.getRuntimeDisabledMask() == 0) return;
+        if (sShuttingDown || ServoEnableMask.getRuntimeDisabledMask() == 0) return;
         Thread t = new Thread(new Runnable() {
             @Override public void run() {
                 long[] gaps = new long[]{50L, 150L, 300L, 450L};
                 for (long g : gaps) {
                     try { Thread.sleep(g); } catch (InterruptedException e) { Thread.currentThread().interrupt(); return; }
-                    if (ServoEnableMask.getRuntimeDisabledMask() == 0) return;
+                    if (sShuttingDown || ServoEnableMask.getRuntimeDisabledMask() == 0) return;
                     synchronized (SERVO_TX_LOCK) {
                         reCutRuntimeDisabledLocked();
                     }
@@ -470,7 +563,7 @@ public final class DirectChestController {
      * Choreograph-muted servo in case the chest MCU firmware attempts to re-energize servos.
      */
     private void reCutRuntimeDisabledServos(boolean scheduleFollowUp) {
-        if (ServoEnableMask.getRuntimeDisabledMask() == 0) return;
+        if (sShuttingDown || ServoEnableMask.getRuntimeDisabledMask() == 0) return;
         synchronized (SERVO_TX_LOCK) {
             reCutRuntimeDisabledLocked();
         }
@@ -484,11 +577,12 @@ public final class DirectChestController {
      * torque on every Choreograph-muted servo if the chest MCU firmware resets servo state.
      */
     public void reCutRuntimeDisabledOnExternalEvent() {
+        if (sShuttingDown) return;
         reCutRuntimeDisabledServos(true);
     }
 
     private boolean reCutAllIfGlobalSlackenedLocked() {
-        if (!sGlobalSlackened || !port.isAvailable()) return false;
+        if (sShuttingDown || !sGlobalSlackened || !port.isAvailable()) return false;
         boolean any = false;
         for (int id = 1; id <= ServoEnableMask.COUNT; id++) {
             any |= sendRawTorqueCutLocked(id);
@@ -497,13 +591,13 @@ public final class DirectChestController {
     }
 
     private void scheduleFollowUpSlackenReCut() {
-        if (!sGlobalSlackened) return;
+        if (sShuttingDown || !sGlobalSlackened) return;
         Thread t = new Thread(new Runnable() {
             @Override public void run() {
                 long[] delays = new long[]{40L, 120L, 260L, 500L, 900L};
                 for (long d : delays) {
                     try { Thread.sleep(d); } catch (InterruptedException e) { Thread.currentThread().interrupt(); return; }
-                    if (!sGlobalSlackened) return;
+                    if (sShuttingDown || !sGlobalSlackened) return;
                     synchronized (SERVO_TX_LOCK) {
                         reCutAllIfGlobalSlackenedLocked();
                     }
@@ -629,6 +723,7 @@ public final class DirectChestController {
                 if (matchesCompleteLong) {
                     byte cmd = rawFrame[i + 5];
                     int plen = Math.max(0, longTotal - 8);
+                    if (isBlockedByShutdown(cmd, rawFrame, i + 6, plen)) return true;
                     if (isBlockedByServoMask(cmd, rawFrame, i + 6, plen)) return true;
                     if (isBlockedByGlobalSlacken(cmd, rawFrame, i + 6, plen)) return true;
                     if (outHasWake != null && isWakeOrHandshakeCmd(cmd, rawFrame, i + 6, plen)) {
@@ -640,6 +735,7 @@ public final class DirectChestController {
                 if (matchesCompleteShort) {
                     byte cmd = rawFrame[i + 3];
                     int plen = Math.max(0, len - 1);
+                    if (isBlockedByShutdown(cmd, rawFrame, i + 4, plen)) return true;
                     if (isBlockedByServoMask(cmd, rawFrame, i + 4, plen)) return true;
                     if (isBlockedByGlobalSlacken(cmd, rawFrame, i + 4, plen)) return true;
                     if (outHasWake != null && isWakeOrHandshakeCmd(cmd, rawFrame, i + 4, plen)) {
@@ -652,6 +748,7 @@ public final class DirectChestController {
                 if (isKnownLongHeader && i + 5 < n) {
                     byte cmd = rawFrame[i + 5];
                     int plen = Math.max(0, n - (i + 6));
+                    if (isBlockedByShutdown(cmd, rawFrame, i + 6, plen)) return true;
                     if (isBlockedByServoMask(cmd, rawFrame, i + 6, plen)) return true;
                     if (isBlockedByGlobalSlacken(cmd, rawFrame, i + 6, plen)) return true;
                     if (outHasWake != null && isWakeOrHandshakeCmd(cmd, rawFrame, i + 6, plen)) {
@@ -671,6 +768,10 @@ public final class DirectChestController {
     public boolean sendStart() {
         boolean ok;
         synchronized (SERVO_TX_LOCK) {
+            if (sShuttingDown) {
+                warnShutdownBlocked("sendStart");
+                return false;
+            }
             if (sGlobalSlackened) {
                 warnSlackenBlocked("sendStart");
                 return false;
@@ -693,6 +794,10 @@ public final class DirectChestController {
     public boolean queryChargePlay() {
         boolean ok;
         synchronized (SERVO_TX_LOCK) {
+            if (sShuttingDown) {
+                warnShutdownBlocked("queryChargePlay");
+                return false;
+            }
             if (sGlobalSlackened) {
                 warnSlackenBlocked("queryChargePlay");
                 return false;
@@ -737,6 +842,10 @@ public final class DirectChestController {
         byte v = (byte) (on ? 1 : 0);
         boolean ok;
         synchronized (SERVO_TX_LOCK) {
+            if (!on && sShuttingDown) {
+                warnShutdownBlocked("sendPowerSave(false)");
+                return false;
+            }
             if (!on && sGlobalSlackened) {
                 warnSlackenBlocked("sendPowerSave(false)");
                 return false;
@@ -758,6 +867,10 @@ public final class DirectChestController {
      *  若充電播放已開，原廠會先重發 [1] 再送 0x40 [0,0]）。 */
     public boolean setChargePlay(boolean open) {
         synchronized (SERVO_TX_LOCK) {
+            if (open && sShuttingDown) {
+                warnShutdownBlocked("setChargePlay(true)");
+                return false;
+            }
             if (open && sGlobalSlackened) {
                 warnSlackenBlocked("setChargePlay(true)");
                 return false;
@@ -778,6 +891,7 @@ public final class DirectChestController {
         boolean wake = isWakeOrHandshakeCmd(cmd, param, 0, plen);
         boolean ok;
         synchronized (SERVO_TX_LOCK) {
+            if (isBlockedByShutdown(cmd, param, 0, plen)) return false;
             if (isBlockedByServoMask(cmd, param, 0, plen)) return false;
             if (isBlockedByGlobalSlacken(cmd, param, 0, plen)) return false;
             ok = port.send(cmd, param);
@@ -797,6 +911,7 @@ public final class DirectChestController {
     public boolean readServo(byte servoId) {
         if (servoId < 1 || servoId > 22) return false;
         synchronized (SERVO_TX_LOCK) {
+            if (sShuttingDown) { warnShutdownBlocked("readServo id=" + servoId); return false; }
             if (sGlobalSlackened) { warnSlackenBlocked("readServo id=" + servoId); return false; }
             if (!ServoEnableMask.isEnabled(servoId)) return false;
             return port.send(RobotWire.CHEST_CMD_READ_SERVO, new byte[]{servoId});
@@ -816,6 +931,7 @@ public final class DirectChestController {
         if (trim > 32767) trim = 32767;
         byte[] p = new byte[]{servoId, (byte) ((trim >> 8) & 0xFF), (byte) (trim & 0xFF)};
         synchronized (SERVO_TX_LOCK) {
+            if (sShuttingDown) { warnShutdownBlocked("writeServoTrim id=" + servoId); return false; }
             if (sGlobalSlackened) { warnSlackenBlocked("writeServoTrim id=" + servoId); return false; }
             if (!ServoEnableMask.isEnabled(servoId)) return false;
             return port.send(RobotWire.CHEST_CMD_WRITE_TRIM, p);
@@ -831,6 +947,7 @@ public final class DirectChestController {
         if (oldId < 1 || oldId > 22) return false;
         if (newId < 1 || newId > 22) return false;
         synchronized (SERVO_TX_LOCK) {
+            if (sShuttingDown) { warnShutdownBlocked("modifyServoId " + oldId + "->" + newId); return false; }
             if (sGlobalSlackened) { warnSlackenBlocked("modifyServoId " + oldId + "->" + newId); return false; }
             if (!ServoEnableMask.isEnabled(oldId) || !ServoEnableMask.isEnabled(newId)) return false;
             return port.send(RobotWire.CHEST_CMD_MODIFY_SERVO_ID, new byte[]{oldId, newId});
@@ -845,6 +962,7 @@ public final class DirectChestController {
     public boolean readMotorVersion(byte servoId) {
         if (servoId < 1 || servoId > 22) return false;
         synchronized (SERVO_TX_LOCK) {
+            if (sShuttingDown) { warnShutdownBlocked("readMotorVersion id=" + servoId); return false; }
             if (sGlobalSlackened) { warnSlackenBlocked("readMotorVersion id=" + servoId); return false; }
             if (!ServoEnableMask.isEnabled(servoId)) return false;
             return port.send(RobotWire.CHEST_CMD_READ_MOTOR_VERSION, new byte[]{servoId});
@@ -859,6 +977,7 @@ public final class DirectChestController {
     public boolean readMotorHardware(byte servoId) {
         if (servoId < 1 || servoId > 22) return false;
         synchronized (SERVO_TX_LOCK) {
+            if (sShuttingDown) { warnShutdownBlocked("readMotorHardware id=" + servoId); return false; }
             if (sGlobalSlackened) { warnSlackenBlocked("readMotorHardware id=" + servoId); return false; }
             if (!ServoEnableMask.isEnabled(servoId)) return false;
             return port.send(RobotWire.CHEST_CMD_READ_MOTOR_HARDWARE, new byte[]{servoId});
@@ -881,6 +1000,7 @@ public final class DirectChestController {
         p[3] = (byte) ((fileLen >> 8) & 0xFF);
         p[4] = (byte) (fileLen & 0xFF);
         synchronized (SERVO_TX_LOCK) {
+            if (sShuttingDown) { warnShutdownBlocked("startMotorUpdate id=" + servoId); return false; }
             if (!ServoEnableMask.isEnabled(servoId)) return false;
             if (sGlobalSlackened) { warnSlackenBlocked("startMotorUpdate id=" + servoId); return false; }
             return port.send(RobotWire.CHEST_CMD_UPGRADE_MOTOR_START, p);
@@ -903,6 +1023,7 @@ public final class DirectChestController {
         p[3] = (byte) (seq & 0xFF);
         System.arraycopy(data64, 0, p, 4, data64.length);
         synchronized (SERVO_TX_LOCK) {
+            if (sShuttingDown) { warnShutdownBlocked("updateMotorPage id=" + servoId); return false; }
             if (!ServoEnableMask.isEnabled(servoId)) return false;
             if (sGlobalSlackened) { warnSlackenBlocked("updateMotorPage id=" + servoId); return false; }
             return port.send(RobotWire.CHEST_CMD_UPGRADE_MOTOR_PAGE, p);

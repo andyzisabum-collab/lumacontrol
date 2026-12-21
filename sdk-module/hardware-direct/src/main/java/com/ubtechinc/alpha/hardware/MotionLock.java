@@ -57,9 +57,9 @@ public final class MotionLock {
         return base.equals(allowedId);
     }
 
-    /** 新播放（UbxPlayer.play）是否要拒絕：Slacken Servos (#1) 永遠拒絕，否則照低電量鎖規則。 */
+    /** 新播放（UbxPlayer.play）是否要拒絕：Slacken Servos (#1) 或關機中永遠拒絕，否則照低電量鎖規則。 */
     public static boolean refusesPlay(String name) {
-        if (DirectChestController.isGlobalSlackened()) return true;
+        if (DirectChestController.isGlobalSlackened() || DirectChestController.isShuttingDown()) return true;
         return locked && !isAllowedName(name);
     }
 
@@ -72,9 +72,9 @@ public final class MotionLock {
         playing.remove();
     }
 
-    /** 舵機 TX 是否要拒絕：Slacken Servos (#1) 永遠拒絕，否則照低電量鎖規則。 */
+    /** 舵機 TX 是否要拒絕：Slacken Servos (#1) 或關機中永遠拒絕，否則照低電量鎖規則。 */
     public static boolean refusesTx() {
-        if (DirectChestController.isGlobalSlackened()) return true;
+        if (DirectChestController.isGlobalSlackened() || DirectChestController.isShuttingDown()) return true;
         return locked && !isAllowedName(playing.get());
     }
 }

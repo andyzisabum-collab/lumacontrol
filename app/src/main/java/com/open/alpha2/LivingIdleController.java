@@ -567,6 +567,7 @@ public final class LivingIdleController {
 
     private volatile boolean enabled = true;
     private volatile boolean shutdownRequested = false;
+    private volatile boolean powerSavePaused = false;
     private volatile boolean activelyAnimating = false;
     private volatile long manualPauseUntilMs = 0L;
     private volatile long lastLedUpdateMs = 0L;
@@ -591,12 +592,26 @@ public final class LivingIdleController {
     public void setEnabled(boolean on) {
         synchronized (threadLock) {
             this.enabled = on;
-            if (on && !shutdownRequested) {
+            if (on && !shutdownRequested && !powerSavePaused && !DirectChestController.isShuttingDown()) {
                 startLoopLocked();
             } else {
                 activelyAnimating = false;
                 synth.resetOnYield();
                 stopLoopLocked();
+            }
+        }
+    }
+
+    /** Pauses Living Presence cleanly while entering/holding power-save crouch. */
+    public void setPowerSavePaused(boolean paused) {
+        synchronized (threadLock) {
+            this.powerSavePaused = paused;
+            if (paused) {
+                activelyAnimating = false;
+                synth.resetOnYield();
+                stopLoopLocked();
+            } else if (enabled && !shutdownRequested && !DirectChestController.isShuttingDown()) {
+                startLoopLocked();
             }
         }
     }
@@ -621,7 +636,7 @@ public final class LivingIdleController {
 
     public void startIfEnabled() {
         synchronized (threadLock) {
-            if (enabled && !shutdownRequested) {
+            if (enabled && !shutdownRequested && !powerSavePaused && !DirectChestController.isShuttingDown()) {
                 startLoopLocked();
             }
         }
@@ -631,7 +646,7 @@ public final class LivingIdleController {
     public void resumeImmediatelyIfEnabled() {
         manualPauseUntilMs = 0L;
         synchronized (threadLock) {
-            if (enabled && !shutdownRequested) {
+            if (enabled && !shutdownRequested && !powerSavePaused && !DirectChestController.isShuttingDown()) {
                 startLoopLocked();
             }
         }
@@ -639,7 +654,9 @@ public final class LivingIdleController {
 
     public void shutdown() {
         shutdownRequested = true;
+        powerSavePaused = true;
         activelyAnimating = false;
+        synth.resetOnYield();
         synchronized (threadLock) {
             stopLoopLocked();
         }
@@ -668,7 +685,9 @@ public final class LivingIdleController {
         int[] lastSentPose = null;
         boolean firstResumeFrame = true;
 
-        while (enabled && !shutdownRequested && !Thread.currentThread().isInterrupted()) {
+        while (enabled && !shutdownRequested && !powerSavePaused
+                && !DirectChestController.isShuttingDown()
+                && !Thread.currentThread().isInterrupted()) {
             long now = System.currentTimeMillis();
             double dtSec = Math.max(0.05, Math.min(0.6, (now - lastTickMs) / 1000.0));
             lastTickMs = now;
@@ -676,6 +695,8 @@ public final class LivingIdleController {
             boolean busy = true;
             try {
                 busy = !MainActivity.isBootServoReady()
+                        || DirectChestController.isShuttingDown()
+                        || powerSavePaused
                         || MotionLock.isLocked()
                         || DirectChestController.isExternalMotionActive()
                         || now < manualPauseUntilMs
@@ -715,7 +736,9 @@ public final class LivingIdleController {
                 // Skip redundant UART TX if no integer servo angle changed (prevents servo micro-retrigger buzz)
                 if (lastSentPose != null && Arrays.equals(pose, lastSentPose)) {
                     maybeSyncMoodLed(now, snap.mood, voiceOrAlert);
-                } else if (enabled && !shutdownRequested && !MotionLock.isLocked()
+                } else if (enabled && !shutdownRequested && !powerSavePaused
+                        && !DirectChestController.isShuttingDown()
+                        && !MotionLock.isLocked()
                         && !DirectChestController.isExternalMotionActive()
                         && (busyChecker == null || !busyChecker.isServosBusy())) {
                     int durMs = firstResumeFrame ? RESUME_MOVE_MS : MOVE_MS;
