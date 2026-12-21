@@ -45,10 +45,22 @@ Swagger UI for the OpenAPI spec.
   the live PIR state cleanly.
 - **Games tab guard** — the **Boxing** ("Coming Soon") dropdown blocks click,
   keyboard, focus, and programmatic/assistive toggling.
+- **Choreograph tab & safety priority hierarchy** — added the **Choreograph**
+  tab with an interactive 22-servo SVG map and RAM-only runtime muting. Safety
+  authority is strictly enforced: **Slacken Servos** (**Home**) is **#1 priority**
+  (cuts torque to all 22 servos immediately and blocks all motion/wakes,
+  including low-battery crouch, overheat crouch, charger events, and raw frames,
+  until **Home > Power Back On**), and **Choreograph** is **#2 priority**
+  (greys out while slackened with a lock banner while remembering previously
+  muted servos across slacken/reactivation cycles).
+- **Virtual Chess Arena** — full in-browser chess inside **Games** with legal
+  rules, 3-level alpha-beta AI, custom SVG pieces, W/D/L tracking, and **20**
+  strictly silent physical robot reactions plus yellow breathing thinking LEDs.
 
 ### Luma Control 3
-- **12-tab liquid-glass control panel** — added **Home** (Autonomous Life
-  cockpit) and **Games** (**Soccer**, **Chess**, and **Boxing** coming soon).
+- **13-tab liquid-glass control panel** — added **Home** (Autonomous Life
+  cockpit), **Games** (**Soccer**, **Chess**, and **Boxing** coming soon), and
+  **Choreograph**.
 - **Top header preferences menu** — Language (`EN` / `中文`) and Theme
   (`Dark` / `Light`) toggles moved out of Status into the header dropdown.
 - **Panel token removed** — no password/token lock screen on boot or browser
@@ -107,18 +119,35 @@ uploads `open-alpha2-beta8.7.apk`.
 ## Control panel (`app/src/main/assets/web/`)
 
 English / Traditional Chinese and Dark (default) / Light liquid-glass themes in
-the top header menu; **12 tabs**, live updates over WebSocket.
+the top header menu; **13 tabs**, live updates over WebSocket.
 
 - **Home (Autonomous Life)** — **Slacken Servos / Power Back On** priority
-  toggle (red/green with confirmation modal), Autonomous Life roaming (**40**
+  toggle (red/green with confirmation modal; **#1 absolute priority** — blocks
+  all servo motion and wakes including low-battery crouch, overheat crouch, and
+  Experiment overrides until **Power Back On**), Autonomous Life roaming (**40**
   acts with procedural soundscapes), thinking mode, auto-kick objects, follow
   me, periodic look-at-world & face recognition greeting, living idle motion,
   always-listening toggle, walk mode (**Fast** static default, **Cycle**, and
   **Slow** marked under construction in the UI), and wall detection sensor
   (**Sonar + Camera**, **PIR + Camera**, or **Camera Only** — **0.5 s** refresh,
   `60 cm` / `> 3 s` backup, and immediate `≤ 30 cm` **≥ 7 s** emergency backup).
-- **Games** — collapsible cards for **Soccer** (multiplayer PvP marked Coming
-  Soon), **Chess**, and **Boxing** (locked, Coming Soon).
+- **Games** — collapsible cards for:
+  - **Soccer** (multiplayer PvP marked Coming Soon).
+  - **Chess (Virtual Chess Arena)** — complete in-browser chess game played
+    against the robot, featuring custom ivory/obsidian SVG pieces, full legal
+    move rules (castling, en passant, pawn promotion dialog, check/checkmate,
+    stalemate, threefold repetition), side selection (**White**, **Black**, or
+    **Random**), three alpha-beta AI difficulty levels (**Casual** depth 1 with
+    occasional blunders, **Club** depth 2, **Master** depth 3), move undo,
+    resign, new game, algebraic (SAN) move log, captured pieces, and persistent
+    **W / D / L** stats. Two independent toggles control robot feedback:
+    **Physical Robot Reactions** (triggers **20** strictly silent,
+    3D-URDF-verified flat-sole gestures via `games/chess/gesture` for events
+    such as start, think, move, captures, check, checkmate, draw, castling, en
+    passant, promotion, queen capture, fork threat, and reset — never plays TTS
+    or sound effects) and **Yellow Breathing Head LEDs** (`games/chess/led`,
+    signifying deep thought while keeping Wi-Fi LED slot `#5` strictly off).
+  - **Boxing** (locked, Coming Soon).
 - **Status** — volume, device info, sonar chart, PIR alert, accelerometer chart
   with tilt → LED, **Fall Recovery** switch (off = accelerometer & get-up actions
   completely ignored), and **Fall Slacken (>80°)**.
@@ -128,6 +157,25 @@ the top header menu; **12 tabs**, live updates over WebSocket.
   firmware version/hardware info, ID changer, single-servo firmware flash; IK
   pose sliders (squat/lean/split, kick, side lunge, …). Servos switched off (see
   Experiment) have their sliders hidden here.
+- **Choreograph** — interactive front-facing **22-servo SVG body diagram** and
+  expandable **Servo Descriptions / ID** card list (showing ID, torque class
+  `8kg` / `20kg` / extra, and live status) for instant, **RAM-only runtime
+  muting** (`servo/runtime-disable`, resets on reboot/power-off):
+  - Tap any servo node or card to instantly cut torque and block all TX/RX to
+    that joint until you manually re-enable it or click **Re-enable All**.
+  - Multi-servo updates automatically switch from atomic **`cmd 3`** (20-axis
+    sync) to sequential **`cmd 5`** packets when any core servo `1–20` is muted,
+    so disabled joints receive zero traffic.
+  - Shows live **Active / Muted** counts, packet mode badge, muted-servo list,
+    and **Experiment-disabled** indicators. Syncs immediately via optimistic UI,
+    sequenced state protection, and automatic retries.
+  - Respects **#1 Slacken Servos priority**: when **Home > Slacken Servos** is
+    active, all servo controls grey out with the banner *"Slacken servos button
+    was pressed, reactivate in the Home tab to use Choreograph"*, while
+    remembering which servos were muted both during slacken and after **Power
+    Back On**.
+  - Includes a **Sync** button, a hardware-wiring note, and a **Puppet Mode**
+    card (locked, Coming Soon).
 - **Gamepad** — Bluetooth pad paired to the robot, or pad/keyboard on the
   browser; editable key mapping (servos, IK, music, LEDs, actions, photo,
   tracking, stop-everything); hold-to-walk forward/back.
