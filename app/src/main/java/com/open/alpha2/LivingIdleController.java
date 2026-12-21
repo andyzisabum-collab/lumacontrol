@@ -653,12 +653,28 @@ public final class LivingIdleController {
     }
 
     public void shutdown() {
+        killAndJoin(150L);
+    }
+
+    /** Immediately disables Living Presence in RAM and waits briefly for its loop thread to exit. */
+    public void killAndJoin(long timeoutMs) {
         shutdownRequested = true;
+        enabled = false;
         powerSavePaused = true;
         activelyAnimating = false;
         synth.resetOnYield();
+        Thread t;
         synchronized (threadLock) {
-            stopLoopLocked();
+            t = loopThread;
+            loopThread = null;
+            if (t != null) t.interrupt();
+        }
+        if (t != null && t != Thread.currentThread() && timeoutMs > 0L) {
+            try {
+                t.join(timeoutMs);
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+            }
         }
     }
 

@@ -240,6 +240,11 @@ public class RobotEventReceiver extends BroadcastReceiver {
                 // 將整個 intent (action + 全部 extras, 用 bundleToJson() 不理型別
                 // 全部原樣轉送) 送去 WebSocket log, 等收集到實機觸發的實際 payload
                 // 之後, 才選哪幾個真的和 mic ownership 有關、要拆成獨立 event。
+                case Intent.ACTION_SHUTDOWN:
+                case "android.intent.action.QUICKBOOT_POWEROFF": {
+                    MainActivity.onSystemShutdownDetected(action);
+                    break;
+                }
                 case "com.ubtechinc.services.ABOUT_TTS":
                 case "com.ubtechinc.services.ALPHA_SOCKET_ASR_OK":
                 case "com.ubtechinc.services.SPEECH_ANGLE_5MIC":

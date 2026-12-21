@@ -326,6 +326,8 @@ public class MainActivity extends Activity implements XiaozhiBridge.HostState, G
         // 必須在 initRobot() 起 HTTP server 之前設 false（Activity 重建時
         // static 可能仍然是上一次的 true）。
         bootServoReady = false;
+        com.ubtechinc.alpha.hardware.DirectChestController.setShuttingDown(false);
+        PowerControl.resetShutdownState();
         installCrashRestartHandler();
         Log.i(TAG, "MIC fw: " + SysProps.hardwareVersion() + " (ro.hardware.version)");
         Log.i(TAG, "hardware variant: " + (HardwareVersion.is2Mic()
@@ -779,6 +781,8 @@ public class MainActivity extends Activity implements XiaozhiBridge.HostState, G
                 "com.ubtechinc.services.LED_ACTION",
                 "com.ubtechinc.services.POWER_SAVE",
                 "com.ubtechinc.services.ALPHA_NOTIFY_POWER",
+                android.content.Intent.ACTION_SHUTDOWN,
+                "android.intent.action.QUICKBOOT_POWEROFF",
         };
         for (String a : actions) filter.addAction(a);
         registerReceiver(dynamicReceiver, filter);
@@ -902,7 +906,9 @@ public class MainActivity extends Activity implements XiaozhiBridge.HostState, G
             if ((frame[i] & 0xFF) == 0xF8 && (frame[i + 1] & 0xFF) == 0x8F) {
                 int lenByte = frame[i + 2] & 0xFF;
                 // 長式：[i+3] 為 05（官方）或 00（事件），[i+4] 為 00，cmd 在 i+5
-                if (frame[i + 4] == 0 && (frame[i + 3] == 0x05 || frame[i + 3] == 0)) {
+                if ((frame[i + 4] == 0 && (frame[i + 3] == 0x05 || frame[i + 3] == 0))
+                        || (frame[i + 3] == 0x01 && lenByte >= 7 && i + lenByte < n
+                                && (frame[i + lenByte] & 0xFF) == 0xED)) {
                     int pl = lenByte - 7;
                     if (pl < 0) pl = 0;
                     if (i + 6 + pl > n) pl = Math.max(0, n - (i + 6));
@@ -971,6 +977,7 @@ public class MainActivity extends Activity implements XiaozhiBridge.HostState, G
             // Latch IMMEDIATELY before any other chest frame handling so Living Presence or
             // background loops cannot send a single standing pose while the robot crouches to shut down.
             com.ubtechinc.alpha.hardware.DirectChestController.setShuttingDown(true);
+            Log.i(TAG, "chest 0x83 raw=" + toHex(frame, frame.length));
             try {
                 onChestShutdownNotify();
             } catch (Throwable t) {
@@ -1064,6 +1071,16 @@ public class MainActivity extends Activity implements XiaozhiBridge.HostState, G
      * → 再等 500ms → 嘗試 Android shutdown。
      * 重複的 0x83 由上層 {@link PowerControl#beginShutdown()} 擋掉。
      */
+    /** Android OS shutdown broadcast entry point (ACTION_SHUTDOWN / QUICKBOOT_POWEROFF).
+     *  Kills Living Presence immediately (remembering its setting for the next run) and latches
+     *  the shutdown servo gate so no standing/leg pose can collide with power-off. */
+    static void onSystemShutdownDetected(String reason) {
+        com.ubtechinc.alpha.hardware.DirectChestController.setShuttingDown(true);
+        Log.i(TAG, "system shutdown detected (" + reason + "): killing Living Presence (saving pref for next run)");
+        EventBus.get().publish("system_shutdown", "{\"reason\":\"" + jsonSafe(reason) + "\"}");
+        prepareForShutdown();
+    }
+
     private void onChestShutdownNotify() {
         com.ubtechinc.alpha.hardware.DirectChestController.setShuttingDown(true);
         if (!PowerControl.beginShutdown()) {

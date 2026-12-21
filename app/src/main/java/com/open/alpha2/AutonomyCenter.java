@@ -650,10 +650,9 @@ public final class AutonomyCenter {
 
     public void setLivingIdle(boolean enabled) {
         synchronized (modeLock) {
-            if (shutdownRequested) return;
+            if (shutdownRequested || DirectChestController.isShuttingDown()) return;
             livingIdleEnabled = enabled;
-            appContext.getSharedPreferences(MainActivity.PREFS_NAME, Context.MODE_PRIVATE)
-                    .edit().putBoolean(PREF_LIVING_IDLE_ENABLED, enabled).apply();
+            persistLivingIdlePrefSync(enabled);
             livingIdle.setEnabled(enabled);
             if (enabled) {
                 consciousnessEngine.onInteractionWake(System.currentTimeMillis());
@@ -664,6 +663,15 @@ public final class AutonomyCenter {
         }
         publishAutonomyUpdate();
         notifyChanged();
+    }
+
+    private void persistLivingIdlePrefSync(boolean enabled) {
+        try {
+            appContext.getSharedPreferences(MainActivity.PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit().putBoolean(PREF_LIVING_IDLE_ENABLED, enabled).commit();
+        } catch (Throwable t) {
+            Log.w(TAG, "persist living idle pref failed", t);
+        }
     }
 
     public boolean isLivingIdleEnabled() {
@@ -802,12 +810,19 @@ public final class AutonomyCenter {
     }
 
     public void shutdown() {
+        boolean firstShutdown = !shutdownRequested;
         shutdownRequested = true;
+        if (firstShutdown) {
+            // Remember user's Living Presence setting synchronously for the next run BEFORE
+            // disabling it in RAM and killing the loop thread for this power-off.
+            persistLivingIdlePrefSync(livingIdleEnabled);
+        }
+        livingIdleEnabled = false;
+        livingIdle.killAndJoin(150L);
         Thread pollT = wallSensorPollThread;
         wallSensorPollThread = null;
         if (pollT != null) pollT.interrupt();
         actAudioPlayer.stop();
-        livingIdle.shutdown();
         synchronized (modeLock) {
             stopThinkingInternal();
             stopRoamingInternal();
@@ -3207,7 +3222,8 @@ public final class AutonomyCenter {
                 // Hold window elapsed with no face remaining -> gently return head to level
                 pendingFaceAfterLegLookUp = false;
                 headLookUpUntilMs = 0L;
-                if (!servosSlackened && !isRobotBusyWithMotion()) {
+                if (!servosSlackened && !shutdownRequested && !DirectChestController.isShuttingDown()
+                        && !isRobotBusyWithMotion()) {
                     moveHeadSmooth(WalkFollower.PAN_HOME, WalkFollower.TILT_HOME, 420);
                 } else {
                     headTiltedUp = false;
@@ -4293,7 +4309,8 @@ public final class AutonomyCenter {
                     performOrientationCheckedStandUp("Power Back On");
                 } catch (Throwable e) {
                     Log.w(TAG, "powerBackOn failed", e);
-                    if (!shutdownRequested && slackenGeneration == genAtStart && !DirectChestController.isGlobalSlackened()) {
+                    if (!shutdownRequested && !DirectChestController.isShuttingDown()
+                            && slackenGeneration == genAtStart && !DirectChestController.isGlobalSlackened()) {
                         try { actionDirect.standUp(); } catch (Throwable ignored) {}
                     }
                 } finally {

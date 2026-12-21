@@ -258,6 +258,12 @@ final class PowerControl {
         return shutdownStarted.compareAndSet(false, true);
     }
 
+    /** Called on MainActivity.onCreate() so a fresh launch never inherits a stale shutdown latch. */
+    static void resetShutdownState() {
+        shutdownStarted.set(false);
+        androidShutdownAttempting.set(false);
+    }
+
     private static boolean scheduleAndroidShutdown(long delayMs) {
         if (!androidShutdownAttempting.compareAndSet(false, true)) return false;
         new Thread(new Runnable() {
