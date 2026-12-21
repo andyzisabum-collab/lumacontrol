@@ -3708,16 +3708,19 @@ public final class AutonomyCenter {
                 CameraController.StartResult sr = cameraController.start(5000);
                 if (sr.error != null) return null;
             }
+            long baselineSeq = cameraController.getFrameSeq();
             long waitDeadline = System.currentTimeMillis() + 1200;
             while (System.currentTimeMillis() < waitDeadline) {
                 CameraController.Frame f = cameraController.getLastFrame();
                 if (f != null && f.jpeg != null && f.jpeg.length >= 100
-                        && (f.jpeg[0] & 0xFF) == 0xFF && (f.jpeg[1] & 0xFF) == 0xD8) {
+                        && (f.jpeg[0] & 0xFF) == 0xFF && (f.jpeg[1] & 0xFF) == 0xD8
+                        && XiaozhiVisionHelper.isFrameFresh(
+                                f.seq, baselineSeq, f.timestampMs, System.currentTimeMillis(), 2500L)) {
                     return f.jpeg;
                 }
                 if (!sleepInterruptibly(100)) return null;
             }
-            CameraController.PhotoResult pr = cameraController.takePhoto(480, 360, 8000);
+            CameraController.PhotoResult pr = cameraController.takePhoto(800, 600, 8000);
             if (pr != null && pr.jpeg != null && pr.jpeg.length >= 100
                     && (pr.jpeg[0] & 0xFF) == 0xFF && (pr.jpeg[1] & 0xFF) == 0xD8) {
                 return pr.jpeg;

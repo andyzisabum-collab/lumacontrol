@@ -732,6 +732,7 @@ public class MainActivity extends Activity implements XiaozhiBridge.HostState, G
         Log.i(TAG, "Luma Control 3.2 - reachable at " + scheme + "://" + ip
                 + ":" + HttpServer.PORT + "/ from any browser on the same network");
         registerPanelUrlReceiver();
+        ClockSyncManager.syncAsync(this, "startup");
 
         // pure-direct: 「頭部降噪」預設常開，經 DirectHeadController 直發 /dev/ttyS3，
         // 不再經 robot.waitHeaderReady() / alpha2services binder。
@@ -1648,8 +1649,12 @@ public class MainActivity extends Activity implements XiaozhiBridge.HostState, G
                         || android.net.ConnectivityManager.CONNECTIVITY_ACTION.equals(action)
                         || "android.net.wifi.WIFI_AP_STATE_CHANGED".equals(action)) {
                     // 延時 500ms 等 DHCP 完成取到新 IP
+                    final Context appCtx = context.getApplicationContext();
                     mainHandler.postDelayed(new Runnable() {
-                        @Override public void run() { updatePanelUrlDisplay(); }
+                        @Override public void run() {
+                            updatePanelUrlDisplay();
+                            ClockSyncManager.syncAsync(appCtx, "network_changed");
+                        }
                     }, 700);
                 }
             }

@@ -24,6 +24,7 @@ import java.util.Set;
 import java.util.concurrent.CopyOnWriteArraySet;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -76,10 +77,12 @@ public class CameraController {
     public static final class Frame {
         public final byte[] jpeg;
         public final long seq;
+        public final long timestampMs;
 
-        Frame(byte[] jpeg, long seq) {
+        Frame(byte[] jpeg, long seq, long timestampMs) {
             this.jpeg = jpeg;
             this.seq = seq;
+            this.timestampMs = timestampMs;
         }
     }
 
@@ -94,6 +97,9 @@ public class CameraController {
     private volatile Camera camera;
     private volatile int previewWidth = DEFAULT_PREVIEW_WIDTH;
     private volatile int previewHeight = DEFAULT_PREVIEW_HEIGHT;
+    private volatile int previewBufferSize = 0;
+    private volatile int cameraFacing = -1;
+    private volatile int sensorOrientation = 0;
     private volatile long frameSeq = 0;
     private volatile long lastBufLogMs = 0;
     private volatile boolean textureDrainWarned = false;
@@ -190,6 +196,26 @@ public class CameraController {
 
     public int getPreviewHeight() {
         return previewHeight;
+    }
+
+    public int getRequestedWidth() {
+        return requestedWidth;
+    }
+
+    public int getRequestedHeight() {
+        return requestedHeight;
+    }
+
+    public int getCameraFacing() {
+        return cameraFacing;
+    }
+
+    public int getSensorOrientation() {
+        return sensorOrientation;
+    }
+
+    public long getFrameSeq() {
+        return frameSeq;
     }
 
     /** 設定下次開啟相機時所要請求的解析度。對已在運行的串流無效——請先停止它
@@ -334,7 +360,19 @@ public class CameraController {
                 for (int index : CAMERA_INDEX_CANDIDATES) {
                     try {
                         camera = Camera.open(index);
-                        Log.i(TAG, "Camera.open(" + index + ") succeeded");
+                        try {
+                            Camera.CameraInfo info = new Camera.CameraInfo();
+                            Camera.getCameraInfo(index, info);
+                            cameraFacing = info.facing;
+                            sensorOrientation = info.orientation;
+                            Log.i(TAG, "Camera.open(" + index + ") succeeded (facing="
+                                    + info.facing + ", orientation=" + info.orientation + ")");
+                        } catch (Throwable infoErr) {
+                            cameraFacing = -1;
+                            sensorOrientation = 0;
+                            Log.i(TAG, "Camera.open(" + index + ") succeeded (CameraInfo unavailable: "
+                                    + infoErr.getMessage() + ")");
+                        }
                         break;
                     } catch (RuntimeException e) {
                         Log.w(TAG, "Camera.open(" + index + ") failed: " + e.getMessage());
@@ -607,7 +645,7 @@ public class CameraController {
             rbBitmap.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, rbJpegOut);
             byte[] jpeg = rbJpegOut.toByteArray();
             if (jpeg.length > 0) {
-                Frame frame = new Frame(jpeg, ++frameSeq);
+                Frame frame = new Frame(jpeg, ++frameSeq, System.currentTimeMillis());
                 lastFrame = frame;
                 synchronized (CameraController.this) {
                     long now = System.nanoTime();
@@ -709,6 +747,12 @@ public class CameraController {
                     params.setWhiteBalance(Camera.Parameters.WHITE_BALANCE_AUTO);
                 }
             } catch (Throwable ignore2) {}
+            try {
+                List<String> effects = params.getSupportedColorEffects();
+                if (effects != null && effects.contains(Camera.Parameters.EFFECT_NONE)) {
+                    params.setColorEffect(Camera.Parameters.EFFECT_NONE);
+                }
+            } catch (Throwable ignore2) {}
         } catch (Throwable ignore) {}
 
         camera.setParameters(params);
@@ -725,15 +769,14 @@ public class CameraController {
 
         int bufSize = previewWidth * previewHeight
                 * ImageFormat.getBitsPerPixel(ImageFormat.NV21) / 8;
-        for (int i = 0; i < PREVIEW_BUFFER_COUNT; i++) {
-            camera.addCallbackBuffer(new byte[bufSize]);
-        }
+        previewBufferSize = bufSize;
+        requeuePreviewBuffersLocked();
         camera.setPreviewCallbackWithBuffer(new Camera.PreviewCallback() {
             @Override
             public void onPreviewFrame(byte[] data, Camera cam) {
                 try {
                     byte[] jpeg = nv21ToJpeg(data, previewWidth, previewHeight);
-                    Frame frame = new Frame(jpeg, ++frameSeq);
+                    Frame frame = new Frame(jpeg, ++frameSeq, System.currentTimeMillis());
                     lastFrame = frame;
                     // 記錄 FPS 時間戳
                     synchronized (CameraController.this) {
@@ -782,6 +825,19 @@ public class CameraController {
         camera.setPreviewTexture(dummyPreviewTexture);
         camera.startPreview();
         previewStartedAtMs = System.currentTimeMillis();
+    }
+
+    private void requeuePreviewBuffersLocked() {
+        Camera cam = camera;
+        int bufSize = previewBufferSize;
+        if (cam == null || bufSize <= 0) return;
+        try {
+            for (int i = 0; i < PREVIEW_BUFFER_COUNT; i++) {
+                cam.addCallbackBuffer(new byte[bufSize]);
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "requeuePreviewBuffersLocked failed: " + t.getMessage());
+        }
     }
 
     private static byte[] nv21ToJpeg(byte[] nv21, int width, int height) {
@@ -869,26 +925,49 @@ public class CameraController {
         }
         long overallDeadline = System.currentTimeMillis() + timeoutMs;
         // Reserve time for setPictureSize + AF + shutter so slow preview warm-up never starves takePicture().
-        long readyCap = Math.min(2000, Math.max(400, timeoutMs / 4));
+        long readyCap = Math.min(2500, Math.max(400, timeoutMs / 4));
         long readyBudget = Math.min(readyCap, Math.max(0, overallDeadline - System.currentTimeMillis() - 3500));
         boolean ready = readyBudget > 0 && waitForPreviewReady(readyBudget);
         if (!ready) Log.w(TAG, "takePhoto: preview not fully ready after " + readyBudget + "ms, proceeding anyway (may be dark/blurry)");
         else Log.i(TAG, "takePhoto: preview ready, elapsed=" + (System.currentTimeMillis() - previewStartedAtMs) + "ms fps=" + String.format(java.util.Locale.US, "%.1f", getFps()));
 
-        // 2) 設定 picture size（投遞到 cameraHandler 並等待）
+        // 2) 設定 picture size（匹配預覽長寬比、避免不必要的 setParameters、設定 JPEG quality=90）
         final CountDownLatch sizeLatch = new CountDownLatch(1);
         final AtomicReference<String> sizeError = new AtomicReference<>();
+        final AtomicReference<String> chosenSizeDesc = new AtomicReference<>("default");
         cameraHandler.post(new Runnable() {
             @Override public void run() {
                 if (camera == null) { sizeError.set("camera released before setPictureSize"); sizeLatch.countDown(); return; }
                 try {
                     Camera.Parameters params = camera.getParameters();
-                    Camera.Size bestPictureSize = closestSupportedPictureSize(params, wantWidth, wantHeight);
+                    boolean changed = false;
+                    Camera.Size curPic = params.getPictureSize();
+                    Camera.Size bestPictureSize = closestSupportedPictureSize(
+                            params, wantWidth, wantHeight, previewWidth, previewHeight);
                     if (bestPictureSize != null) {
-                        params.setPictureSize(bestPictureSize.width, bestPictureSize.height);
+                        chosenSizeDesc.set(bestPictureSize.width + "x" + bestPictureSize.height);
+                        if (curPic == null
+                                || curPic.width != bestPictureSize.width
+                                || curPic.height != bestPictureSize.height) {
+                            params.setPictureSize(bestPictureSize.width, bestPictureSize.height);
+                            changed = true;
+                        }
+                        Log.i(TAG, "takePicture() picture size: " + bestPictureSize.width + "x" + bestPictureSize.height
+                                + " (requested " + wantWidth + "x" + wantHeight
+                                + ", preview " + previewWidth + "x" + previewHeight
+                                + ", changed=" + changed + ")");
+                    } else {
+                        Log.w(TAG, "takePicture(): driver reported no supported picture sizes, using driver default");
+                    }
+                    try {
+                        if (params.getJpegQuality() != 90) {
+                            params.setJpegQuality(90);
+                            changed = true;
+                        }
+                    } catch (Throwable ignore) {}
+                    if (changed) {
                         camera.setParameters(params);
-                        Log.i(TAG, "takePicture() picture size: " + bestPictureSize.width + "x" + bestPictureSize.height + " (requested " + wantWidth + "x" + wantHeight + ")");
-                    } else Log.w(TAG, "takePicture(): driver reported no supported picture sizes, using driver default");
+                    }
                 } catch (Exception e) { sizeError.set("Failed to set picture size: " + e.getMessage()); }
                 finally { sizeLatch.countDown(); }
             }
@@ -950,55 +1029,85 @@ public class CameraController {
                 }
             } catch (InterruptedException e) { Thread.currentThread().interrupt(); return PhotoResult.fail("Interrupted during autoFocus"); }
         }
-        // 3.5) 鎖 AE/AWB 避免過曝
+        // 3.5) 鎖 AE/AWB 避免過曝；用 aeUnlocked 保證任何錯誤/超時路徑都會解鎖。
+        final AtomicBoolean aeUnlocked = new AtomicBoolean(false);
         lockAeAwbSync(700);
-        if (!sleepQuietly(180)) return PhotoResult.fail("Interrupted before shutter");
-
-        // 4) 真正 shutter
-        final CountDownLatch latch = new CountDownLatch(1);
-        final AtomicReference<byte[]> resultJpeg = new AtomicReference<>();
-        final AtomicReference<String> resultError = new AtomicReference<>();
-        cameraHandler.post(new Runnable() {
-            @Override public void run() {
-                if (camera == null) { resultError.set("camera was released before takePicture() could run"); latch.countDown(); return; }
-                try {
-                    camera.takePicture(null, null, new Camera.PictureCallback() {
-                        @Override public void onPictureTaken(byte[] data, Camera cam) {
-                            resultJpeg.set(data);
-                            try {
-                                if (camera != null) {
-                                    camera.startPreview();
-                                    previewStartedAtMs = System.currentTimeMillis();
-                                }
-                            } catch (Exception e) { Log.w(TAG, "Failed to restart preview after takePicture()", e); }
-                            finally {
-                                try { unlockAeAwbAsync(); } catch (Throwable ignore) {}
-                            }
-                            latch.countDown();
-                        }
-                    });
-                } catch (Exception e) { resultError.set("camera.takePicture() failed: " + e.getMessage()); latch.countDown(); }
-            }
-        });
         try {
-            long picRemain = overallDeadline - System.currentTimeMillis();
-            if (picRemain <= 0) return PhotoResult.fail("Timed out before shutter");
-            if (!latch.await(picRemain, TimeUnit.MILLISECONDS)) return PhotoResult.fail("Timed out waiting for takePicture() to complete");
-        } catch (InterruptedException e) { Thread.currentThread().interrupt(); return PhotoResult.fail("Interrupted while waiting for takePicture()"); }
-        String err = resultError.get();
-        if (err != null) return PhotoResult.fail(err);
-        byte[] jpeg = resultJpeg.get();
-        if (jpeg == null) return PhotoResult.fail("takePicture() completed with no error but no JPEG data");
-        return PhotoResult.ok(jpeg);
+            if (!sleepQuietly(180)) return PhotoResult.fail("Interrupted before shutter");
+
+            // 4) 真正 shutter
+            final CountDownLatch latch = new CountDownLatch(1);
+            final AtomicReference<byte[]> resultJpeg = new AtomicReference<>();
+            final AtomicReference<String> resultError = new AtomicReference<>();
+            cameraHandler.post(new Runnable() {
+                @Override public void run() {
+                    if (camera == null) { resultError.set("camera was released before takePicture() could run"); latch.countDown(); return; }
+                    try {
+                        camera.takePicture(null, null, new Camera.PictureCallback() {
+                            @Override public void onPictureTaken(byte[] data, Camera cam) {
+                                resultJpeg.set(data);
+                                try {
+                                    if (camera != null) {
+                                        requeuePreviewBuffersLocked();
+                                        camera.startPreview();
+                                        previewStartedAtMs = System.currentTimeMillis();
+                                    }
+                                } catch (Exception e) { Log.w(TAG, "Failed to restart preview after takePicture()", e); }
+                                finally {
+                                    if (aeUnlocked.compareAndSet(false, true)) {
+                                        try { unlockAeAwbAsync(); } catch (Throwable ignore) {}
+                                    }
+                                }
+                                latch.countDown();
+                            }
+                        });
+                    } catch (Exception e) {
+                        resultError.set("camera.takePicture() failed: " + e.getMessage());
+                        if (aeUnlocked.compareAndSet(false, true)) {
+                            try { unlockAeAwbAsync(); } catch (Throwable ignore) {}
+                        }
+                        latch.countDown();
+                    }
+                }
+            });
+            try {
+                long picRemain = overallDeadline - System.currentTimeMillis();
+                if (picRemain <= 0) return PhotoResult.fail("Timed out before shutter");
+                if (!latch.await(picRemain, TimeUnit.MILLISECONDS)) return PhotoResult.fail("Timed out waiting for takePicture() to complete");
+            } catch (InterruptedException e) { Thread.currentThread().interrupt(); return PhotoResult.fail("Interrupted while waiting for takePicture()"); }
+            String err = resultError.get();
+            if (err != null) return PhotoResult.fail(err);
+            byte[] jpeg = resultJpeg.get();
+            if (jpeg == null) return PhotoResult.fail("takePicture() completed with no error but no JPEG data");
+            Log.i(TAG, "takePicture() ok: size=" + chosenSizeDesc.get()
+                    + " bytes=" + jpeg.length
+                    + " facing=" + cameraFacing
+                    + " sensorOrientation=" + sensorOrientation);
+            return PhotoResult.ok(jpeg);
+        } finally {
+            if (aeUnlocked.compareAndSet(false, true)) {
+                try { unlockAeAwbAsync(); } catch (Throwable ignore) {}
+            }
+        }
     }
 
-    /** 與 closestSupportedPreviewSize() 相同的「最接近面積」策略，但針對
-     * getSupportedPictureSizes()（真正的單次拍攝尺寸清單），而非
-     * getSupportedPreviewSizes()（串流預覽尺寸清單）——為何需要從不同清單挑選，
-     * 見 takePhoto() 的 javadoc。 */
+    /** Matches active preview aspect ratio first (to avoid cropping/stretching), closest area second. */
     private static Camera.Size closestSupportedPictureSize(Camera.Parameters params,
-            int wantWidth, int wantHeight) {
-        return closestSizeByArea(params.getSupportedPictureSizes(), wantWidth, wantHeight);
+            int wantWidth, int wantHeight, int aspectRefWidth, int aspectRefHeight) {
+        List<Camera.Size> sizes = params.getSupportedPictureSizes();
+        if (sizes == null || sizes.isEmpty()) {
+            return null;
+        }
+        int[] widths = new int[sizes.size()];
+        int[] heights = new int[sizes.size()];
+        for (int i = 0; i < sizes.size(); i++) {
+            Camera.Size s = sizes.get(i);
+            widths[i] = s.width;
+            heights[i] = s.height;
+        }
+        int idx = XiaozhiVisionHelper.pickBestSizeIndex(
+                widths, heights, wantWidth, wantHeight, aspectRefWidth, aspectRefHeight);
+        return idx >= 0 ? sizes.get(idx) : closestSizeByArea(sizes, wantWidth, wantHeight);
     }
 
     /** 為之後的每一幀註冊監聽器。「不會」重播 {@link #lastFrame}——想要立即取

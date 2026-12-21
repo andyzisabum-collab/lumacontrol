@@ -745,6 +745,36 @@ public final class ActionDirect {
         return settled;
     }
 
+    /**
+     * Stops active action playback quietly WITHOUT launching STOP_RECOVERY_ACTION_ID.
+     * Used by Xiaozhi photo capture so the robot does not jerk or reset its head pose away
+     * from what it is looking at (and never fights global slacken / shutdown latches).
+     */
+    public boolean stopIfPlayingWithoutRecovery(long timeoutMs) {
+        if (!isPlaying()) {
+            return true;
+        }
+        if (com.ubtechinc.alpha.hardware.DirectChestController.isGlobalSlackened()
+                || com.ubtechinc.alpha.hardware.DirectChestController.isShuttingDown()) {
+            return true;
+        }
+        ubxPlayer.stop();
+        long deadline = System.currentTimeMillis() + Math.max(200, timeoutMs);
+        while (isPlaying() && System.currentTimeMillis() < deadline) {
+            try {
+                Thread.sleep(50);
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+                return false;
+            }
+        }
+        boolean settled = !isPlaying();
+        if (!settled) {
+            Log.w(TAG, "stopIfPlayingWithoutRecovery: still playing after " + timeoutMs + "ms");
+        }
+        return settled;
+    }
+
     // -- MCP tools (XiaozhiBridge callTool switch 轉調) --
 
     /** self.robot.list_actions 本體 (XiaozhiBridge 轉調)。純讀, 不碰硬件。 */
