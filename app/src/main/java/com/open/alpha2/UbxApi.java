@@ -380,6 +380,53 @@ public final class UbxApi {
         return sent;
     }
 
+    private static final int[] IDLE_UPPER_BODY_IDS = {1, 2, 3, 4, 5, 6, 17, 18, 19, 20};
+
+    /**
+     * Upper-body-only Living Presence TX: compares {@code pose20} against {@code prevPose20}
+     * (or current tracked pose if null) and sends per-servo {@code cmd 5} frames ONLY for
+     * changed arms/wrists/head servos (1..6, 17..20). Leg servos (7..16) are NEVER commanded,
+     * eliminating any possibility of fighting the chest MCU's power-off crouch.
+     *
+     * @return count of frames sent (&gt;= 0), or {@code -1} if blocked/preempted.
+     */
+    public int sendIdleUpperBodyPose(int[] pose20, int[] prevPose20, int timeMs) {
+        if (pose20 == null || pose20.length < 20) return 0;
+        if (com.ubtechinc.alpha.hardware.DirectChestController.isShuttingDown()
+                || com.ubtechinc.alpha.hardware.DirectChestController.isGlobalSlackened()
+                || PowerControl.isInSavePower()
+                || ubxPlayer.isPlaying() || ubxPlayer.isWalking()
+                || com.ubtechinc.alpha.hardware.DirectChestController.isExternalMotionActive()) {
+            return -1;
+        }
+        int clampedMs = Math.max(ApiValidator.SERVO_TIME_MIN_MS, Math.min(ApiValidator.SERVO_TIME_MAX_MS, timeMs));
+        HardwareDirectManager dm = HardwareDirectManager.get(appContext);
+        if (!dm.chest().isAvailable()) return -1;
+        int[] base = (prevPose20 != null && prevPose20.length >= 20) ? prevPose20 : currentPose20();
+        int[] changedIds = new int[IDLE_UPPER_BODY_IDS.length];
+        int[] changedAngles = new int[IDLE_UPPER_BODY_IDS.length];
+        int n = 0;
+        for (int id : IDLE_UPPER_BODY_IDS) {
+            int idx = id - 1;
+            int target = pose20[idx];
+            if (target != base[idx]) {
+                changedIds[n] = id;
+                changedAngles[n] = target;
+                n++;
+            }
+        }
+        if (n == 0) return 0;
+        int[] ids = (n == changedIds.length) ? changedIds : java.util.Arrays.copyOf(changedIds, n);
+        int[] angles = (n == changedAngles.length) ? changedAngles : java.util.Arrays.copyOf(changedAngles, n);
+        int sent = dm.chest().setUpperBodyServosIdle(ids, angles, (short) clampedMs);
+        if (sent > 0) {
+            for (int i = 0; i < n; i++) {
+                ubxPlayer.notePoseOne(ids[i], angles[i] & 0xFF);
+            }
+        }
+        return sent;
+    }
+
     /**
      * Authority #1 ABSOLUTE SLACKEN: immediately latches {@code sGlobalSlackened = true} and blasts
      * raw cmd 6 torque-cut frames to ALL 22 servos (legs 7-16, arms, head, and extras 21-22) FIRST

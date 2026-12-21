@@ -342,6 +342,68 @@ public final class DirectChestController {
         }
     }
 
+    /**
+     * Only upper-body servos (arms/elbows 1..6, wrists 17..18, head 19..20) may be animated by
+     * Living Presence. Leg servos (7..16) are strictly excluded so Living Presence can NEVER fight
+     * the chest MCU's physical power-button crouch/shutdown sequence or jerk the legs backward.
+     */
+    public static boolean isUpperBodyIdleServoId(int id) {
+        return (id >= 1 && id <= 6) || (id >= 17 && id <= 20);
+    }
+
+    /**
+     * Living Presence upper-body-only TX: sends per-servo {@code cmd 5} frames strictly for
+     * changed arms/wrists/head servos (1..6, 17..20) and NEVER sends {@code cmd 3} or any command
+     * to legs (7..16). Never claims external motion priority.
+     *
+     * @return number of frames written (&gt;= 0), or {@code -1} if preempted/blocked by shutdown,
+     *         Slacken Servos, MotionLock, or external motion.
+     */
+    public int setUpperBodyServosIdle(int[] ids, int[] angles, short time) {
+        if (sShuttingDown || sGlobalSlackened || sPendingSlackenPriority.get() > 0 || MotionLock.refusesTx()) {
+            return -1;
+        }
+        if (ids == null || angles == null || ids.length == 0 || ids.length != angles.length) {
+            return 0;
+        }
+        short clamped = clampTime(time);
+        int sent = 0;
+        for (int i = 0; i < ids.length; i++) {
+            int id = ids[i];
+            if (!isUpperBodyIdleServoId(id)) continue; // hard guard: NEVER touch legs 7-16 or extras 21-22
+            if (sShuttingDown || sGlobalSlackened || sPendingSlackenPriority.get() > 0 || MotionLock.refusesTx()) {
+                return -1;
+            }
+            if (!ServoEnableMask.isEnabled(id)) continue;
+            int yields = 0;
+            while (sPendingMutePriority.get() > 0 && yields < 64) {
+                if (sShuttingDown || sGlobalSlackened || sPendingSlackenPriority.get() > 0) return -1;
+                yields++;
+                Thread.yield();
+            }
+            synchronized (MOTION_CLAIM_LOCK) {
+                if (sShuttingDown || sGlobalSlackened || sPendingSlackenPriority.get() > 0
+                        || isExternalMotionActive() || MotionLock.refusesTx()) {
+                    return -1;
+                }
+                boolean ok;
+                synchronized (SERVO_TX_LOCK) {
+                    if (sShuttingDown || sGlobalSlackened || sPendingSlackenPriority.get() > 0
+                            || MotionLock.refusesTx()) {
+                        return -1;
+                    }
+                    if (!ServoEnableMask.isEnabled(id)) continue;
+                    ok = sendSingleServoNoClaim((byte) id, angles[i], clamped);
+                }
+                if (ok) {
+                    sent++;
+                    sLastIdleMoveEndNs = System.nanoTime() + (long) clamped * 1_000_000L;
+                }
+            }
+        }
+        return sent;
+    }
+
     private boolean sendSingleServoNoClaim(byte id, int angle, short time) {
         if (id < 1 || id > 22) return false;
         if (sShuttingDown || sGlobalSlackened || MotionLock.refusesTx()) return false;

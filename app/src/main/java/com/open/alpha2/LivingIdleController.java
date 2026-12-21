@@ -749,8 +749,10 @@ public final class LivingIdleController {
                     firstResumeFrame = true;
                 }
                 int[] pose = synth.step(now, dtSec, snap, ubxApi.currentPose20());
-                // Skip redundant UART TX if no integer servo angle changed (prevents servo micro-retrigger buzz)
-                if (lastSentPose != null && Arrays.equals(pose, lastSentPose)) {
+                // Skip redundant UART TX if no upper-body servo angle changed.
+                // Leg servos (7-16) are NEVER commanded by Living Presence so they cannot fight
+                // or jerk backward during the chest MCU's physical power-button shutdown sequence.
+                if (lastSentPose != null && upperBodyEqual(pose, lastSentPose)) {
                     maybeSyncMoodLed(now, snap.mood, voiceOrAlert);
                 } else if (enabled && !shutdownRequested && !powerSavePaused
                         && !DirectChestController.isShuttingDown()
@@ -758,13 +760,13 @@ public final class LivingIdleController {
                         && !DirectChestController.isExternalMotionActive()
                         && (busyChecker == null || !busyChecker.isServosBusy())) {
                     int durMs = firstResumeFrame ? RESUME_MOVE_MS : MOVE_MS;
-                    boolean sent = ubxApi.sendIdlePose20(pose, durMs);
-                    if (sent) {
+                    int sentCount = ubxApi.sendIdleUpperBodyPose(pose, lastSentPose, durMs);
+                    if (sentCount >= 0) {
                         lastSentPose = pose;
                         firstResumeFrame = false;
                         maybeSyncMoodLed(now, snap.mood, voiceOrAlert);
                     } else {
-                        // External action/walk claimed hardware priority right before TX -> yield immediately!
+                        // External action/walk/slacken/shutdown claimed hardware priority right before TX -> yield immediately!
                         activelyAnimating = false;
                         lastSentPose = null;
                         firstResumeFrame = true;
@@ -778,6 +780,16 @@ public final class LivingIdleController {
             if (!sleepQuiet(TICK_MS)) break;
         }
         activelyAnimating = false;
+    }
+
+    private static final int[] UPPER_BODY_INDICES = {0, 1, 2, 3, 4, 5, 16, 17, 18, 19};
+
+    private static boolean upperBodyEqual(int[] a, int[] b) {
+        if (a == null || b == null || a.length < 20 || b.length < 20) return false;
+        for (int idx : UPPER_BODY_INDICES) {
+            if (a[idx] != b[idx]) return false;
+        }
+        return true;
     }
 
     private void maybeSyncMoodLed(long now, ConsciousnessEngine.Mood mood, boolean voiceOrAlertActive) {

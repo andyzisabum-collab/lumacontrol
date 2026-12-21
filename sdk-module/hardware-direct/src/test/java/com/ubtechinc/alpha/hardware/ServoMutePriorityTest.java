@@ -315,6 +315,35 @@ public final class ServoMutePriorityTest {
         check(ServoEnableMask.isEnabled(6), "unmuted servo 6 remains enabled after Choreograph restore");
         check(!ServoEnableMask.allCoreEnabled(), "restored core mute forces cmd 5 sequential fallback");
 
+        // 15. Living Presence upper-body-only hard guard (legs 7-16 can NEVER be driven by idle)
+        reset();
+        for (int id = 1; id <= 6; id++) {
+            check(DirectChestController.isUpperBodyIdleServoId(id), "idle allows arm servo " + id);
+        }
+        for (int id = 7; id <= 16; id++) {
+            check(!DirectChestController.isUpperBodyIdleServoId(id), "idle FORBIDS leg servo " + id);
+        }
+        for (int id = 17; id <= 20; id++) {
+            check(DirectChestController.isUpperBodyIdleServoId(id), "idle allows wrist/head servo " + id);
+        }
+        for (int id = 21; id <= 22; id++) {
+            check(!DirectChestController.isUpperBodyIdleServoId(id), "idle FORBIDS extra servo " + id);
+        }
+        DirectSerialPort mockPort = new DirectSerialPort("/dev/null", "/dev/null", 115200);
+        DirectChestController chestCtrl = new DirectChestController(mockPort);
+        // Only leg IDs -> 0 sent (even when port is closed/available, legs are filtered out before TX)
+        check(chestCtrl.setUpperBodyServosIdle(new int[]{7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 21, 22},
+                new int[]{120, 63, 145, 135, 120, 120, 177, 95, 105, 120, 120, 120}, (short) 440) == 0,
+                "setUpperBodyServosIdle sends 0 frames for leg/extra servos");
+        DirectChestController.setShuttingDown(true);
+        check(chestCtrl.setUpperBodyServosIdle(new int[]{1, 19}, new int[]{120, 120}, (short) 440) == -1,
+                "setUpperBodyServosIdle returns -1 during shutdown");
+        DirectChestController.setShuttingDown(false);
+        DirectChestController.setGlobalSlackened(true);
+        check(chestCtrl.setUpperBodyServosIdle(new int[]{1, 19}, new int[]{120, 120}, (short) 440) == -1,
+                "setUpperBodyServosIdle returns -1 during global slacken");
+        DirectChestController.setGlobalSlackened(false);
+
         System.out.println("ServoMutePriorityTest: passed=" + passed + " failed=" + failed);
         if (failed > 0) {
             System.exit(1);
