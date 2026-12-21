@@ -57,8 +57,9 @@ public final class MotionLock {
         return base.equals(allowedId);
     }
 
-    /** 新播放（UbxPlayer.play）是否要拒絕：鎖住且不是允許的動作。 */
+    /** 新播放（UbxPlayer.play）是否要拒絕：Slacken Servos (#1) 永遠拒絕，否則照低電量鎖規則。 */
     public static boolean refusesPlay(String name) {
+        if (DirectChestController.isGlobalSlackened()) return true;
         return locked && !isAllowedName(name);
     }
 
@@ -71,8 +72,9 @@ public final class MotionLock {
         playing.remove();
     }
 
-    /** 舵機 TX 是否要拒絕：鎖住，而且呼叫線程不是正在播允許動作的 play 線程。 */
+    /** 舵機 TX 是否要拒絕：Slacken Servos (#1) 永遠拒絕，否則照低電量鎖規則。 */
     public static boolean refusesTx() {
+        if (DirectChestController.isGlobalSlackened()) return true;
         return locked && !isAllowedName(playing.get());
     }
 }

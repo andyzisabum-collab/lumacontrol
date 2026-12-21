@@ -85,6 +85,7 @@ const I18N = {
   choreo_desc_dropdown_sub:   { zh: "展開以檢視全部 22 個舵機編號、扭力規格與名稱，點擊卡片即可停用或恢復。", en: "Expand to view all 22 servo IDs, torque classes, and names. Tap any card to mute or re-enable." },
   choreo_puppet_title:        { zh: "Puppet Mode", en: "Puppet Mode" },
   choreo_puppet_desc:         { zh: "直接手動擺動機械人關節以錄製並重播動作姿勢。", en: "Record and replay poses by physically moving your robot's joints." },
+  choreo_slacken_locked:      { zh: "已按下放鬆所有舵機按鈕，請先於「首頁」分頁重新上電以使用編排功能", en: "Slacken servos button was pressed, reactivate in the Home tab to use Choreograph" },
 
   // -- 狀態分頁 --
   lang_switch_label:     { zh: "語言：", en: "Language:" },

@@ -45,6 +45,11 @@
     synced: false,
     busy: new Set(),
     hoveredId: null,
+    seq: 0,
+    desiredSeq: {},
+    pendingDesired: new Map(), // id -> { disabled: boolean, seq: number, failed: boolean }
+    clearInFlight: false,
+    globalSlackened: false,
   };
 
   // Seed default state (1-20 active, 21-22 disabled) until backend responds.
@@ -72,31 +77,171 @@
     el.className = "choreo-status-msg" + (tone ? " is-" + tone : "");
   }
 
-  function adoptResponse(json) {
-    if (!json || !json.ok) return false;
-    const eff = new Set(Array.isArray(json.enabled) ? json.enabled.map(Number) : []);
+  function slackenLockText() {
+    const txt = typeof t === "function" ? t("choreo_slacken_locked") : "";
+    return txt || "Slacken servos button was pressed, reactivate in the Home tab to use Choreograph";
+  }
+
+  function applySlackenUiLock() {
+    const tab = document.getElementById("tab-choreograph");
+    if (tab) {
+      tab.classList.toggle("is-slacken-locked", !!state.globalSlackened);
+    }
+    const banner = document.getElementById("choreoSlackenBanner");
+    if (banner) {
+      banner.hidden = !state.globalSlackened;
+      banner.textContent = slackenLockText();
+    }
+  }
+
+  function adoptResponse(json, meta) {
+    if (!json) return false;
+    const hasSlackenFlag = typeof json.globalSlackened === "boolean";
+    if (hasSlackenFlag) {
+      state.globalSlackened = json.globalSlackened;
+    }
+    const hasMaskLists = Array.isArray(json.enabled) || Array.isArray(json.runtimeDisabled);
+    if (!json.ok && !(hasSlackenFlag && hasMaskLists)) {
+      if (hasSlackenFlag) {
+        renderChoreograph();
+      }
+      return false;
+    }
+    const reqSeq = meta && typeof meta.seq === "number" ? meta.seq : state.seq;
+    const eff = new Set(Array.isArray(json.enabled) ? json.enabled.map(Number) : Array.from(state.effective));
     const saved = new Set(Array.isArray(json.savedEnabled) ? json.savedEnabled.map(Number) : Array.from(eff));
-    const rt = new Set(Array.isArray(json.runtimeDisabled) ? json.runtimeDisabled.map(Number) : []);
+    const rt = new Set(Array.isArray(json.runtimeDisabled) ? json.runtimeDisabled.map(Number) : Array.from(state.runtimeDisabled));
+
+    // Authority #2 UI guard (always bows to Authority #1 Slacken Servos):
+    // stale sync/clear/older responses must NEVER resurrect a locally muted servo.
+    if (!state.globalSlackened) {
+      state.pendingDesired.forEach(function (pending, id) {
+        if (pending.disabled) {
+          rt.add(id);
+          eff.delete(id);
+        } else if (reqSeq < pending.seq) {
+          rt.delete(id);
+          if (saved.has(id)) eff.add(id);
+        }
+      });
+      if (meta && (meta.isSync || meta.isClear)) {
+        const needReassert = [];
+        state.runtimeDisabled.forEach(function (id) {
+          const dSeq = state.desiredSeq[id] || 0;
+          if (dSeq > reqSeq) {
+            const missingOnServer = !rt.has(id);
+            rt.add(id);
+            eff.delete(id);
+            if (meta.isClear && missingOnServer && !state.pendingDesired.has(id)) {
+              needReassert.push({ id: id, seq: dSeq });
+            }
+          }
+        });
+        needReassert.forEach(function (item) {
+          state.pendingDesired.set(item.id, { disabled: true, seq: item.seq, failed: false });
+          state.busy.add(item.id);
+          sendMuteWithRetry(item.id, item.seq, 0);
+        });
+      }
+    }
+
     state.effective = eff;
     state.saved = saved;
     state.runtimeDisabled = rt;
     state.synced = true;
 
-    // Keep Servo & Experiment tabs in sync with effective mask.
+    // Keep Servo & Experiment tabs in sync with the safe merged effective mask.
     try {
       if (typeof servoEnableAdopt === "function") {
-        servoEnableAdopt(json);
+        const merged = Object.assign({}, json, {
+          ok: true,
+          enabled: Array.from(eff).sort(function (a, b) { return a - b; }),
+          runtimeDisabled: Array.from(rt).sort(function (a, b) { return a - b; }),
+        });
+        servoEnableAdopt(merged);
       }
     } catch (e) {}
 
     renderChoreograph();
-    return true;
+    if (state.globalSlackened) {
+      setStatus(slackenLockText(), "warn");
+    }
+    return !!json.ok;
+  }
+
+  function sendMuteWithRetry(id, reqSeq, attempt) {
+    if (state.globalSlackened) {
+      state.busy.delete(id);
+      state.pendingDesired.delete(id);
+      renderChoreograph();
+      setStatus(slackenLockText(), "warn");
+      return Promise.resolve(null);
+    }
+    const retryDelays = [250, 700, 1500];
+    return Alpha2Api.servoRuntimeDisable({ id: id, disabled: true }).then(function (json) {
+      if (state.desiredSeq[id] !== reqSeq) return json;
+      if (json && json.globalSlackened === true) {
+        state.busy.delete(id);
+        state.pendingDesired.delete(id);
+        adoptResponse(json, { seq: reqSeq });
+        return json;
+      }
+      if (!json || !json.ok) {
+        throw new Error((json && json.error) || "request failed");
+      }
+      state.busy.delete(id);
+      state.pendingDesired.delete(id);
+      adoptResponse(json, { seq: reqSeq });
+      const slackNote = json.slackened ? t("choreo_slack_ok") : t("choreo_slack_blind");
+      setStatus(t("choreo_muted_done", { id: id, name: servoNameOf(id), slack: slackNote }), "muted");
+      return json;
+    }).catch(function (err) {
+      if (state.desiredSeq[id] !== reqSeq) return null;
+      if (state.globalSlackened) {
+        state.busy.delete(id);
+        state.pendingDesired.delete(id);
+        renderChoreograph();
+        setStatus(slackenLockText(), "warn");
+        return null;
+      }
+      if (attempt < retryDelays.length) {
+        setStatus(t("choreo_muting", { id: id, name: servoNameOf(id) }), "warn");
+        return new Promise(function (resolve) {
+          setTimeout(function () {
+            if (state.desiredSeq[id] !== reqSeq || state.globalSlackened) {
+              resolve(null);
+              return;
+            }
+            resolve(sendMuteWithRetry(id, reqSeq, attempt + 1));
+          }, retryDelays[attempt]);
+        });
+      }
+      // Keep locally muted (fail-safe Authority #2) even if robot is temporarily unreachable.
+      state.busy.delete(id);
+      state.pendingDesired.set(id, { disabled: true, seq: reqSeq, failed: true });
+      state.runtimeDisabled.add(id);
+      state.effective.delete(id);
+      renderChoreograph();
+      setStatus(t("choreo_action_failed", { msg: (err && err.message) || err }), "warn");
+      return null;
+    });
   }
 
   function syncState(silent) {
     if (!window.Alpha2Api || typeof Alpha2Api.servoRuntimeDisableGet !== "function") return Promise.resolve(null);
+    // Re-push any unconfirmed mute before syncing ONLY when Slacken Servos is NOT active.
+    if (!state.globalSlackened) {
+      state.pendingDesired.forEach(function (pending, id) {
+        if (pending.disabled && pending.failed && !state.busy.has(id)) {
+          pending.failed = false;
+          state.busy.add(id);
+          sendMuteWithRetry(id, pending.seq, 0);
+        }
+      });
+    }
+    const syncSeq = state.seq;
     return Alpha2Api.servoRuntimeDisableGet({}).then(function (json) {
-      if (!adoptResponse(json) && !silent) {
+      if (!adoptResponse(json, { seq: syncSeq, isSync: true }) && !silent && !(json && json.globalSlackened)) {
         setStatus(t("choreo_sync_failed"), "warn");
       }
       return json;
@@ -109,54 +254,95 @@
   }
 
   function toggleServo(id) {
-    if (state.busy.has(id)) return;
+    if (state.globalSlackened) {
+      setStatus(slackenLockText(), "warn");
+      return;
+    }
     const st = servoStateOf(id);
     if (st === "saved-off") {
       setStatus(t("choreo_saved_off_notice", { id: id, name: servoNameOf(id) }), "warn");
       return;
     }
     const disableNow = st !== "muted";
+    const reqSeq = ++state.seq;
+    state.desiredSeq[id] = reqSeq;
+    state.pendingDesired.set(id, { disabled: disableNow, seq: reqSeq, failed: false });
     state.busy.add(id);
-    renderChoreograph();
-    setStatus(
-      t(disableNow ? "choreo_muting" : "choreo_enabling", { id: id, name: servoNameOf(id) }),
-      "info"
-    );
 
-    Alpha2Api.servoRuntimeDisable({ id: id, disabled: disableNow }).then(function (json) {
+    if (disableNow) {
+      // Optimistic instant mute: update visual state BEFORE firing HTTP.
+      state.runtimeDisabled.add(id);
+      state.effective.delete(id);
+      renderChoreograph();
+      setStatus(t("choreo_muting", { id: id, name: servoNameOf(id) }), "muted");
+      sendMuteWithRetry(id, reqSeq, 0);
+      return;
+    }
+
+    renderChoreograph();
+    setStatus(t("choreo_enabling", { id: id, name: servoNameOf(id) }), "info");
+    Alpha2Api.servoRuntimeDisable({ id: id, disabled: false }).then(function (json) {
+      if (state.desiredSeq[id] !== reqSeq) return;
       state.busy.delete(id);
-      if (!adoptResponse(json)) {
+      state.pendingDesired.delete(id);
+      if (json && json.globalSlackened === true) {
+        // Keep remembered mute state and lock UI under Authority #1 Slacken Servos.
+        adoptResponse(json, { seq: reqSeq });
+        return;
+      }
+      if (!adoptResponse(json, { seq: reqSeq })) {
+        // Fail-safe: revert to muted if unmute was rejected.
+        state.runtimeDisabled.add(id);
+        state.effective.delete(id);
         renderChoreograph();
         setStatus(t("choreo_action_failed", { msg: (json && json.error) || "?" }), "warn");
         return;
       }
-      if (disableNow) {
-        const slackNote = json.slackened ? t("choreo_slack_ok") : t("choreo_slack_blind");
-        setStatus(t("choreo_muted_done", { id: id, name: servoNameOf(id), slack: slackNote }), "muted");
-      } else {
-        setStatus(t("choreo_enabled_done", { id: id, name: servoNameOf(id) }), "ok");
-      }
+      setStatus(t("choreo_enabled_done", { id: id, name: servoNameOf(id) }), "ok");
     }).catch(function (err) {
+      if (state.desiredSeq[id] !== reqSeq) return;
       state.busy.delete(id);
+      state.pendingDesired.delete(id);
+      // Fail-safe: keep muted if unmute failed.
+      state.runtimeDisabled.add(id);
+      state.effective.delete(id);
       renderChoreograph();
       setStatus(t("choreo_action_failed", { msg: (err && err.message) || err }), "warn");
     });
   }
 
   function clearAllRuntimeDisables() {
-    if (state.runtimeDisabled.size === 0) return;
+    if (state.globalSlackened) {
+      setStatus(slackenLockText(), "warn");
+      return;
+    }
+    if (state.runtimeDisabled.size === 0 || state.clearInFlight) return;
+    const reqSeq = ++state.seq;
+    state.clearInFlight = true;
+    // Clear pending flags for older decisions and bump desiredSeq so old retries abort cleanly;
+    // concurrent/later mutes remain protected.
+    Array.from(state.pendingDesired.keys()).forEach(function (id) {
+      const p = state.pendingDesired.get(id);
+      if (p && p.seq < reqSeq) {
+        state.desiredSeq[id] = reqSeq;
+        state.pendingDesired.delete(id);
+        state.busy.delete(id);
+      }
+    });
     const btn = document.getElementById("choreoReenableAllBtn");
     if (btn) btn.disabled = true;
     setStatus(t("choreo_clearing"), "info");
     Alpha2Api.servoRuntimeDisable({ clear: true }).then(function (json) {
-      if (btn) btn.disabled = false;
-      if (!adoptResponse(json)) {
+      state.clearInFlight = false;
+      if (!adoptResponse(json, { seq: reqSeq, isClear: true })) {
+        renderSummary();
         setStatus(t("choreo_action_failed", { msg: (json && json.error) || "?" }), "warn");
         return;
       }
       setStatus(t("choreo_cleared_done"), "ok");
     }).catch(function (err) {
-      if (btn) btn.disabled = false;
+      state.clearInFlight = false;
+      renderSummary();
       setStatus(t("choreo_action_failed", { msg: (err && err.message) || err }), "warn");
     });
   }
@@ -255,13 +441,15 @@
         class: "choreo-node is-" + st + (isBusy ? " is-busy" : "") + (state.hoveredId === id ? " is-hover" : ""),
         "data-choreo-id": id,
         role: "button",
-        tabindex: "0",
+        tabindex: state.globalSlackened ? "-1" : "0",
+        "aria-disabled": state.globalSlackened ? "true" : "false",
         "aria-pressed": st === "muted" ? "true" : "false",
         "aria-label": "#" + id + " " + servoNameOf(id),
       }, svg);
 
       const titleEl = mk("title", null, g);
-      titleEl.textContent = "#" + id + " " + servoNameOf(id) + " (" + torqueClassOf(id) + ") — " + statusTextOf(st);
+      titleEl.textContent = "#" + id + " " + servoNameOf(id) + " (" + torqueClassOf(id) + ") — "
+        + (state.globalSlackened ? slackenLockText() + " · " + statusTextOf(st) : statusTextOf(st));
 
       mk("circle", { cx: pos.x, cy: pos.y, r: pos.r + 3, class: "choreo-node-halo" }, g);
       mk("circle", { cx: pos.x, cy: pos.y, r: pos.r, class: "choreo-node-bg" }, g);
@@ -331,7 +519,7 @@
       mutedCountEl.textContent = String(state.runtimeDisabled.size);
     }
     if (clearBtn) {
-      clearBtn.disabled = state.runtimeDisabled.size === 0;
+      clearBtn.disabled = state.globalSlackened || state.runtimeDisabled.size === 0;
     }
 
     const atomic = coreAllEnabled();
@@ -378,10 +566,11 @@
 
         const btn = document.createElement("button");
         btn.type = "button";
+        btn.disabled = !!state.globalSlackened;
         btn.className = "choreo-servo-card is-" + st + (isBusy ? " is-busy" : "") + (state.hoveredId === id ? " is-hover" : "");
         btn.setAttribute("data-choreo-id", String(id));
+        btn.setAttribute("aria-disabled", state.globalSlackened ? "true" : "false");
         btn.setAttribute("aria-pressed", st === "muted" ? "true" : "false");
-        btn.disabled = isBusy;
 
         const top = document.createElement("div");
         top.className = "choreo-card-top";
@@ -400,7 +589,7 @@
 
         const badge = document.createElement("div");
         badge.className = "choreo-card-state is-" + st;
-        badge.textContent = isBusy ? "…" : statusTextOf(st);
+        badge.textContent = statusTextOf(st) + (isBusy ? " …" : "");
 
         btn.appendChild(top);
         btn.appendChild(nameEl);
@@ -420,16 +609,42 @@
 
   function renderChoreograph() {
     if (!document.getElementById("tab-choreograph")) return;
+    applySlackenUiLock();
     renderSummary();
     buildBodySvg();
     renderCards();
   }
 
+  window.onChoreoGlobalSlackenChanged = function (isSlackened) {
+    const next = !!isSlackened;
+    const prev = !!state.globalSlackened;
+    if (next === prev) {
+      applySlackenUiLock();
+      return;
+    }
+    state.globalSlackened = next;
+    if (next) {
+      // Abort pending HTTP retries/busy spinners without clearing remembered mutes.
+      state.busy.clear();
+      state.clearInFlight = false;
+      state.seq++;
+      state.pendingDesired.clear();
+      renderChoreograph();
+      setStatus(slackenLockText(), "warn");
+    } else {
+      renderChoreograph();
+      setStatus("", "");
+      syncState(true);
+    }
+  };
+
   window.choreoReenableAll = clearAllRuntimeDisables;
   window.choreoRefresh = function () {
     setStatus(t("choreo_syncing"), "info");
     syncState(false).then(function (json) {
-      if (json && json.ok) {
+      if (json && json.globalSlackened === true) {
+        setStatus(slackenLockText(), "warn");
+      } else if (json && json.ok) {
         setStatus(t("choreo_synced_ok"), "ok");
       }
     });

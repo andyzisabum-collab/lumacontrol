@@ -6549,6 +6549,33 @@ html[data-theme="light"] .top-prefs-divider {
 .choreo-status-msg.is-warn { color: #fcd34d; }
 .choreo-status-msg.is-info { color: #93c5fd; }
 
+.choreo-slacken-banner {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid rgba(245, 158, 11, 0.55);
+  background: rgba(120, 53, 15, 0.36);
+  color: #fde68a;
+  font-size: 13.5px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+#tab-choreograph.is-slacken-locked .choreo-diagram-card,
+#tab-choreograph.is-slacken-locked .choreo-dropdown-card {
+  filter: grayscale(1);
+  opacity: 0.48;
+  pointer-events: none;
+  user-select: none;
+}
+#tab-choreograph.is-slacken-locked .choreo-node,
+#tab-choreograph.is-slacken-locked .choreo-servo-card {
+  cursor: not-allowed;
+}
+#tab-choreograph.is-slacken-locked #choreoReenableAllBtn {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 .choreo-layout {
   display: grid;
   grid-template-columns: minmax(290px, 370px) minmax(0, 1fr);

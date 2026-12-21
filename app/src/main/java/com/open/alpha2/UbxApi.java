@@ -51,11 +51,32 @@ public final class UbxApi {
     private static final String SERVO_ENABLE_PREFS = "servo_enable";
     private static final String SERVO_ENABLE_KEY = "mask";
 
+    private static final String SLACKEN_CHOREO_LOCK_MSG =
+            "Slacken servos button was pressed, reactivate in the Home tab to use Choreograph";
+
     private static HttpServer.ApiResponse servoEnableJson() {
         int m = ServoEnableMask.getMask();
         int rt = ServoEnableMask.getRuntimeDisabledMask();
         int eff = ServoEnableMask.getEffectiveMask();
-        StringBuilder sb = new StringBuilder("{\"ok\":true,\"mask\":").append(m);
+        boolean gs = com.ubtechinc.alpha.hardware.DirectChestController.isGlobalSlackened();
+        StringBuilder sb = new StringBuilder("{\"ok\":true,\"globalSlackened\":").append(gs);
+        sb.append(",\"mask\":").append(m);
+        sb.append(",\"runtimeMask\":").append(rt);
+        sb.append(",\"effectiveMask\":").append(eff);
+        sb.append(",\"enabled\":[").append(ServoEnableMask.toCsv(eff)).append(']');
+        sb.append(",\"savedEnabled\":[").append(ServoEnableMask.toCsv(m)).append(']');
+        sb.append(",\"runtimeDisabled\":[").append(ServoEnableMask.toCsv(rt)).append(']');
+        sb.append(",\"default\":[").append(ServoEnableMask.toCsv(ServoEnableMask.DEFAULT_MASK)).append("]}");
+        return HttpServer.ApiResponse.ok(sb.toString());
+    }
+
+    private static HttpServer.ApiResponse slackenLockedServoResponse() {
+        int m = ServoEnableMask.getMask();
+        int rt = ServoEnableMask.getRuntimeDisabledMask();
+        int eff = ServoEnableMask.getEffectiveMask();
+        StringBuilder sb = new StringBuilder("{\"ok\":false,\"globalSlackened\":true");
+        sb.append(",\"error\":\"").append(SLACKEN_CHOREO_LOCK_MSG).append('"');
+        sb.append(",\"mask\":").append(m);
         sb.append(",\"runtimeMask\":").append(rt);
         sb.append(",\"effectiveMask\":").append(eff);
         sb.append(",\"enabled\":[").append(ServoEnableMask.toCsv(eff)).append(']');
@@ -77,11 +98,19 @@ public final class UbxApi {
 
     /**
      * servo/runtime-disable：僅限本次執行期（不寫 SharedPreferences，重開機或斷電後自動復原）。
-     * 停用時先連發兩次 cmd 6 立即卸力消音（即使壞舵機不回 ACK 亦照樣停用並封鎖所有 TX/RX）。
+     * Authority #2（低於 Home > Slacken Servos #1）：當 Slacken Servos 生效時拒絕修改並保留原有
+     * 記憶的停用清單；未 Slacken 時不鎖 {@code UbxApi.this}，立即設 mask 並送出 cmd 6 卸力。
      */
-    public synchronized HttpServer.ApiResponse servoRuntimeDisableResponse(Map<String, String> query) {
+    public HttpServer.ApiResponse servoRuntimeDisableResponse(Map<String, String> query) {
+        // Authority #1: while Slacken Servos is active, Choreograph is locked and preserves its exact mute list.
+        if (com.ubtechinc.alpha.hardware.DirectChestController.isGlobalSlackened()) {
+            return slackenLockedServoResponse();
+        }
         String clearRaw = query.get("clear");
         if ("true".equalsIgnoreCase(clearRaw) || "1".equals(clearRaw)) {
+            if (com.ubtechinc.alpha.hardware.DirectChestController.isGlobalSlackened()) {
+                return slackenLockedServoResponse();
+            }
             ServoEnableMask.clearRuntimeDisabled();
             Log.i(TAG, "runtime servo disables cleared");
             return servoEnableJson();
@@ -90,25 +119,32 @@ public final class UbxApi {
         boolean disabled = ApiValidator.requireBoolean(query, "disabled");
         boolean slackened = false;
         if (disabled) {
-            com.ubtechinc.alpha.hardware.DirectChestController chest =
+            final com.ubtechinc.alpha.hardware.DirectChestController chest =
                     HardwareDirectManager.get(appContext).chest();
-            if (chestQuery != null) chestQuery.drainAbsAngleReplies(500L);
-            // Authority #1: set runtimeDisabledMask FIRST and send cmd 6 atomically under
-            // DirectChestController.SERVO_TX_LOCK so zero in-flight cmd 3/5/52 can overtake it.
+            final ChestQuery cq = chestQuery;
+            if (cq != null) cq.drainAbsAngleReplies(1000L);
+            // Authority #2: flips runtimeDisabledMask BEFORE waiting on SERVO_TX_LOCK, preempts
+            // active multi-servo loops, and sends cmd 6 torque-cut atomically under SERVO_TX_LOCK.
             slackened = chest.muteServoAndCutTorque(id);
-            // Second pass after 50 ms catches any frame already buffered inside the chest MCU.
-            try { Thread.sleep(50L); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
-            if (chestQuery != null) chestQuery.drainAbsAngleReplies(400L);
-            chest.cutTorqueIfRuntimeDisabled(id);
-            Log.i(TAG, "servo #" + id + " runtime-disabled (authority #1, slackened=" + slackened + ", RAM only)");
+            if (cq != null) cq.drainAbsAngleReplies(1000L);
+            // Async follow-up cuts catch any frame already buffered in the chest MCU UART FIFO.
+            chest.scheduleFollowUpTorqueCut(id, cq == null ? null : new Runnable() {
+                @Override public void run() { cq.drainAbsAngleReplies(600L); }
+            });
+            Log.i(TAG, "servo #" + id + " runtime-disabled (authority #2, instant, slackened=" + slackened + ", RAM only)");
         } else {
+            if (com.ubtechinc.alpha.hardware.DirectChestController.isGlobalSlackened()) {
+                return slackenLockedServoResponse();
+            }
             ServoEnableMask.setRuntimeDisabled(id, false);
             Log.i(TAG, "servo #" + id + " runtime re-enabled");
         }
         int m = ServoEnableMask.getMask();
         int rt = ServoEnableMask.getRuntimeDisabledMask();
         int eff = ServoEnableMask.getEffectiveMask();
-        StringBuilder sb = new StringBuilder("{\"ok\":true,\"id\":").append(id);
+        boolean gs = com.ubtechinc.alpha.hardware.DirectChestController.isGlobalSlackened();
+        StringBuilder sb = new StringBuilder("{\"ok\":true,\"globalSlackened\":").append(gs);
+        sb.append(",\"id\":").append(id);
         sb.append(",\"disabled\":").append(disabled);
         sb.append(",\"slackened\":").append(slackened);
         sb.append(",\"mask\":").append(m);
@@ -147,10 +183,20 @@ public final class UbxApi {
         int before = ServoEnableMask.getMask();
         StringBuilder done = new StringBuilder();
         StringBuilder failed = new StringBuilder();
+        if (on && com.ubtechinc.alpha.hardware.DirectChestController.isGlobalSlackened()) {
+            return slackenLockedServoResponse();
+        }
         if (!on) {
             // 1) 先對還正在開的脫力（cmd6）。讀不到都照關（不再發指令是硬保證），只是報 failed。
             for (int id = 1; id <= ServoEnableMask.COUNT; id++) {
                 if ((bits & (1 << (id - 1))) == 0 || (before & (1 << (id - 1))) == 0) continue;
+                // Already slackened globally (#1) or muted in Choreograph (#2): skip blocking live read.
+                if (com.ubtechinc.alpha.hardware.DirectChestController.isGlobalSlackened()
+                        || ServoEnableMask.isRuntimeDisabled(id)) {
+                    if (failed.length() > 0) failed.append(',');
+                    failed.append(id);
+                    continue;
+                }
                 Integer angle = (chestQuery == null) ? null : readServoAbsLive(id);
                 if (angle != null) {
                     servoOffAngle[id] = angle;
@@ -167,8 +213,9 @@ public final class UbxApi {
             ServoEnableMask.setMask(before | bits);
             for (int id = 1; id <= ServoEnableMask.COUNT; id++) {
                 if ((bits & (1 << (id - 1))) == 0 || (before & (1 << (id - 1))) != 0) continue;
-                // Choreograph runtime mute is Authority #1: never send cmd 6/cmd 5 to a muted servo.
-                if (ServoEnableMask.isRuntimeDisabled(id)) {
+                // Authority #1 (Slacken) & #2 (Choreograph mute): never send cmd 6/cmd 5 to a locked/muted servo.
+                if (com.ubtechinc.alpha.hardware.DirectChestController.isGlobalSlackened()
+                        || ServoEnableMask.isRuntimeDisabled(id)) {
                     if (failed.length() > 0) failed.append(',');
                     failed.append(id);
                     continue;
@@ -193,7 +240,9 @@ public final class UbxApi {
         int m = ServoEnableMask.getMask();
         int rt = ServoEnableMask.getRuntimeDisabledMask();
         int eff = ServoEnableMask.getEffectiveMask();
-        StringBuilder sb = new StringBuilder("{\"ok\":true,\"mask\":").append(m);
+        boolean gs = com.ubtechinc.alpha.hardware.DirectChestController.isGlobalSlackened();
+        StringBuilder sb = new StringBuilder("{\"ok\":true,\"globalSlackened\":").append(gs);
+        sb.append(",\"mask\":").append(m);
         sb.append(",\"runtimeMask\":").append(rt);
         sb.append(",\"effectiveMask\":").append(eff);
         sb.append(",\"enabled\":[").append(ServoEnableMask.toCsv(eff)).append(']');
@@ -308,41 +357,29 @@ public final class UbxApi {
     }
 
     /**
-     * Immediately cuts power / torque to ALL enabled servos (including legs 7-16, arms, and head).
-     * Stops any active UBX playback first and runs two full cmd-6 passes so every servo goes slack
-     * cleanly while keeping the Android head and Luma Control web server running.
+     * Authority #1 ABSOLUTE SLACKEN: immediately latches {@code sGlobalSlackened = true} and blasts
+     * raw cmd 6 torque-cut frames to ALL 22 servos (legs 7-16, arms, head, and extras 21-22) FIRST
+     * with ZERO sleep and ZERO waiting on {@code ubxPlayer.stop()}, bypassing {@link ServoEnableMask}
+     * and {@link com.ubtechinc.alpha.hardware.MotionLock} without modifying Choreograph's remembered
+     * mute list. Stops active playback immediately afterward and schedules 5 follow-up re-cuts.
      */
     public int slackenAllServos(StringBuilder failedOut) {
         if (failedOut == null) failedOut = new StringBuilder();
+        com.ubtechinc.alpha.hardware.DirectChestController chest =
+                HardwareDirectManager.get(appContext).chest();
+        if (chestQuery != null) chestQuery.drainAbsAngleReplies(1500L);
+        int slackened = chest.slackenAllServosImmediate();
         try { ubxPlayer.stop(); } catch (Throwable ignored) {}
-        try { Thread.sleep(45); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
-
-        int slackened = 0;
-        if (chestQuery != null) {
-            StringBuilder pass1Fail = new StringBuilder();
-            int pass1 = chestQuery.slackenAllServosNoWait(10L, pass1Fail);
-            if (pass1 > 0) {
-                try { Thread.sleep(90); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
-                int pass2 = chestQuery.slackenAllServosNoWait(12L, failedOut);
-                slackened = Math.max(pass1, pass2);
-            } else {
-                // Slow confirmed fallback across all enabled servos 1..COUNT
-                for (int id = 1; id <= ServoEnableMask.COUNT; id++) {
-                    if (!ServoEnableMask.isEnabled(id)) continue;
-                    Integer angle = chestQuery.queryServoAbsAngle(id, 130);
-                    if (angle != null) {
-                        slackened++;
-                    } else {
-                        if (failedOut.length() > 0) failedOut.append(',');
-                        failedOut.append(id);
-                    }
-                }
+        if (slackened == 0 && chest.isAvailable()) {
+            for (int id = 1; id <= ServoEnableMask.COUNT; id++) {
+                if (failedOut.length() > 0) failedOut.append(',');
+                failedOut.append(id);
             }
         }
-        Log.i(TAG, "slackenAllServos: slackened=" + slackened + " failed=[" + failedOut + "]");
+        Log.i(TAG, "slackenAllServos (#1 priority, instant): slackened=" + slackened + " failed=[" + failedOut + "]");
         try {
             EventBus.get().publish("servo_slackened",
-                    "{\"slackened\":" + slackened + ",\"allServos\":true}");
+                    "{\"slackened\":" + slackened + ",\"allServos\":true,\"globalSlackened\":true}");
         } catch (Throwable ignored) {}
         return slackened;
     }
@@ -354,7 +391,7 @@ public final class UbxApi {
         boolean ready = directChestReady();
         StringBuilder sb = new StringBuilder("{\"ok\":").append(n > 0 || !ready);
         sb.append(",\"bindReady\":").append(ready);
-        sb.append(",\"allServos\":true,\"servosSlackened\":true");
+        sb.append(",\"allServos\":true,\"servosSlackened\":true,\"globalSlackened\":true");
         sb.append(",\"slackened\":").append(n);
         sb.append(",\"failed\":[").append(failed).append("]}");
         return HttpServer.ApiResponse.ok(sb.toString());
@@ -742,6 +779,13 @@ public final class UbxApi {
         // 不經瀏覽器來回——鬆力窗口得幾十毫秒，跌都未跌得切，肉眼不覺動。
         // time 用最細 20ms：純粹為快趣上力，不是為動。
         int idInt = ApiValidator.requireIntRange(query, "id", ApiValidator.SERVO_ID_MIN, ApiValidator.SERVO_ID_MAX);
+        if (com.ubtechinc.alpha.hardware.DirectChestController.isGlobalSlackened()) {
+            return slackenLockedServoResponse();
+        }
+        if (!ServoEnableMask.isEnabled(idInt)) {
+            return HttpServer.ApiResponse.ok("{\"ok\":false,\"id\":" + idInt
+                    + ",\"error\":\"servo muted or disabled\"}");
+        }
         Integer angle = readServoAbsLive(idInt);
         if (angle == null) {
             return HttpServer.ApiResponse.ok("{\"ok\":false,\"id\":" + idInt
@@ -1095,7 +1139,14 @@ public final class UbxApi {
         boolean[] restored = new boolean[ApiValidator.SERVO_COUNT];
         StringBuilder failed = new StringBuilder("[");
         boolean firstFail = true;
+        if (com.ubtechinc.alpha.hardware.DirectChestController.isGlobalSlackened()) {
+            return slackenLockedServoResponse();
+        }
         for (int i = 1; i <= ApiValidator.SERVO_COUNT; i++) {
+            if (!ServoEnableMask.isEnabled(i)) {
+                firstFail = appendFailed(failed, firstFail, i);
+                continue;
+            }
             Integer v = readServoAbsLive(i);
             angles[i - 1] = v;
             if (v == null) {

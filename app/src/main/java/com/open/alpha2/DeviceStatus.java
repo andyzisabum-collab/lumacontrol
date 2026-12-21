@@ -386,24 +386,29 @@ public final class DeviceStatus implements SensorEventListener {
 
     /** 兩級低電量鎖狀態機；每次胸板上報都行。5%–10%／10%–15% 為遲滯區：保持原狀態。 */
     private synchronized void maybeLowBatterySquat(int pct, boolean charging) {
-        // 第一級：運動鎖＋蹲下
+        // 第一級：運動鎖＋蹲下（Slacken Servos #1 優先：絕對禁止自動蹲下或喚醒舵機）
         if (batteryLowLocked) {
             if (charging || pct > LOW_BATT_RELEASE_PCT) {
                 batteryLowLocked = false;
                 lowBattSquatStarted = false;
                 com.ubtechinc.alpha.hardware.MotionLock.unlock();
                 Log.i(TAG, "low-battery motion lock released (pct=" + pct + " charging=" + charging + ")");
-            } else if (!lowBattSquatStarted) {
-                startLowBatterySquat(false); // 上次未成功蹲下：重試
+            } else if (!lowBattSquatStarted
+                    && !com.ubtechinc.alpha.hardware.DirectChestController.isGlobalSlackened()) {
+                startLowBatterySquat(false); // 上次未成功蹲下：僅在未 Slacken 時重試
             }
         } else if (!charging && pct >= 0 && pct <= LOW_BATT_LOCK_PCT) {
             batteryLowLocked = true;
             lowBattSquatStarted = false;
             com.ubtechinc.alpha.hardware.MotionLock.lock(LOW_BATT_SQUAT_ACTION_ID);
-            Log.w(TAG, "low-battery motion lock engaged (pct=" + pct + ")");
-            startLowBatterySquat(true);
+            if (com.ubtechinc.alpha.hardware.DirectChestController.isGlobalSlackened()) {
+                Log.w(TAG, "low-battery motion lock engaged (pct=" + pct + ") — squat SUPPRESSED by Slacken Servos (#1 priority)");
+            } else {
+                Log.w(TAG, "low-battery motion lock engaged (pct=" + pct + ")");
+                startLowBatterySquat(true);
+            }
         }
-        // 第二級：全停鎖
+        // 第二級：全停鎖（只關 LED／音頻／TTS／鏡頭／mic，絕不動舵機）
         if (batteryFullLocked) {
             if (charging || pct > FULL_RELEASE_PCT) {
                 batteryFullLocked = false;
@@ -419,6 +424,10 @@ public final class DeviceStatus implements SensorEventListener {
     }
 
     private void startLowBatterySquat(final boolean runHooks) {
+        if (com.ubtechinc.alpha.hardware.DirectChestController.isGlobalSlackened()) {
+            Log.i(TAG, "low-battery squat suppressed — Slacken Servos (#1 priority) active");
+            return;
+        }
         if (!lowBattSquatBusy.compareAndSet(false, true)) return;
         new Thread(new Runnable() {
             @Override public void run() {
@@ -427,8 +436,15 @@ public final class DeviceStatus implements SensorEventListener {
                     if (runHooks && h != null) {
                         try { h.onMotionLock(); } catch (Throwable t) { Log.w(TAG, "onMotionLock failed", t); }
                     }
+                    if (com.ubtechinc.alpha.hardware.DirectChestController.isGlobalSlackened()) {
+                        Log.i(TAG, "low-battery squat aborted — Slacken Servos (#1 priority) active");
+                        return;
+                    }
                     // 先硬停當前動作／行路／policy task（鎖已生效，新幀都會被擋）。
                     ubxPlayer.stop();
+                    if (com.ubtechinc.alpha.hardware.DirectChestController.isGlobalSlackened()) {
+                        return;
+                    }
                     if (actionDirect.playActionDirect(LOW_BATT_SQUAT_ACTION_ID)
                             == UbxErrorCode.API_ERROR_CODE.API_ERROR_SUCCEED) {
                         lowBattSquatStarted = true;

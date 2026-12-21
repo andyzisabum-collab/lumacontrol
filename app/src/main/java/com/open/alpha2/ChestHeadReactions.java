@@ -179,9 +179,12 @@ final class ChestHeadReactions {
                 @Override public void run() { host.stopAction(); }
             });
             chest.send(CHES_DC_STATE, new byte[]{0});
+            if (DirectChestController.isGlobalSlackened()) {
+                chest.reCutAllIfGlobalSlackened(true);
+            }
         } else {
-            // Plugged in: NEVER move or stand up servos! Re-cut Choreograph-muted servos (Authority #1)
-            // and re-cut all servos if Slacken Servos (Authority #2) is latched, in case the chest MCU
+            // Plugged in: NEVER move or stand up servos! Re-cut Choreograph-muted servos (Authority #2)
+            // and re-cut all servos if Slacken Servos (Authority #1) is latched, in case the chest MCU
             // firmware attempts to energize servos on DC power connect.
             Log.i(TAG, "0x8A DC plugged in — suppressing auto stand-up (slackened="
                     + DirectChestController.isGlobalSlackened() + ")");
@@ -236,6 +239,10 @@ final class ChestHeadReactions {
                 boolean off = false;
                 ActionDirect ad = host.actionDirect();
                 try {
+                    if (DirectChestController.isGlobalSlackened()) {
+                        Log.i(TAG, "0x92 overheat squat aborted while Slacken Servos is active");
+                        return;
+                    }
                     if (ad != null) {
                         started = ad.playActionDirect(ActionDirect.STOP_RECOVERY_ACTION_ID)
                                 == UbxErrorCode.API_ERROR_CODE.API_ERROR_SUCCEED;

@@ -403,7 +403,9 @@ public final class UbxPlayer {
     /** 開始播放（已在播則返回 false）。ubxFile 供配樂尋址（null 則無聲）。 */
     public synchronized boolean play(UbxFile ubx, String name, DirectChestController chest, File ubxFile) {
         if (MotionLock.refusesPlay(name)) {
-            lastError = "low battery motion lock";
+            lastError = com.ubtechinc.alpha.hardware.DirectChestController.isGlobalSlackened()
+                    ? "servos slackened — reactivate in the Home tab"
+                    : "low battery motion lock";
             return false;
         }
         if ((playThread != null && playThread.isAlive())

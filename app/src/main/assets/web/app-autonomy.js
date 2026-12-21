@@ -201,6 +201,9 @@
     }
 
     updateSlackenButtons(!!s.servosSlackened, !!s.powerOnInProgress);
+    if (typeof window.onChoreoGlobalSlackenChanged === "function") {
+      window.onChoreoGlobalSlackenChanged(!!s.servosSlackened);
+    }
 
     const phaseBadge = el("autonomyPhaseBadge");
     if (phaseBadge) {
@@ -1399,6 +1402,9 @@
       window.closeSlackenConfirm();
       if (autonomyState) autonomyState.servosSlackened = true;
       updateSlackenButtons(true, false);
+      if (typeof window.onChoreoGlobalSlackenChanged === "function") {
+        window.onChoreoGlobalSlackenChanged(true);
+      }
       setTimeout(refreshAutonomyStatus, 250);
     }).catch(function () {
       window.closeSlackenConfirm();
@@ -1432,7 +1438,12 @@
       if (!autonomyState) autonomyState = {};
       autonomyState.pirState = data.triggered ? 1 : 0;
       renderWallSensorUi(autonomyState);
-    } else if (type === "servo_slackened" || type === "ai_vision" || type === "face_recognition"
+    } else if (type === "servo_slackened") {
+      if (typeof data.globalSlackened === "boolean" && typeof window.onChoreoGlobalSlackenChanged === "function") {
+        window.onChoreoGlobalSlackenChanged(data.globalSlackened);
+      }
+      refreshAutonomyStatus();
+    } else if (type === "ai_vision" || type === "face_recognition"
         || type === "xiaozhi_person_greet" || type === "xiaozhi_state" || type === "xiaozhi_mic_state") {
       refreshAutonomyStatus();
     }

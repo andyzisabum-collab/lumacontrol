@@ -2912,7 +2912,8 @@ public final class AutonomyCenter {
      * settles, and cuts torque / loosens ALL servos into a calm resting state.
      */
     private void performBoredCrouchAndSlacken() {
-        if (servosSlackened || shutdownRequested || !crouchInProgress.compareAndSet(false, true)) {
+        if (servosSlackened || DirectChestController.isGlobalSlackened()
+                || shutdownRequested || !crouchInProgress.compareAndSet(false, true)) {
             return;
         }
         try {
@@ -2921,22 +2922,23 @@ public final class AutonomyCenter {
             recordThought("BORED_RESTING", "action",
                     "Getting bored with nothing new around — crouching down smoothly and loosening all servos to rest.");
             try { ledCenter.setHeadEyeLedLong(1, 2); } catch (Throwable ignored) {}
-            if (!sleepInterruptibly(560) || servosSlackened) return;
+            if (!sleepInterruptibly(560) || servosSlackened || DirectChestController.isGlobalSlackened()) return;
 
             // Smooth 3-stage crouch from current posture down to balanced IK squat pose
             int[] basePose = ubxApi != null ? ubxApi.currentPose20() : IkPose.BOOT_POSE;
             int[] stages = {35, 72, 100};
             int[] timesMs = {520, 540, 580};
-            for (int i = 0; i < stages.length && !shutdownRequested && !servosSlackened; i++) {
+            for (int i = 0; i < stages.length && !shutdownRequested && !servosSlackened
+                    && !DirectChestController.isGlobalSlackened(); i++) {
                 int[] pose = IkPose.compute("squat", stages[i], IkPose.BOOT_POSE, basePose);
                 if (ubxApi != null) {
                     ubxApi.sendPose20(pose, timesMs[i]);
                 }
                 if (!sleepInterruptibly(timesMs[i] + 50L)) return;
             }
-            if (servosSlackened || shutdownRequested) return;
+            if (servosSlackened || DirectChestController.isGlobalSlackened() || shutdownRequested) return;
             // Brief settle at full crouch before cutting servo power so weight rests cleanly
-            if (!sleepInterruptibly(420) || servosSlackened) return;
+            if (!sleepInterruptibly(420) || servosSlackened || DirectChestController.isGlobalSlackened()) return;
 
             StringBuilder failed = new StringBuilder();
             livingIdle.notifyExternalMotionYield();
@@ -4134,11 +4136,13 @@ public final class AutonomyCenter {
      * the "Slacken Servos" warning modal.
      */
     public HttpServer.ApiResponse slackenServosNowResponse() {
-        // Authority #2 latch (below Choreograph Authority #1): block ALL servo move/power-on
-        // frames atomically under DirectChestController.SERVO_TX_LOCK until Power Back On is pressed.
+        // Authority #1 ABSOLUTE latch (above Choreograph #2 and above low-battery squat):
+        // flip latch AND blast cmd 6 to all 22 servos FIRST with zero delay before stopping other centers.
         slackenGeneration++;
         servosSlackened = true;
         DirectChestController.setGlobalSlackened(true);
+        StringBuilder failed = new StringBuilder();
+        int slackened = ubxApi != null ? ubxApi.slackenAllServos(failed) : 0;
         needStandUpOnWake = true;
         thinkingPhase = "SLACKENED";
         FallRecoveryCenter frc = this.fallRecoveryCenter;
@@ -4179,17 +4183,15 @@ public final class AutonomyCenter {
             boredomLevel = 0;
         }
 
-        StringBuilder failed = new StringBuilder();
         livingIdle.notifyExternalMotionYield();
-        int slackened = ubxApi != null ? ubxApi.slackenAllServos(failed) : 0;
         consciousnessEngine.setResting(true);
         try { ledCenter.setHeadEyeLedLong(1, 2); } catch (Throwable ignored) {}
         recordThought("SLACKENED", "warn",
-                "Slacken Servos (#1 priority) — power cut to all " + slackened + " servos until Power Back On.");
+                "Slacken Servos (#1 priority) — power cut to all " + slackened + " servos until Home > Power Back On.");
         publishAutonomyUpdate();
         notifyChanged();
 
-        StringBuilder sb = new StringBuilder("{\"ok\":true,\"allServos\":true,\"servosSlackened\":true");
+        StringBuilder sb = new StringBuilder("{\"ok\":true,\"allServos\":true,\"servosSlackened\":true,\"globalSlackened\":true");
         sb.append(",\"slackened\":").append(slackened);
         sb.append(",\"failed\":[").append(failed).append("]}");
         return HttpServer.ApiResponse.ok(sb.toString());
@@ -4267,10 +4269,15 @@ public final class AutonomyCenter {
         Thread t = new Thread(new Runnable() {
             @Override public void run() {
                 try {
-                    if (shutdownRequested || slackenGeneration != genAtStart) return;
-                    // Release Authority #2 (global slacken) ONLY for this Power Back On action.
-                    // Authority #1 (Choreograph / ServoEnableMask) remains strictly enforced in DirectChestController.
+                    if (shutdownRequested || slackenGeneration != genAtStart || MotionLock.isLocked()) return;
+                    // Release Authority #1 (global slacken) ONLY for this explicit Home > Power Back On action.
+                    // Authority #2 (Choreograph / ServoEnableMask) remains strictly preserved and enforced.
                     DirectChestController.setGlobalSlackened(false);
+                    try {
+                        EventBus.get().publish("servo_slackened",
+                                "{\"slackened\":0,\"allServos\":false,\"globalSlackened\":false}");
+                    } catch (Throwable ignored) {}
+                    publishAutonomyUpdate();
                     performOrientationCheckedStandUp("Power Back On");
                 } catch (Throwable e) {
                     Log.w(TAG, "powerBackOn failed", e);
