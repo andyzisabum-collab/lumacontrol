@@ -631,7 +631,9 @@ public final class WalkFollower {
             }
             if (improvedWalking && !headBusy) {
                 if (newPan != curPan || newTilt != curTilt) {
-                    if (newPan != curPan) commandPan(newPan, 180, nowMs);
+                    // Do NOT send competing cmd 5 directly while ImprovedGaitWalker streams cmd 3;
+                    // let ubx-walk be the sole writer to neck servos #19/#20 via setGazeOffset().
+                    curPan = newPan;
                     curTilt = newTilt;
                     try { wc.setGazeOffset(curPan - PAN_HOME, curTilt - TILT_HOME); } catch (Throwable ignored) {}
                     moved = true;

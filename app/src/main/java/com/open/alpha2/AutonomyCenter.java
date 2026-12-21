@@ -2301,8 +2301,14 @@ public final class AutonomyCenter {
                 try { walkCenter.setGazeOffset(0.0, 0.0); } catch (Throwable ignored) {}
                 try { walkCenter.release(); } catch (Throwable ignored) {}
             }
+            boolean canMove = !shutdownRequested
+                    && !servosSlackened
+                    && !DirectChestController.isGlobalSlackened()
+                    && !MotionLock.isLocked()
+                    && !MotionLock.refusesTx()
+                    && !isFallRecoveryBusy();
             // If user paused Autonomous Life while robot was seated, smoothly rise back to upright BOOT_POSE!
-            if (lifeSeated && !shutdownRequested && !MotionLock.isLocked() && !isFallRecoveryBusy()) {
+            if (lifeSeated && canMove) {
                 Thread.interrupted(); // clear interrupt flag briefly so graceful stand-up completes cleanly
                 thinkingPhase = "STANDING_UP";
                 setFallPostureGuard(true);
@@ -2310,6 +2316,10 @@ public final class AutonomyCenter {
                         AutonomousLifeChoreographer.buildStandUpFromSitStages(
                                 seatedSynth.currentPan(), seatedSynth.currentTilt()),
                         false, true);
+            } else if (!roamingEnabled && !thinkingEnabled && canMove) {
+                // Fairly quick smooth recovery back to stock BOOT_POSE when toggling off Autonomous Mode.
+                Thread.interrupted();
+                recoverQuicklyToBootPose();
             }
             setFallPostureGuard(false);
             lifeSeated = false;
@@ -2317,9 +2327,37 @@ public final class AutonomyCenter {
             consciousnessEngine.setResting(false);
             if (!thinkingEnabled && !roamingEnabled) {
                 thinkingPhase = "IDLE";
+                if (livingIdleEnabled && canMove) {
+                    livingIdle.resumeImmediatelyIfEnabled();
+                }
             }
             publishAutonomyUpdate();
         }
+    }
+
+    /** Sends a fairly quick (500 ms) smooth move back to BOOT_POSE with safe head limits. */
+    private void recoverQuicklyToBootPose() {
+        if (shutdownRequested || servosSlackened || DirectChestController.isGlobalSlackened()
+                || MotionLock.isLocked() || MotionLock.refusesTx()) {
+            return;
+        }
+        try {
+            if (walkCenter != null && walkCenter.isWalking()) {
+                waitForWalkStop(400L);
+            }
+        } catch (Throwable ignored) {}
+        if (shutdownRequested || servosSlackened || DirectChestController.isGlobalSlackened()
+                || MotionLock.isLocked() || MotionLock.refusesTx() || ubxApi == null) {
+            return;
+        }
+        try {
+            int[] boot = IkPose.BOOT_POSE.clone();
+            // Keep head pan/tilt inside safe Alpha2 limits.
+            boot[18] = Math.max(100, Math.min(140, boot[18]));
+            boot[19] = Math.max(108, Math.min(142, boot[19]));
+            ubxApi.sendPose20(boot, 500);
+            try { Thread.sleep(520L); } catch (InterruptedException ignored) {}
+        } catch (Throwable ignored) {}
     }
 
     /** Waits cleanly for an active walk session to finish its phase-aligned stop before starting a turn/kick. */

@@ -627,6 +627,16 @@ public final class LivingIdleController {
         }
     }
 
+    /** Clears external-motion pause grace and immediately resumes Living Presence if enabled. */
+    public void resumeImmediatelyIfEnabled() {
+        manualPauseUntilMs = 0L;
+        synchronized (threadLock) {
+            if (enabled && !shutdownRequested) {
+                startLoopLocked();
+            }
+        }
+    }
+
     public void shutdown() {
         shutdownRequested = true;
         activelyAnimating = false;

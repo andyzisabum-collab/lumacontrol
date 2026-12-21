@@ -194,11 +194,14 @@ public final class GaitWalker implements WalkSession {
             // move 時間略長過送出間隔（moveOverlap）：舵機持續動，不在格尾停下等下一格
             // 上一格送出失敗（串口忙）→ 舵機還在舊目標，今格要行兩格距離：move 時間補回欠的時間，
             // 否則同一個 400ms 內行雙倍幅度，實機即「彈」一下
-            int move = clampMs(Math.round(dur * (double) moveOverlap) + (long) carryMs);
+            int hadCarry = carryMs;
+            int move = clampMs(Math.round(dur * (double) moveOverlap) + (long) hadCarry);
             if (!emit(prog.cycle[i], move)) return;
-            carryMs = lastEmitOk ? 0 : carryMs + dur;
+            carryMs = lastEmitOk ? 0 : Math.min(dur * 2, carryMs + dur);
             frameIdx = i;
-            next = advance(next, dur, nowMs());
+            // Advance by move time when stretched by carryMs so the next command doesn't preempt mid-stroke
+            int stepDur = hadCarry > 0 ? move : dur;
+            next = advance(next, stepDur, nowMs());
             if (!waitUntil(next)) break;
             if (++i == n) {
                 i = 0;

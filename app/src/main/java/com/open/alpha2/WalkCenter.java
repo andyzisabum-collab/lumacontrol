@@ -66,6 +66,8 @@ public final class WalkCenter {
     public static final String WALK_MODE_FAST = "fast";
     /** Automatically cycles between Fast and Slow Accel during roaming based on SONAR/PIR distance. */
     public static final String WALK_MODE_CYCLE = "cycle";
+    /** Proven jitter-free Safe Walk (300 ms floor, zero mid-stroke overlap, dead-steady neck). */
+    public static final String WALK_MODE_SAFE = "safe";
 
     private final Context appContext;
     private final UbxPlayer ubxPlayer;
@@ -102,7 +104,7 @@ public final class WalkCenter {
     public static String normalizeWalkMode(String raw) {
         if (raw == null) return WALK_MODE_FAST;
         String m = raw.trim().toLowerCase(java.util.Locale.US);
-        if (WALK_MODE_SLOW.equals(m) || WALK_MODE_FAST.equals(m) || WALK_MODE_CYCLE.equals(m)) {
+        if (WALK_MODE_SAFE.equals(m) || WALK_MODE_FAST.equals(m) || WALK_MODE_CYCLE.equals(m) || WALK_MODE_SLOW.equals(m)) {
             return m;
         }
         return WALK_MODE_FAST;
@@ -196,8 +198,13 @@ public final class WalkCenter {
 
     public String getWalkMode() { return walkMode; }
 
+    public boolean isSafeModeEffective() {
+        return WALK_MODE_SAFE.equals(walkMode);
+    }
+
     public boolean isFastStaticEffective() {
         String m = walkMode;
+        if (WALK_MODE_SAFE.equals(m)) return true;
         if (WALK_MODE_FAST.equals(m)) return true;
         if (WALK_MODE_CYCLE.equals(m)) return cycleFastActive;
         return false;
@@ -231,19 +238,22 @@ public final class WalkCenter {
         this.walkMode = clean;
         if (WALK_MODE_SLOW.equals(clean)) {
             this.cycleFastActive = false;
-        } else if (WALK_MODE_FAST.equals(clean)) {
+        } else if (WALK_MODE_FAST.equals(clean) || WALK_MODE_SAFE.equals(clean)) {
             this.cycleFastActive = true;
         }
         appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .edit().putString(KEY_WALK_MODE, clean).apply();
         // Ensure accelerometer is enabled if switching into slow or cycle while already walking
-        if (!WALK_MODE_FAST.equals(clean) && ubxPlayer.isWalking() && ubxPlayer.isWalkImproved()) {
+        if ((WALK_MODE_SLOW.equals(clean) || WALK_MODE_CYCLE.equals(clean))
+                && ubxPlayer.isWalking() && ubxPlayer.isWalkImproved()) {
             ensureWalkAccelHeldLocked();
         }
         if (ubxPlayer.isWalking() && ubxPlayer.isWalkImproved()) {
+            ubxPlayer.setWalkSafeMode(WALK_MODE_SAFE.equals(clean));
             ubxPlayer.setWalkFastStatic(isFastStaticEffective());
         }
-        Log.i(TAG, "walkMode=" + clean + " fastStaticEffective=" + isFastStaticEffective());
+        Log.i(TAG, "walkMode=" + clean + " safe=" + isSafeModeEffective()
+                + " fastStaticEffective=" + isFastStaticEffective());
     }
 
     /**
@@ -281,12 +291,14 @@ public final class WalkCenter {
     }
 
     private boolean startImprovedWithLifecycle(boolean back, float speed, long leaseMs) {
+        boolean safe = isSafeModeEffective();
+        boolean needAccel = WALK_MODE_SLOW.equals(walkMode) || WALK_MODE_CYCLE.equals(walkMode);
         return startImprovedWithFastOverride(back, speed, leaseMs, isFastStaticEffective(),
-                !WALK_MODE_FAST.equals(walkMode));
+                safe, needAccel);
     }
 
     private boolean startImprovedWithFastOverride(boolean back, float speed, long leaseMs,
-            boolean fastStatic, boolean needAccel) {
+            boolean fastStatic, boolean safeWalk, boolean needAccel) {
         com.ubtechinc.alpha.hardware.DirectChestController.claimExternalMotion(2_000L);
         int[][] bounds = calBounds();
         if (needAccel) {
@@ -300,7 +312,7 @@ public final class WalkCenter {
         boolean ok = ubxPlayer.startImprovedWalk(
                 HardwareDirectManager.get(appContext).chest(),
                 bounds[0], bounds[1], back, speed, leaseMs,
-                fastStatic, buildAccelProvider(), onEnd);
+                fastStatic, safeWalk, buildAccelProvider(), onEnd);
         if (!ok) {
             releaseWalkAccelIfHeld();
         }
@@ -347,19 +359,26 @@ public final class WalkCenter {
      * ever mutating the global Home / Autonomous Life {@code walkMode} preference.
      */
     public synchronized boolean holdLocalWithFastOverride(float speed, boolean back, boolean fastStaticOverride) {
+        return holdLocalWithMode(speed, back, fastStaticOverride, isSafeModeEffective());
+    }
+
+    public synchronized boolean holdLocalWithMode(float speed, boolean back,
+            boolean fastStaticOverride, boolean safeWalkOverride) {
         if (!MainActivity.isBootServoReady()) {
             lastError = "booting";
             return false;
         }
         float sp = GaitWalker.clampSpeed(speed);
         String want = back ? UbxPlayer.WALK_BACK : UbxPlayer.WALK_FWD;
-        if (!fastStaticOverride) {
+        boolean needAccel = !fastStaticOverride && !safeWalkOverride;
+        if (needAccel) {
             ensureWalkAccelHeldLocked();
         }
         if (ubxPlayer.isWalking() && !ubxPlayer.isWalkFinishing()) {
             if (want.equals(ubxPlayer.walkName()) && ubxPlayer.isWalkImproved()) {
                 ubxPlayer.setWalkLeaseMs(0L);
                 ubxPlayer.setWalkSpeed(sp);
+                ubxPlayer.setWalkSafeMode(safeWalkOverride);
                 ubxPlayer.setWalkFastStatic(fastStaticOverride);
                 ubxPlayer.beatWalk();
                 return true;
@@ -368,12 +387,13 @@ public final class WalkCenter {
         } else if (ubxPlayer.isWalking() && ubxPlayer.isWalkFinishing()
                 && ubxPlayer.isWalkImproved() && want.equals(ubxPlayer.walkName())) {
             if (ubxPlayer.tryResumeWalk(0L, sp)) {
+                ubxPlayer.setWalkSafeMode(safeWalkOverride);
                 ubxPlayer.setWalkFastStatic(fastStaticOverride);
                 return true;
             }
         }
         if (ubxPlayer.isPlaying() && !ubxPlayer.isWalking()) ubxPlayer.stop();
-        boolean ok = startImprovedWithFastOverride(back, sp, 0L, fastStaticOverride, !fastStaticOverride);
+        boolean ok = startImprovedWithFastOverride(back, sp, 0L, fastStaticOverride, safeWalkOverride, needAccel);
         lastError = ok ? "" : ubxPlayer.lastError();
         return ok;
     }
@@ -444,6 +464,7 @@ public final class WalkCenter {
                 ubxPlayer.setWalkLeaseMs(leaseMs);
                 ubxPlayer.setWalkSpeed(sp);
                 if (useImproved) {
+                    ubxPlayer.setWalkSafeMode(isSafeModeEffective());
                     ubxPlayer.setWalkFastStatic(isFastStaticEffective());
                 }
                 ubxPlayer.beatWalk();
@@ -455,6 +476,7 @@ public final class WalkCenter {
                 && useImproved && ubxPlayer.isWalkImproved() && want.equals(ubxPlayer.walkName())) {
             // Brief release / lease hiccup before standing began -> seamlessly resume active loop!
             if (ubxPlayer.tryResumeWalk(leaseMs, sp)) {
+                ubxPlayer.setWalkSafeMode(isSafeModeEffective());
                 ubxPlayer.setWalkFastStatic(isFastStaticEffective());
                 return true;
             }
@@ -582,7 +604,7 @@ public final class WalkCenter {
     public HttpServer.ApiResponse modeResponse(Map<String, String> query) {
         if (query != null && query.containsKey("mode") && query.get("mode") != null && !query.get("mode").isEmpty()) {
             String m = ApiValidator.requireEnum(query, "mode",
-                    new String[] { WALK_MODE_SLOW, WALK_MODE_FAST, WALK_MODE_CYCLE });
+                    new String[] { WALK_MODE_SAFE, WALK_MODE_SLOW, WALK_MODE_FAST, WALK_MODE_CYCLE });
             setWalkMode(m);
         }
         return statusResponse();

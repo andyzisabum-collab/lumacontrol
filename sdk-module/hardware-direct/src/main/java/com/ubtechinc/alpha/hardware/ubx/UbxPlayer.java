@@ -129,7 +129,7 @@ public final class UbxPlayer {
 
     /** 變速倍率（黏性，作用於下次播放；正在播途中改只影響下一次）。 */
     private volatile float speed = 1.0f;
-    /** Optional head-tilt lock (105..155 deg, -1 = disabled) applied to servo #20 during .ubx playback (e.g. Soccer). */
+    /** Optional head-tilt lock (108..142 deg, -1 = disabled) applied to servo #20 during .ubx playback (e.g. Soccer). */
     private volatile int forcedHeadTiltDeg = -1;
 
     private static final float MIN_SPEED = 0.5f;
@@ -525,8 +525,16 @@ public final class UbxPlayer {
                 int[] angles = new int[20];
                 for (int i = 0; i < 20; i++) angles[i] = s.sf.angles20[i] & 0xFF;
                 int fTilt = forcedHeadTiltDeg;
-                if (fTilt >= 105 && fTilt <= 155) {
-                    angles[19] = fTilt;
+                if (fTilt >= 108 && fTilt <= 142) {
+                    int[] prev = poseTracker.snapshot();
+                    int curTilt = (prev != null && prev.length >= 20) ? prev[19] : angles[19];
+                    int maxStep = Math.max(4, Math.round(s.moveMs * 0.04f));
+                    int delta = fTilt - curTilt;
+                    if (Math.abs(delta) > maxStep) {
+                        angles[19] = curTilt + (delta > 0 ? maxStep : -maxStep);
+                    } else {
+                        angles[19] = fTilt;
+                    }
                 }
                 try {
                     if (chest.playAllServos(angles, (short) s.moveMs)) {
@@ -1001,6 +1009,13 @@ public final class UbxPlayer {
     public boolean startImprovedWalk(DirectChestController chest, int[] lo20, int[] hi20,
             boolean backward, float speed, long leaseMs, boolean fastStatic,
             ImprovedGaitWalker.AccelProvider accelProvider, Runnable onEnd) {
+        return startImprovedWalk(chest, lo20, hi20, backward, speed, leaseMs,
+                fastStatic, false, accelProvider, onEnd);
+    }
+
+    public boolean startImprovedWalk(DirectChestController chest, int[] lo20, int[] hi20,
+            boolean backward, float speed, long leaseMs, boolean fastStatic, boolean safeWalk,
+            ImprovedGaitWalker.AccelProvider accelProvider, Runnable onEnd) {
         WalkSession old = walker;
         Thread pt = playThread;
         if (old != null && old.isFinishing() && pt != null && pt.isAlive()) {
@@ -1014,7 +1029,7 @@ public final class UbxPlayer {
             }
         }
         return startImprovedWalkLocked(chest, lo20, hi20, backward, speed, leaseMs,
-                fastStatic, accelProvider, onEnd);
+                fastStatic, safeWalk, accelProvider, onEnd);
     }
 
     private synchronized boolean startWalkLocked(GaitProgram prog, final DirectChestController chest,
@@ -1070,6 +1085,7 @@ public final class UbxPlayer {
                 }
             }
         }, "ubx-walk");
+        playThread.setPriority(Math.min(Thread.MAX_PRIORITY, Thread.NORM_PRIORITY + 2));
         playThread.start();
         Log.i(TAG, "walk start speed=" + speed + "x lease=" + leaseMs + "ms");
         return true;
@@ -1077,7 +1093,7 @@ public final class UbxPlayer {
 
     private synchronized boolean startImprovedWalkLocked(final DirectChestController chest,
             int[] lo20, int[] hi20, boolean backward, float speed, long leaseMs,
-            boolean fastStatic, ImprovedGaitWalker.AccelProvider accelProvider, final Runnable onEnd) {
+            boolean fastStatic, boolean safeWalk, ImprovedGaitWalker.AccelProvider accelProvider, final Runnable onEnd) {
         if (MotionLock.isLocked()) {
             lastError = "low battery motion lock";
             return false;
@@ -1126,14 +1142,8 @@ public final class UbxPlayer {
         final ImprovedGaitWalker w = new ImprovedGaitWalker(backward, new GaitWalker.Sender() {
             @Override public boolean send(int[] angles, int timeMs) {
                 try {
-                    int fTilt = forcedHeadTiltDeg;
-                    int[] toSend = angles;
-                    if (fTilt >= 105 && fTilt <= 155 && angles != null && angles.length >= 20) {
-                        toSend = angles.clone();
-                        toSend[19] = fTilt;
-                    }
-                    if (chest.playAllServos(toSend, (short) timeMs)) {
-                        poseTracker.update(toSend);
+                    if (chest.playAllServos(angles, (short) timeMs)) {
+                        poseTracker.update(angles);
                         framesSent++;
                         return true;
                     }
@@ -1144,12 +1154,16 @@ public final class UbxPlayer {
                 return false;
             }
         }, poseTracker.snapshot(), lo20, hi20, speed, leaseMs, fastStatic, effectiveAccelProvider);
+        w.setSafeMode(safeWalk);
+        w.setForcedHeadTiltDeg(forcedHeadTiltDeg);
         walker = w;
         playThread = new Thread(new Runnable() {
             @Override public void run() {
+                chest.setQuietTx(true);
                 try {
                     w.run();
                 } finally {
+                    chest.setQuietTx(false);
                     if (onEnd != null) {
                         try { onEnd.run(); } catch (Throwable ignored) {}
                     }
@@ -1158,10 +1172,12 @@ public final class UbxPlayer {
                 }
             }
         }, "ubx-walk");
+        playThread.setPriority(Math.min(Thread.MAX_PRIORITY, Thread.NORM_PRIORITY + 2));
         playThread.start();
         Log.i(TAG, "improved walk start dir=" + (backward ? "back" : "fwd")
-                + " style=" + (fastStatic ? "fast_static" : "slow_accel")
-                + " speed=" + speed + "x lease=" + leaseMs + "ms");
+                + " style=" + (safeWalk ? "safe_300ms" : (fastStatic ? "fast_static" : "slow_accel"))
+                + " safeWalk=" + safeWalk
+                + " speed=" + speed + "x lease=" + leaseMs + "ms build=safewalk-v1");
         return true;
     }
 
@@ -1261,9 +1277,22 @@ public final class UbxPlayer {
         }
     }
 
-    /** Optional head-tilt lock (105..155 deg, or -1 to disable) applied during .ubx action playback (e.g., Soccer turns). */
+    /** Switches Safe Walk (300 ms floor, zero overlap, steady neck) on an active ImprovedGaitWalker. */
+    public void setWalkSafeMode(boolean safe) {
+        WalkSession w = walker;
+        if (w instanceof ImprovedGaitWalker) {
+            ((ImprovedGaitWalker) w).setSafeMode(safe);
+        }
+    }
+
+    /** Optional head-tilt lock (108..142 deg, or -1 to disable) applied during .ubx action playback (e.g., Soccer turns). */
     public void setForcedHeadTiltDeg(int deg) {
-        this.forcedHeadTiltDeg = (deg >= 105 && deg <= 155) ? deg : -1;
+        int clean = (deg >= 108 && deg <= 142) ? deg : -1;
+        this.forcedHeadTiltDeg = clean;
+        WalkSession w = walker;
+        if (w instanceof ImprovedGaitWalker) {
+            ((ImprovedGaitWalker) w).setForcedHeadTiltDeg(clean);
+        }
     }
 
     /** Seamlessly switch Slow Accel Walk <-> Fast Static Walk at the next flat-footed boundary. */

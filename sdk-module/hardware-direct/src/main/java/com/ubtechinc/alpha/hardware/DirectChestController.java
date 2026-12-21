@@ -217,8 +217,6 @@ public final class DirectChestController {
         }
     }
 
-    private static volatile long sLastCmd5FallbackWarnMs = 0L;
-
     private boolean sendSingleServoNoClaim(byte id, int angle, short time) {
         if (id < 1 || id > 22) return false;
         if (MotionLock.refusesTx()) return false;
@@ -245,11 +243,6 @@ public final class DirectChestController {
             if (!ServoEnableMask.allCoreEnabled()) {
                 // 1-20 有舵機關了：cmd3/52 全幀會連關了那個一起寫，所以改為逐粒 cmd05，
                 // 只發已啟用的軸（與 time；幀之間有串口序列，動作略有先後）。
-                long now = System.currentTimeMillis();
-                if (now - sLastCmd5FallbackWarnMs >= 5_000L) {
-                    sLastCmd5FallbackWarnMs = now;
-                    android.util.Log.w("DirectChest", "ServoEnableMask disabled core servo(s) — falling back from atomic cmd3 to sequential cmd5 (causes staggered walk frames)");
-                }
                 boolean any = false, ok = true;
                 for (int i = 0; i < angles.length; i++) {
                     int id = i + 1;
