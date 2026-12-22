@@ -1488,6 +1488,10 @@ let albumThumbActive = 0;
 let albumViewerIdx = -1;
 let albumViewerUrl = null;    // 目前大圖嘅 Blob URL（換圖／關閉時 revoke）
 let albumViewerSeq = 0;
+let albumSelectMode = false;
+let albumSelectedNames = new Set();
+let albumDeleting = false;
+let albumPendingDelete = null; // { names: string[], fromViewer: boolean }
 
 function albumKey(it) { return it.name + "|" + it.mtime; }
 
@@ -1521,7 +1525,72 @@ function albumRenderCount() {
   if (el) el.textContent = t("album_count", { n: albumTotal });
   const more = document.getElementById("albumMoreBtn");
   if (more) more.style.display = albumItems.length < albumTotal ? "" : "none";
-  if (!albumLoading) albumSetHint(albumTotal === 0 ? t("album_empty") : "");
+  if (albumItems.length === 0 && albumSelectMode) {
+    albumSelectMode = false;
+    albumSelectedNames.clear();
+  }
+  albumRenderSelectionUI();
+  if (!albumLoading && !albumDeleting) albumSetHint(albumTotal === 0 ? t("album_empty") : "");
+}
+
+function albumRenderSelectionUI() {
+  const grid = document.getElementById("albumGrid");
+  const selectBtn = document.getElementById("albumSelectBtn");
+  const selectBar = document.getElementById("albumSelectBar");
+  const countEl = document.getElementById("albumSelectCount");
+  const selectAllBtn = document.getElementById("albumSelectAllBtn");
+  const delSelectedBtn = document.getElementById("albumDeleteSelectedBtn");
+  if (grid) grid.classList.toggle("is-selecting", albumSelectMode);
+  if (selectBtn) {
+    selectBtn.disabled = albumDeleting || albumItems.length === 0;
+    selectBtn.textContent = albumSelectMode ? t("album_done") : t("album_select");
+  }
+  if (selectBar) selectBar.style.display = albumSelectMode ? "flex" : "none";
+  const selectedCount = albumSelectedNames.size;
+  if (countEl) countEl.textContent = t("album_selected_count", { n: selectedCount });
+  if (selectAllBtn) {
+    const allSelected = albumItems.length > 0 && selectedCount >= albumItems.length;
+    selectAllBtn.textContent = allSelected ? t("album_deselect_all") : t("album_select_all");
+    selectAllBtn.disabled = albumDeleting || albumItems.length === 0;
+  }
+  if (delSelectedBtn) {
+    delSelectedBtn.disabled = albumDeleting || selectedCount === 0;
+  }
+  if (grid) {
+    const tiles = grid.querySelectorAll(".album-tile");
+    for (let i = 0; i < tiles.length; i++) {
+      const name = tiles[i].getAttribute("data-name") || "";
+      const selected = albumSelectMode && albumSelectedNames.has(name);
+      tiles[i].classList.toggle("is-selected", selected);
+      const check = tiles[i].querySelector(".album-tile-check");
+      if (check) check.textContent = selected ? "✓" : "";
+    }
+  }
+}
+
+function albumToggleSelectMode() {
+  if (albumDeleting) return;
+  if (!albumSelectMode && albumItems.length === 0) return;
+  albumSelectMode = !albumSelectMode;
+  if (!albumSelectMode) albumSelectedNames.clear();
+  albumRenderSelectionUI();
+}
+
+function albumToggleSelectItem(name) {
+  if (albumDeleting || !name) return;
+  if (albumSelectedNames.has(name)) albumSelectedNames.delete(name);
+  else albumSelectedNames.add(name);
+  albumRenderSelectionUI();
+}
+
+function albumToggleSelectAll() {
+  if (albumDeleting || albumItems.length === 0) return;
+  if (albumSelectedNames.size >= albumItems.length) {
+    albumSelectedNames.clear();
+  } else {
+    albumItems.forEach(function (it) { albumSelectedNames.add(it.name); });
+  }
+  albumRenderSelectionUI();
 }
 
 function albumB64ToBlobUrl(b64) {
@@ -1532,41 +1601,78 @@ function albumB64ToBlobUrl(b64) {
 }
 
 function albumMakeTile(it) {
-  const tile = document.createElement("button");
-  tile.type = "button";
-  tile.title = it.name;
+  const tile = document.createElement("div");
+  tile.className = albumIsVideo(it) ? "album-tile album-tile-video" : "album-tile loading";
   tile.setAttribute("data-key", albumKey(it));
-  tile.onclick = function () {
+  tile.setAttribute("data-name", it.name);
+
+  const openBtn = document.createElement("button");
+  openBtn.type = "button";
+  openBtn.className = "album-tile-open";
+  openBtn.title = it.name;
+  openBtn.onclick = function () {
+    if (albumDeleting) return;
+    if (albumSelectMode) {
+      albumToggleSelectItem(it.name);
+      return;
+    }
     const idx = albumItems.findIndex(function (x) { return x.name === it.name; });
     if (idx >= 0) albumViewerOpen(idx);
   };
+
   if (albumIsVideo(it)) {
     // 唔為每條片拉 metadata（24 條片會壓機器人）；用播放圖示做封面。
-    tile.className = "album-tile album-tile-video";
     const play = document.createElement("span");
     play.className = "album-play-badge";
     play.textContent = "▶";
     const name = document.createElement("span");
     name.className = "album-video-name";
     name.textContent = it.name;
-    tile.appendChild(play);
-    tile.appendChild(name);
-    return tile;
+    openBtn.appendChild(play);
+    openBtn.appendChild(name);
+  } else {
+    const cached = albumThumbCache[albumKey(it)];
+    if (cached) albumFillTile(tile, cached, openBtn);
+    else albumQueueThumb(it, albumGen);
   }
-  tile.className = "album-tile loading";
-  const cached = albumThumbCache[albumKey(it)];
-  if (cached) albumFillTile(tile, cached);
-  else albumQueueThumb(it, albumGen);
+
+  const check = document.createElement("span");
+  check.className = "album-tile-check";
+  check.setAttribute("aria-hidden", "true");
+  if (albumSelectMode && albumSelectedNames.has(it.name)) {
+    tile.classList.add("is-selected");
+    check.textContent = "✓";
+  }
+
+  const delBtn = document.createElement("button");
+  delBtn.type = "button";
+  delBtn.className = "album-tile-del";
+  const delLabel = t("album_delete_item_aria", { name: it.name });
+  delBtn.title = delLabel;
+  delBtn.setAttribute("aria-label", delLabel);
+  delBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true">'
+    + '<path d="M4 7h16M9 7V5.2A1.2 1.2 0 0 1 10.2 4h3.6A1.2 1.2 0 0 1 15 5.2V7m-8 0 1 12.2A1.8 1.8 0 0 0 9.8 21h4.4a1.8 1.8 0 0 0 1.8-1.8L17 7M10 11v6M14 11v6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  delBtn.onclick = function (e) {
+    e.stopPropagation();
+    if (albumDeleting) return;
+    albumRequestDelete([it.name], false);
+  };
+
+  tile.appendChild(openBtn);
+  tile.appendChild(check);
+  tile.appendChild(delBtn);
   return tile;
 }
 
-function albumFillTile(tile, src) {
+function albumFillTile(tile, src, existingOpenBtn) {
   tile.classList.remove("loading");
-  tile.textContent = "";
+  const openBtn = existingOpenBtn || tile.querySelector(".album-tile-open");
+  if (!openBtn) return;
+  openBtn.textContent = "";
   const img = document.createElement("img");
   img.src = src;
   img.alt = "";
-  tile.appendChild(img);
+  openBtn.appendChild(img);
 }
 
 function albumQueueThumb(it, gen) {
@@ -1625,6 +1731,7 @@ async function albumLoadPage(reset) {
     const grid = document.getElementById("albumGrid");
     if (reset) {
       albumItems = [];
+      albumSelectedNames.clear();
       if (grid) grid.textContent = "";
     }
     albumTotal = res.total;
@@ -1652,12 +1759,19 @@ function albumLoadMore() { return albumLoadPage(false); }
 
 // 入相機 tab 時順手更新（相片可能由語音／其他頁影咗）；10 秒內唔重複攞。
 function albumEnsureFresh() {
-  if (albumLoading) return;
+  if (albumLoading || albumDeleting) return;
   if (Date.now() - albumLoadedAt > ALBUM_STALE_MS) albumRefresh();
 }
+window.onCameraTabVisibilityChanged = function (visible) {
+  if (visible) albumEnsureFresh();
+};
 document.addEventListener("click", function (e) {
   const btn = e.target && e.target.closest ? e.target.closest('.tab-btn[data-tab="tab-camera"]') : null;
   if (btn) albumEnsureFresh();
+});
+document.addEventListener("DOMContentLoaded", function () {
+  const camTab = document.getElementById("tab-camera");
+  if (camTab && camTab.classList.contains("active")) albumEnsureFresh();
 });
 
 // ---- 大圖／影片檢視 ----
@@ -1848,33 +1962,123 @@ function albumViewerClose() {
   if (video) video.style.display = "none";
 }
 
-async function albumViewerDelete() {
-  if (albumViewerIdx < 0) return;
-  const it = albumItems[albumViewerIdx];
-  if (!window.confirm(t("album_confirm_delete", { name: it.name }))) return;
-  try {
-    const res = await Alpha2Api.cameraPhotoDelete({ name: it.name });
-    if (!res.ok) throw new Error(res.error || "unknown");
-  } catch (e) {
-    showError(t("album_ctx"), e);
-    albumSetHint(t("album_delete_fail", { msg: e.message }));
+function albumRequestDelete(names, fromViewer) {
+  if (albumDeleting || !names || !names.length) return;
+  albumPendingDelete = { names: names.slice(), fromViewer: !!fromViewer };
+  const modal = document.getElementById("albumDeleteConfirmModal");
+  const msg = document.getElementById("albumDeleteModalMsg");
+  const confirmBtn = document.getElementById("albumDeleteConfirmBtn");
+  const confirmText = names.length === 1
+    ? t("album_confirm_delete", { name: names[0] })
+    : t("album_confirm_delete_multi", { n: names.length });
+  if (!modal || !msg) {
+    if (window.confirm(confirmText)) albumConfirmDelete();
+    else albumPendingDelete = null;
     return;
   }
-  delete albumThumbCache[albumKey(it)];
+  msg.textContent = confirmText;
+  if (confirmBtn) confirmBtn.disabled = false;
+  modal.classList.add("is-open");
+}
+
+function albumCloseDeleteConfirm() {
+  if (albumDeleting) return;
+  albumPendingDelete = null;
+  const modal = document.getElementById("albumDeleteConfirmModal");
+  if (modal) modal.classList.remove("is-open");
+}
+
+async function albumConfirmDelete() {
+  if (albumDeleting || !albumPendingDelete) return;
+  const pending = albumPendingDelete;
+  albumPendingDelete = null;
+  const modal = document.getElementById("albumDeleteConfirmModal");
+  if (modal) modal.classList.remove("is-open");
+  await albumExecuteDelete(pending.names, pending.fromViewer);
+}
+
+async function albumExecuteDelete(names, fromViewer) {
+  if (albumDeleting || !names || !names.length) return;
+  albumDeleting = true;
+  const viewerDelBtn = document.getElementById("albumViewerDeleteBtn");
+  if (viewerDelBtn) viewerDelBtn.disabled = true;
+  albumRenderSelectionUI();
+
+  const prevViewerIdx = albumViewerIdx;
   const grid = document.getElementById("albumGrid");
-  if (grid) {
-    const tiles = grid.querySelectorAll(".album-tile");
-    for (let i = 0; i < tiles.length; i++) {
-      if (tiles[i].getAttribute("data-key") === albumKey(it)) { tiles[i].remove(); break; }
+  const deletedNames = [];
+  const failed = [];
+
+  for (let i = 0; i < names.length; i++) {
+    const name = names[i];
+    if (names.length > 1) {
+      albumSetHint(t("album_deleting_progress", { i: i + 1, n: names.length }));
+    }
+    const tileEl = grid ? Array.prototype.find.call(grid.querySelectorAll(".album-tile"), function (el) {
+      return el.getAttribute("data-name") === name;
+    }) : null;
+    if (tileEl) tileEl.classList.add("is-deleting");
+    try {
+      const res = await Alpha2Api.cameraPhotoDelete({ name: name });
+      if (!res || !res.ok) throw new Error((res && res.error) || "unknown");
+      deletedNames.push(name);
+      const idx = albumItems.findIndex(function (x) { return x.name === name; });
+      if (idx >= 0) {
+        delete albumThumbCache[albumKey(albumItems[idx])];
+        albumItems.splice(idx, 1);
+      }
+      albumSelectedNames.delete(name);
+      albumTotal = Math.max(0, albumTotal - 1);
+      if (tileEl) tileEl.remove();
+    } catch (e) {
+      if (tileEl) tileEl.classList.remove("is-deleting");
+      failed.push({ name: name, msg: e.message || String(e) });
+      showError(t("album_ctx"), e);
     }
   }
-  const idx = albumViewerIdx;
-  albumItems.splice(idx, 1);
-  albumTotal = Math.max(0, albumTotal - 1);
+
+  albumDeleting = false;
+  if (viewerDelBtn) viewerDelBtn.disabled = false;
+  if (deletedNames.length > 0 && albumSelectMode && albumSelectedNames.size === 0) {
+    albumSelectMode = false;
+  }
   albumRenderCount();
-  albumSetHint(t("album_deleted", { name: it.name }));
-  if (!albumItems.length) { albumViewerClose(); return; }
-  albumViewerOpen(Math.min(idx, albumItems.length - 1));   // 刪完跳去下一張（最後一張就上一張）
+
+  if (failed.length === 0) {
+    albumSetHint(deletedNames.length === 1
+      ? t("album_deleted", { name: deletedNames[0] })
+      : t("album_deleted_multi", { n: deletedNames.length }));
+  } else if (deletedNames.length === 0) {
+    albumSetHint(t("album_delete_fail", { msg: failed[0].msg }));
+  } else {
+    albumSetHint(t("album_deleted_partial", { ok: deletedNames.length, fail: failed.length, msg: failed[0].msg }));
+  }
+
+  if (fromViewer && deletedNames.length > 0) {
+    if (!albumItems.length) {
+      albumViewerClose();
+    } else {
+      albumViewerOpen(Math.min(Math.max(0, prevViewerIdx), albumItems.length - 1));
+    }
+  } else if (!fromViewer && albumViewerIdx >= 0 && deletedNames.length > 0) {
+    if (!albumItems.length) albumViewerClose();
+    else if (albumViewerIdx >= albumItems.length) albumViewerIdx = albumItems.length - 1;
+  }
+
+  // 如果目前頁被刪空但機端仲有下一頁檔案，自動補載
+  if (albumItems.length === 0 && albumTotal > 0 && !albumLoading) {
+    albumRefresh();
+  }
+}
+
+function albumViewerDelete() {
+  if (albumViewerIdx < 0 || albumViewerIdx >= albumItems.length) return;
+  albumRequestDelete([albumItems[albumViewerIdx].name], true);
+}
+
+function albumDeleteSelected() {
+  if (albumDeleting || albumSelectedNames.size === 0) return;
+  albumRequestDelete(Array.from(albumSelectedNames), false);
 }
 
 function albumViewerZoomInit() {
@@ -1985,6 +2189,14 @@ if (document.readyState === "loading") {
 }
 
 document.addEventListener("keydown", function (e) {
+  const confirmModal = document.getElementById("albumDeleteConfirmModal");
+  if (confirmModal && confirmModal.classList.contains("is-open")) {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      albumCloseDeleteConfirm();
+    }
+    return;
+  }
   const box = document.getElementById("albumViewer");
   if (!box || box.style.display === "none") return;
   const video = document.getElementById("albumViewerVideo");

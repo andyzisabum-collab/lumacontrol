@@ -327,6 +327,13 @@ public class MainActivity extends Activity implements XiaozhiBridge.HostState, G
         // static 可能仍然是上一次的 true）。
         bootServoReady = false;
         com.ubtechinc.alpha.hardware.DirectChestController.setShuttingDown(false);
+        // Choreograph runs FIRST at app launch: restore persisted servo enable & cut-power masks
+        // before LEDs, receivers, robot init, HTTP server, or boot standup touch any hardware.
+        int restoredChoreoDisabled = UbxApi.restorePersistedServoMasks(this);
+        if (restoredChoreoDisabled != 0) {
+            Log.i(TAG, "Launch-first Choreograph restored disabled servos: ["
+                    + com.ubtechinc.alpha.hardware.ServoEnableMask.toCsv(restoredChoreoDisabled) + "]");
+        }
         PowerControl.resetShutdownState();
         installCrashRestartHandler();
         Log.i(TAG, "MIC fw: " + SysProps.hardwareVersion() + " (ro.hardware.version)");
@@ -379,6 +386,14 @@ public class MainActivity extends Activity implements XiaozhiBridge.HostState, G
                     if (com.ubtechinc.alpha.hardware.DirectChestController.isShuttingDown()) {
                         Log.i(TAG, "official boot standup skipped: shutting down");
                         return;
+                    }
+                    // Immediately cut torque on any Choreograph-disabled servos from the previous run
+                    // BEFORE official boot standup sends any pose or handshake commands.
+                    int choreoDisabledAtBoot = com.ubtechinc.alpha.hardware.ServoEnableMask.getRuntimeDisabledMask();
+                    if (choreoDisabledAtBoot != 0) {
+                        dm.chest().reCutRuntimeDisabledOnExternalEvent();
+                        Log.i(TAG, "boot Choreograph torque re-cut sent for servos: ["
+                                + com.ubtechinc.alpha.hardware.ServoEnableMask.toCsv(choreoDisabledAtBoot) + "]");
                     }
                     boolean stood = actionDirect.officialBootStandup();
                     Log.i(TAG, "official boot standup sent=" + stood);

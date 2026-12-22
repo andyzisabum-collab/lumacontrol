@@ -17,6 +17,9 @@ function switchTab(tabId) {
   if (typeof window.onChoreographTabVisibilityChanged === "function") {
     try { window.onChoreographTabVisibilityChanged(tabId === "tab-choreograph"); } catch (ign) {}
   }
+  if (typeof window.onCameraTabVisibilityChanged === "function") {
+    try { window.onCameraTabVisibilityChanged(tabId === "tab-camera"); } catch (ign) {}
+  }
 }
 
 // ---------------- Device info: battery / Bluetooth ----------------

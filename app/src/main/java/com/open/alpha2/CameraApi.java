@@ -633,6 +633,12 @@ public final class CameraApi {
             return HttpServer.ApiResponse.ok("{\"ok\":false,\"error\":\"delete failed\"}");
         }
         // 通知媒體庫移除，系統相簿先唔會留低死縮圖
+        try {
+            appContext.getContentResolver().delete(
+                    android.provider.MediaStore.Files.getContentUri("external"),
+                    android.provider.MediaStore.MediaColumns.DATA + "=?",
+                    new String[]{ f.getAbsolutePath() });
+        } catch (Exception ignored) {}
         try { appContext.sendBroadcast(new Intent(Intent.ACTION_MEDIA_SCANNER_SCAN_FILE, android.net.Uri.fromFile(f))); } catch (Exception ignored) {}
         return HttpServer.ApiResponse.ok("{\"ok\":true,\"deleted\":\"" + MainActivity.jsonSafe(name) + "\"}");
     }

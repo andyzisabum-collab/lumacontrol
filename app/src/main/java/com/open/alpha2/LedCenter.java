@@ -1059,13 +1059,25 @@ public final class LedCenter {
         setSoccerRunHeadLed(active);
     }
 
+    /** True while Chess yellow breathing head LEDs are active. */
+    public boolean isChessHeadActive() {
+        return chessHeadActive;
+    }
+
     /** Controls Soccer checkerboard head LEDs when the Soccer card is clicked open/closed. */
     public void setSoccerCardHeadLed(boolean active) {
         boolean nowActive;
+        Thread chessToInterrupt = null;
         synchronized (headStatusLock) {
             soccerCardHeadActive = active;
+            if (active && chessHeadActive) {
+                chessHeadActive = false;
+                chessToInterrupt = chessAnimThread;
+                chessAnimThread = null;
+            }
             nowActive = soccerCardHeadActive || soccerRunHeadActive;
         }
+        if (chessToInterrupt != null) chessToInterrupt.interrupt();
         if (active && nowActive) {
             postHeadStatus(() -> {
                 if (!isSoccerHeadActive()) return;
@@ -1079,10 +1091,17 @@ public final class LedCenter {
     /** Controls Soccer checkerboard head LEDs while an autonomous Soccer match is running. */
     public void setSoccerRunHeadLed(boolean active) {
         boolean nowActive;
+        Thread chessToInterrupt = null;
         synchronized (headStatusLock) {
             soccerRunHeadActive = active;
+            if (active && chessHeadActive) {
+                chessHeadActive = false;
+                chessToInterrupt = chessAnimThread;
+                chessAnimThread = null;
+            }
             nowActive = soccerCardHeadActive || soccerRunHeadActive;
         }
+        if (chessToInterrupt != null) chessToInterrupt.interrupt();
         if (active && nowActive) {
             postHeadStatus(() -> {
                 if (!isSoccerHeadActive()) return;
@@ -1126,23 +1145,38 @@ public final class LedCenter {
      */
     public void setChessHeadLed(boolean active) {
         Thread toInterrupt = null;
+        boolean needPushImmediate = false;
         synchronized (headStatusLock) {
-            if (chessHeadActive == active) return;
-            chessHeadActive = active;
             if (active) {
-                if (chessAnimThread == null || !chessAnimThread.isAlive()) {
+                // If no Soccer match is actively running, cleanly release any lingering Soccer card
+                // flag so a stale/missed card-close call can never suppress Chess yellow breathing LEDs.
+                if (!soccerRunHeadActive && soccerCardHeadActive) {
+                    soccerCardHeadActive = false;
+                }
+                boolean alreadyAlive = chessHeadActive && chessAnimThread != null && chessAnimThread.isAlive();
+                chessHeadActive = true;
+                if (!alreadyAlive) {
                     Thread t = new Thread(this::runChessYellowBreatheLoop, "Alpha2-ChessHeadLed");
                     t.setDaemon(true);
                     chessAnimThread = t;
                     t.start();
+                    needPushImmediate = !soccerRunHeadActive;
                 }
             } else {
+                if (!chessHeadActive && chessAnimThread == null) return;
+                chessHeadActive = false;
                 toInterrupt = chessAnimThread;
                 chessAnimThread = null;
             }
         }
         if (toInterrupt != null) toInterrupt.interrupt();
-        if (!active) {
+        if (needPushImmediate) {
+            postHeadStatus(() -> {
+                if (chessHeadActive && !isSoccerHeadActive()) {
+                    pushHeadFrame(HeadLedPatterns.yellowBreatheFrame(6), CHESS_LED_EFFECT_MS);
+                }
+            });
+        } else if (!active) {
             postHeadStatus(() -> restoreAfterPriorityRelease());
         }
     }
@@ -1276,8 +1310,12 @@ public final class LedCenter {
             if (!isSoccerHeadActive()
                     && !com.ubtechinc.alpha.hardware.MotionLock.isFull()
                     && !PowerControl.isInSavePower()) {
-                HeadLedPatterns.HeadFrame frame = HeadLedPatterns.yellowBreatheFrame(step++);
-                pushHeadFrame(frame, CHESS_LED_EFFECT_MS);
+                final HeadLedPatterns.HeadFrame frame = HeadLedPatterns.yellowBreatheFrame(step++);
+                postHeadStatus(() -> {
+                    if (chessHeadActive && !isSoccerHeadActive()) {
+                        pushHeadFrame(frame, CHESS_LED_EFFECT_MS);
+                    }
+                });
             }
             try {
                 Thread.sleep(CHESS_LED_STEP_MS);

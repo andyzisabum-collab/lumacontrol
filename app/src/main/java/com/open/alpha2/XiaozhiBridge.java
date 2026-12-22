@@ -569,14 +569,23 @@ public final class XiaozhiBridge {
                         + "\"sdkInt\":" + Build.VERSION.SDK_INT + ","
                         + "\"audioSupported\":" + XiaozhiClient.isAudioSupported() + "}");
 
-            case "status":
+            case "status": {
+                boolean takePhotoEnabled = xiaozhiConfig.isMcpEnabled()
+                        && xiaozhiConfig.isMcpToolEnabled("self.camera.take_photo",
+                                xiaozhiConfig.getMcpDisabledToolNames());
                 return HttpServer.ApiResponse.ok("{\"ok\":true,"
                         + "\"connected\":" + xiaozhiClient.isOpen() + ","
                         + "\"autoMode\":" + xiaozhiAutoMode.get() + ","
                         + "\"micActive\":" + xiaozhiAudioController.isCapturing() + ","
                         + "\"micHeld\":" + xiaozhiMicHeld + ","
+                        + "\"visionReady\":" + xiaozhiClient.isVisionConfigured() + ","
+                        + "\"visionHost\":\"" + MainActivity.jsonSafe(xiaozhiClient.getVisionHost()) + "\","
+                        + "\"takePhotoEnabled\":" + takePhotoEnabled + ","
+                        + "\"lastVisionError\":\"" + MainActivity.jsonSafe(lastAiVisionError) + "\","
+                        + "\"lastVisionAtMs\":" + lastAiVisionAtMs + ","
                         + "\"sessionId\":" + (xiaozhiClient.getSessionId() != null
                                 ? "\"" + MainActivity.jsonSafe(xiaozhiClient.getSessionId()) + "\"" : "null") + "}");
+            }
 
             case "activation_status": {
                 XiaozhiActivationStatus s = xiaozhiActivationStatus.get();
@@ -623,8 +632,12 @@ public final class XiaozhiBridge {
                     org.json.JSONArray toolsWithState = new org.json.JSONArray();
                     for (int i = 0; i < fullList.length(); i++) {
                         org.json.JSONObject tool = fullList.getJSONObject(i);
+                        String toolName = tool.optString("name");
+                        if ("self.camera.image_to_text".equals(toolName)) {
+                            continue;
+                        }
                         org.json.JSONObject withState = new org.json.JSONObject(tool.toString());
-                        withState.put("enabled", !disabledNames.contains(tool.optString("name")));
+                        withState.put("enabled", !disabledNames.contains(toolName));
                         toolsWithState.put(withState);
                     }
                     org.json.JSONObject result = new org.json.JSONObject();
@@ -1486,9 +1499,21 @@ public final class XiaozhiBridge {
             }
             try {
                 long baselineSeq = cameraController.getFrameSeq();
-                // Prefer Camera1 takePicture() for full ISP AE/AF, with a generous timeout for slow HALs.
+                // Snapshot a fresh preview frame BEFORE takePicture() stops the Camera1 preview,
+                // so a stalled/failing shutter HAL never leaves us with zero fallback frames.
+                byte[] preShutterFrame = waitForFreshPreviewFrame(
+                        baselineSeq > 0 ? baselineSeq - 1 : 0, 1500);
+                if (cameraController.isRecorderHandoffActive()) {
+                    if (preShutterFrame != null) {
+                        Log.i("XiaozhiVision", "recorder active — using fresh readback frame ("
+                                + preShutterFrame.length + "B)");
+                        return preShutterFrame;
+                    }
+                    throw new org.json.JSONException("camera recording in progress and no fresh frame available");
+                }
+                // Prefer Camera1 takePicture() for full ISP AE/AF, capped to stay within Xiaozhi MCP timeouts.
                 CameraController.PhotoResult r =
-                        cameraController.takePhoto(XIAOZHI_PHOTO_WIDTH, XIAOZHI_PHOTO_HEIGHT, 12000);
+                        cameraController.takePhoto(XIAOZHI_PHOTO_WIDTH, XIAOZHI_PHOTO_HEIGHT, 7000);
                 if (r != null && r.error == null && isValidJpeg(r.jpeg)) {
                     Log.i("XiaozhiVision", "photo captured via takePicture (" + r.jpeg.length
                             + "B, exif=" + XiaozhiVisionHelper.parseExifOrientation(r.jpeg) + ")");
@@ -1499,30 +1524,18 @@ public final class XiaozhiBridge {
                 Log.w("XiaozhiVision", "takePicture failed (" + primaryErr
                         + "), falling back to fresh live preview frame");
 
-                // Fallback: require a genuinely fresh frame (newer seq or <= 1.5s old) so Xiaozhi
-                // never describes a stale scene from an earlier session.
-                long waitDeadline = System.currentTimeMillis() + 1800;
-                byte[] fallback = null;
-                while (System.currentTimeMillis() < waitDeadline) {
-                    CameraController.Frame f = cameraController.getLastFrame();
-                    if (f != null && isValidJpeg(f.jpeg)
-                            && XiaozhiVisionHelper.isFrameFresh(
-                                    f.seq, baselineSeq, f.timestampMs,
-                                    System.currentTimeMillis(), FALLBACK_FRAME_MAX_AGE_MS)) {
-                        fallback = f.jpeg;
-                        break;
-                    }
-                    try {
-                        Thread.sleep(100);
-                    } catch (InterruptedException ie) {
-                        Thread.currentThread().interrupt();
-                        break;
-                    }
-                }
+                // Fallback: prefer a newer post-recovery frame; otherwise use the fresh frame captured
+                // right before shutter during this exact tool call.
+                byte[] fallback = waitForFreshPreviewFrame(baselineSeq, 1200);
                 if (fallback != null) {
-                    Log.i("XiaozhiVision", "photo captured via fresh preview fallback ("
+                    Log.i("XiaozhiVision", "photo captured via post-shutter fresh preview fallback ("
                             + fallback.length + "B)");
                     return fallback;
+                }
+                if (preShutterFrame != null) {
+                    Log.i("XiaozhiVision", "photo captured via pre-shutter fresh preview fallback ("
+                            + preShutterFrame.length + "B)");
+                    return preShutterFrame;
                 }
                 throw new org.json.JSONException("camera takePicture failed: " + primaryErr
                         + " (and no fresh preview frame available)");
@@ -1536,6 +1549,28 @@ public final class XiaozhiBridge {
                 cameraController.setRequestedResolution(prevReqW, prevReqH);
             }
             suppressFillerForPhoto = false;
+        }
+    }
+
+    private byte[] waitForFreshPreviewFrame(long baselineSeq, long maxWaitMs) {
+        long waitDeadline = System.currentTimeMillis() + Math.max(0L, maxWaitMs);
+        while (true) {
+            CameraController.Frame f = cameraController.getLastFrame();
+            if (f != null && isValidJpeg(f.jpeg)
+                    && XiaozhiVisionHelper.isFrameFresh(
+                            f.seq, baselineSeq, f.timestampMs,
+                            System.currentTimeMillis(), FALLBACK_FRAME_MAX_AGE_MS)) {
+                return f.jpeg;
+            }
+            if (System.currentTimeMillis() >= waitDeadline) {
+                return null;
+            }
+            try {
+                Thread.sleep(80);
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+                return null;
+            }
         }
     }
 
@@ -1585,6 +1620,7 @@ public final class XiaozhiBridge {
         String visionText;
         String visionUrl = xiaozhiClient != null ? xiaozhiClient.getVisionUrl() : null;
         boolean hasVisionUrl = visionUrl != null && !visionUrl.trim().isEmpty();
+        String uploadErr = "";
         // Serialize camera access so server retries do not collide on Camera1 hardware.
         synchronized (photoLock) {
             // Only dedupe rapid duplicate MCP retries (<= 1.5s) from mcp_take_photo itself
@@ -1610,12 +1646,14 @@ public final class XiaozhiBridge {
                 visionText = rewriteVisionMessage(visionText);
                 lastVisionResponse = visionText;
                 lastVisionSource = "mcp_take_photo";
+            } else {
+                uploadErr = lastAiVisionError;
             }
         }
         if (visionText != null) {
             return textResult(visionText, false);
         }
-        String err = lastAiVisionError;
+        String err = uploadErr;
         if (hasVisionUrl) {
             // On Xiaozhi servers that configure capabilities.vision.url, inline image blocks are
             // ignored. Return an explicit error instead of letting the LLM hallucinate from a caption.
@@ -1642,11 +1680,13 @@ public final class XiaozhiBridge {
             return null;
         }
         String visionText = lastVisionResponse;
-        if (visionText != null) {
-            Log.i("XiaozhiVision", "image_to_text: 重用上次 vision 回包 (uuid 鎖死, arg=" + uuid + ")");
+        if (visionText != null
+                && !XiaozhiVisionHelper.isImageToTextDirective(visionText)
+                && !XiaozhiVisionHelper.extractVisionText(visionText).isEmpty()) {
+            Log.i("XiaozhiVision", "image_to_text: reusing last vision description (arg=" + uuid + ")");
             return textResult(visionText, false);
         }
-        Log.i("XiaozhiVision", "image_to_text: 無 vision 回包，inline 回傳 ("
+        Log.i("XiaozhiVision", "image_to_text: no completed description, returning inline cached photo ("
                 + cached.length + "B, uuid arg ignored: " + uuid + ")");
         return imageResult("Most recent photo attached below.", cached);
     }
@@ -1944,8 +1984,13 @@ public final class XiaozhiBridge {
             totalAiPhotosAnalyzed.incrementAndGet();
             publishVisionEvent(true, src, text, "", thumbB64, lastAiVisionAtMs);
             String preview = text.length() > 140 ? text.substring(0, 140) + "..." : text;
-            Log.i("XiaozhiVision", "vision upload ok [" + src + "] (" + imgStats
-                    + " -> " + resp.length() + " chars) reply=\"" + preview + "\"");
+            if (XiaozhiVisionHelper.isImageToTextDirective(text)) {
+                Log.i("XiaozhiVision", "vision upload ok [" + src + "] (" + imgStats
+                        + ") — server returned two-step image_to_text handoff; forwarding JSON verbatim");
+            } else {
+                Log.i("XiaozhiVision", "vision upload ok [" + src + "] (" + imgStats
+                        + " -> " + resp.length() + " chars) reply=\"" + preview + "\"");
+            }
             return resp;
         } catch (Exception e) {
             String err = XiaozhiVisionHelper.formatVisionUploadError(e);
@@ -2021,7 +2066,6 @@ public final class XiaozhiBridge {
         ByteArrayOutputStream bodyOut = new ByteArrayOutputStream(jpeg.length + 512);
         String questionPart = "--" + boundary + "\r\n"
                 + "Content-Disposition: form-data; name=\"question\"\r\n"
-                + "Content-Type: text/plain; charset=utf-8\r\n"
                 + "\r\n"
                 + question + "\r\n";
         bodyOut.write(questionPart.getBytes(java.nio.charset.StandardCharsets.UTF_8));
@@ -2047,8 +2091,8 @@ public final class XiaozhiBridge {
                 }
                 conn.setInstanceFollowRedirects(false);
                 conn.setRequestMethod("POST");
-                conn.setConnectTimeout(15000);
-                conn.setReadTimeout(30000);
+                conn.setConnectTimeout(10000);
+                conn.setReadTimeout(20000);
                 conn.setDoOutput(true);
                 conn.setFixedLengthStreamingMode(bodyBytes.length);
                 conn.setRequestProperty("Accept", "application/json");
@@ -2071,8 +2115,10 @@ public final class XiaozhiBridge {
                 int status = conn.getResponseCode();
                 if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308) {
                     String loc = conn.getHeaderField("Location");
+                    String refusedTarget = "";
                     if (loc != null && !loc.isEmpty() && redirect < 2) {
                         java.net.URL nextUrl = new java.net.URL(currentUrl, loc);
+                        refusedTarget = " -> " + safeUrlHost(nextUrl.toString());
                         boolean sameHost = currentUrl.getHost().equalsIgnoreCase(nextUrl.getHost());
                         boolean downgrade = "https".equalsIgnoreCase(currentUrl.getProtocol())
                                 && !"https".equalsIgnoreCase(nextUrl.getProtocol());
@@ -2081,7 +2127,7 @@ public final class XiaozhiBridge {
                             continue;
                         }
                     }
-                    throw new java.io.IOException("vision redirect refused (" + status + ")");
+                    throw new java.io.IOException("vision redirect refused (" + status + refusedTarget + ")");
                 }
                 java.io.InputStream in = (status >= 200 && status < 300)
                         ? conn.getInputStream() : conn.getErrorStream();
@@ -2252,7 +2298,7 @@ public final class XiaozhiBridge {
                             break;
 
                         case "self.camera.take_photo": {
-                            String question = arguments.optString("question", "");
+                            String question = XiaozhiVisionHelper.extractQuestionArgument(arguments);
                             try {
                                 return takePhotoEnvelope(question);
                             } catch (Exception e) {

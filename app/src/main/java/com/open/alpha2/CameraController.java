@@ -110,6 +110,11 @@ public class CameraController {
     //    幀抽一次：external texture → FBO → glReadPixels → Bitmap → JPEG → 餵回 listeners，
     //    令錄影期間 MJPEG／追蹤照有（活）幀。見 beginRecorderHandoff。 --
     private volatile boolean recorderHandoffActive = false;
+    private Camera.PreviewCallback activePreviewCallback;
+
+    public boolean isRecorderHandoffActive() {
+        return recorderHandoffActive;
+    }
     private boolean rbInitFailed = false;
     private int rbFbo = -1;
     private int rbTex = -1;
@@ -771,7 +776,7 @@ public class CameraController {
                 * ImageFormat.getBitsPerPixel(ImageFormat.NV21) / 8;
         previewBufferSize = bufSize;
         requeuePreviewBuffersLocked();
-        camera.setPreviewCallbackWithBuffer(new Camera.PreviewCallback() {
+        activePreviewCallback = new Camera.PreviewCallback() {
             @Override
             public void onPreviewFrame(byte[] data, Camera cam) {
                 try {
@@ -816,7 +821,8 @@ public class CameraController {
                     }
                 }
             }
-        });
+        };
+        camera.setPreviewCallbackWithBuffer(activePreviewCallback);
 
         // 即使從不顯示任何內容，仍需要一個預覽目標——沒有設定的話，startPreview()
         // 完全不會傳遞任何幀。為何這必須由真正的 GL 紋理支撐，而不是
@@ -838,6 +844,25 @@ public class CameraController {
         } catch (Throwable t) {
             Log.w(TAG, "requeuePreviewBuffersLocked failed: " + t.getMessage());
         }
+    }
+
+    /**
+     * Re-attaches the preview callback, re-queues buffers, and restarts Camera1 preview
+     * after takePicture() (Alpha 2 Camera1 HALs can drop the buffer callback after shutter).
+     */
+    private void restartPreviewAfterPictureLocked() {
+        Camera cam = camera;
+        if (cam == null || recorderHandoffActive) return;
+        if (activePreviewCallback != null) {
+            try {
+                cam.setPreviewCallbackWithBuffer(activePreviewCallback);
+            } catch (Throwable t) {
+                Log.w(TAG, "Failed to re-attach preview callback after takePicture()", t);
+            }
+        }
+        requeuePreviewBuffersLocked();
+        cam.startPreview();
+        previewStartedAtMs = System.currentTimeMillis();
     }
 
     private static byte[] nv21ToJpeg(byte[] nv21, int width, int height) {
@@ -922,6 +947,9 @@ public class CameraController {
     public PhotoResult takePhoto(final int wantWidth, final int wantHeight, long timeoutMs) {
         if (camera == null) {
             return PhotoResult.fail("camera not started - call start() first");
+        }
+        if (recorderHandoffActive) {
+            return PhotoResult.fail("camera recording in progress");
         }
         long overallDeadline = System.currentTimeMillis() + timeoutMs;
         // Reserve time for setPictureSize + AF + shutter so slow preview warm-up never starves takePicture().
@@ -1047,11 +1075,7 @@ public class CameraController {
                             @Override public void onPictureTaken(byte[] data, Camera cam) {
                                 resultJpeg.set(data);
                                 try {
-                                    if (camera != null) {
-                                        requeuePreviewBuffersLocked();
-                                        camera.startPreview();
-                                        previewStartedAtMs = System.currentTimeMillis();
-                                    }
+                                    restartPreviewAfterPictureLocked();
                                 } catch (Exception e) { Log.w(TAG, "Failed to restart preview after takePicture()", e); }
                                 finally {
                                     if (aeUnlocked.compareAndSet(false, true)) {
@@ -1063,6 +1087,11 @@ public class CameraController {
                         });
                     } catch (Exception e) {
                         resultError.set("camera.takePicture() failed: " + e.getMessage());
+                        try {
+                            restartPreviewAfterPictureLocked();
+                        } catch (Exception re) {
+                            Log.w(TAG, "Failed to recover preview after takePicture() error", re);
+                        }
                         if (aeUnlocked.compareAndSet(false, true)) {
                             try { unlockAeAwbAsync(); } catch (Throwable ignore) {}
                         }
@@ -1073,7 +1102,20 @@ public class CameraController {
             try {
                 long picRemain = overallDeadline - System.currentTimeMillis();
                 if (picRemain <= 0) return PhotoResult.fail("Timed out before shutter");
-                if (!latch.await(picRemain, TimeUnit.MILLISECONDS)) return PhotoResult.fail("Timed out waiting for takePicture() to complete");
+                if (!latch.await(picRemain, TimeUnit.MILLISECONDS)) {
+                    try {
+                        cameraHandler.post(new Runnable() {
+                            @Override public void run() {
+                                try {
+                                    restartPreviewAfterPictureLocked();
+                                } catch (Exception re) {
+                                    Log.w(TAG, "Failed to recover preview after takePicture() timeout", re);
+                                }
+                            }
+                        });
+                    } catch (Throwable ignore) {}
+                    return PhotoResult.fail("Timed out waiting for takePicture() to complete");
+                }
             } catch (InterruptedException e) { Thread.currentThread().interrupt(); return PhotoResult.fail("Interrupted while waiting for takePicture()"); }
             String err = resultError.get();
             if (err != null) return PhotoResult.fail(err);
@@ -1373,6 +1415,7 @@ public class CameraController {
             } catch (Exception ignored) {
             }
             camera = null;
+            activePreviewCallback = null;
             lastFrame = null;
             previewStartedAtMs = 0;
             synchronized (this) {

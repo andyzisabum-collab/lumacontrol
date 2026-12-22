@@ -42,7 +42,7 @@
     if (p === "EXAMINING_OBJECT") return en ? "Bending down to examine an object closely" : "正彎腰仔細檢視地面的物品";
     if (p === "SEARCHING_ROOM") return en ? "Looking around for familiar people & objects" : "正流暢環顧四周尋找熟人與物體";
     if (p === "TRACKING_FACE") {
-      const who = state && state.lastRecognizedPersonName ? state.lastRecognizedPersonName : "";
+      const who = activeRecognizedName(state);
       if (who) return en ? ("Keeping eye contact with " + who) : ("正專注注視並跟隨 " + who);
       return en ? "Keeping eye contact & following your face" : "正保持眼神接觸並流暢跟隨你的臉";
     }
@@ -70,7 +70,7 @@
     if (p === "SLACKENED") return en ? "Servos slackened — power cut" : "已切斷舵機電源，全部舵機放鬆中";
     if (state && state.servosSlackened) return en ? "Servos slackened — resting quietly" : "舵機已放鬆，正安靜休息中";
     if (state && state.faceLocked) {
-      const who = state.lastRecognizedPersonName || "";
+      const who = activeRecognizedName(state);
       if (who) return en ? ("Following " + who + "'s face") : ("正專注跟隨 " + who + " 的臉龐");
       return en ? "Locked on — following your face" : "已鎖定視線，正自然跟隨你的臉龐";
     }
@@ -99,9 +99,13 @@
     return en ? "Curious" : "充滿好奇";
   }
 
+  function activeRecognizedName(s) {
+    return (s && s.recognizedPersonActive && s.lastRecognizedPersonName) ? s.lastRecognizedPersonName : "";
+  }
+
   function sceneLabel(s) {
     const sc = (s.detectedScene || "clear").toLowerCase();
-    const who = s.lastRecognizedPersonName || "";
+    const who = activeRecognizedName(s);
     if (sc === "person") {
       if (who) return (isEn() ? "Sees " : "看見 ") + who;
       return isEn() ? "Sees someone" : "看見有人在前面";
@@ -408,15 +412,29 @@
           nm.textContent = p.name || "Unnamed";
           const nt = document.createElement("div");
           nt.className = "autonomy-person-note";
-          nt.textContent = p.note || (p.hasSignature
-            ? (isEn() ? "Face remembered" : "已記住樣貌")
-            : (isEn() ? "Saved" : "已儲存"));
+          const v3Count = typeof p.samplesV3Count === "number" ? p.samplesV3Count : 0;
+          const v3Label = p.hasV3Signature
+            ? (isEn()
+              ? (v3Count + (v3Count === 1 ? " face sample" : " face samples"))
+              : (v3Count + " 筆臉部樣本"))
+            : (isEn()
+              ? "Tap Update to upgrade face recognition"
+              : "請按「補拍」升級人臉辨識");
+          nt.textContent = p.note ? (p.note + " · " + v3Label) : v3Label;
           info.appendChild(nm);
           info.appendChild(nt);
           row.appendChild(info);
 
           const actions = document.createElement("div");
           actions.className = "autonomy-person-actions";
+          const sampleBtn = document.createElement("button");
+          sampleBtn.type = "button";
+          sampleBtn.className = "secondary autonomy-person-btn";
+          sampleBtn.textContent = p.hasV3Signature
+            ? (isEn() ? "+ Sample" : "+ 補拍")
+            : (isEn() ? "Update" : "升級");
+          sampleBtn.title = isEn() ? "Capture another face angle/lighting sample" : "再拍一張不同光線或角度的臉部樣本";
+          sampleBtn.onclick = function () { autonomyAddFaceSample(p.name, p.note || "", sampleBtn); };
           const greetBtn = document.createElement("button");
           greetBtn.type = "button";
           greetBtn.className = "secondary autonomy-person-btn";
@@ -428,6 +446,7 @@
           delBtn.textContent = "✕";
           delBtn.title = isEn() ? "Remove" : "刪除";
           delBtn.onclick = function () { autonomyDeletePerson(p.id); };
+          actions.appendChild(sampleBtn);
           actions.appendChild(greetBtn);
           actions.appendChild(delBtn);
           row.appendChild(actions);
@@ -510,8 +529,9 @@
     if (objBox) {
       objBox.innerHTML = "";
       const tags = [];
-      if (s.lastRecognizedPersonName) tags.push({ text: s.lastRecognizedPersonName, kind: "person" });
-      else if (s.detectedFaces > 0) tags.push({ text: isEn() ? "Person" : "人類", kind: "person" });
+      const activeWho = activeRecognizedName(s);
+      if (activeWho) tags.push({ text: activeWho, kind: "person" });
+      else if (s.detectedFaces > 0) tags.push({ text: isEn() ? "Unknown person" : "未辨識的人", kind: "person" });
       if (s.legsDetected) tags.push({ text: isEn() ? "Someone standing nearby" : "有人站在身旁", kind: "legs" });
       if (itemDetected) {
         let kLabel;
@@ -1299,6 +1319,14 @@
     });
   };
 
+  function setEnrollStatus(msg, isError) {
+    const statusEl = el("autonomyEnrollStatus");
+    if (!statusEl) return;
+    statusEl.textContent = msg || "";
+    statusEl.style.color = isError ? "#e05a4f" : "";
+    statusEl.style.display = msg ? "block" : "none";
+  }
+
   window.autonomyEnrollPerson = function () {
     const nameEl = el("autonomyEnrollName");
     const noteEl = el("autonomyEnrollNote");
@@ -1307,15 +1335,50 @@
     const note = noteEl ? noteEl.value.trim() : "";
     if (!name) {
       if (nameEl) nameEl.focus();
+      setEnrollStatus(isEn() ? "Please enter a name first." : "請先輸入名字。", true);
       return;
     }
     if (btn) btn.disabled = true;
+    setEnrollStatus(isEn() ? "Capturing face samples…" : "正在擷取臉部樣本…", false);
     Alpha2Api.autonomyPeopleEnroll({ name: name, note: note }).then(function (res) {
       if (res && res.ok) {
         if (nameEl) nameEl.value = "";
         if (noteEl) noteEl.value = "";
+        setEnrollStatus(isEn() ? ("Remembered " + name + "!") : ("已記住 " + name + "！"), false);
         renderAutonomyState(res);
+      } else {
+        const err = (res && res.error) ? res.error
+          : (isEn() ? "No face detected — look straight at the camera and try again." : "偵測不到人臉 — 請正對機械人鏡頭再試一次。");
+        setEnrollStatus(err, true);
       }
+    }).catch(function (e) {
+      const err = (e && e.message) ? e.message
+        : (isEn() ? "Could not save face sample." : "儲存臉部樣本失敗。");
+      setEnrollStatus(err, true);
+    }).finally(function () {
+      if (btn) btn.disabled = false;
+    });
+  };
+
+  window.autonomyAddFaceSample = function (name, note, btn) {
+    if (!name) return;
+    if (btn) btn.disabled = true;
+    setEnrollStatus(isEn()
+      ? ("Adding face sample for " + name + "… look straight at the camera.")
+      : ("正在為 " + name + " 補拍臉部樣本…請正對鏡頭。"), false);
+    Alpha2Api.autonomyPeopleEnroll({ name: name, note: note || "" }).then(function (res) {
+      if (res && res.ok) {
+        setEnrollStatus(isEn() ? ("Updated face samples for " + name + "!") : ("已更新 " + name + " 的臉部樣本！"), false);
+        renderAutonomyState(res);
+      } else {
+        const err = (res && res.error) ? res.error
+          : (isEn() ? "No face detected — look straight at the camera and try again." : "偵測不到人臉 — 請正對鏡頭再試一次。");
+        setEnrollStatus(err, true);
+      }
+    }).catch(function (e) {
+      const err = (e && e.message) ? e.message
+        : (isEn() ? "Could not capture face sample." : "無法擷取臉部樣本。");
+      setEnrollStatus(err, true);
     }).finally(function () {
       if (btn) btn.disabled = false;
     });

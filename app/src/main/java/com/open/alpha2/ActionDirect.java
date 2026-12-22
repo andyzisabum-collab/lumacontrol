@@ -639,6 +639,9 @@ public final class ActionDirect {
     public boolean officialBootStandup() {
         HardwareDirectManager dm = HardwareDirectManager.get(appContext);
         if (!dm.chest().isAvailable()) return false;
+        if (com.ubtechinc.alpha.hardware.ServoEnableMask.getRuntimeDisabledMask() != 0) {
+            dm.chest().reCutRuntimeDisabledOnExternalEvent();
+        }
         boolean sent = false;
         for (int attempt = 0; attempt < 3 && !sent; attempt++) {
             if (dm.chest().setAllServos(OFFICIAL_BOOT_STANDUP_POSE,
@@ -661,6 +664,9 @@ public final class ActionDirect {
             Thread.sleep(OFFICIAL_BOOT_STANDUP_TIME_MS + 200L);
         } catch (InterruptedException ie) {
             Thread.currentThread().interrupt();
+            if (com.ubtechinc.alpha.hardware.ServoEnableMask.getRuntimeDisabledMask() != 0) {
+                dm.chest().reCutRuntimeDisabledOnExternalEvent();
+            }
             return true; // 站姿已經發出，握手不發都不改變結果
         }
         dm.chest().sendStart();
@@ -672,12 +678,18 @@ public final class ActionDirect {
                 Thread.sleep(i == 0 ? 600L : 1200L);
             } catch (InterruptedException ie) {
                 Thread.currentThread().interrupt();
+                if (com.ubtechinc.alpha.hardware.ServoEnableMask.getRuntimeDisabledMask() != 0) {
+                    dm.chest().reCutRuntimeDisabledOnExternalEvent();
+                }
                 return true;
             }
             if (dm.chest().setAllServos(OFFICIAL_BOOT_STANDUP_POSE,
                     (short) OFFICIAL_BOOT_STANDUP_TIME_MS)) {
                 ubxPlayer.notePose(OFFICIAL_BOOT_STANDUP_POSE);
             }
+        }
+        if (com.ubtechinc.alpha.hardware.ServoEnableMask.getRuntimeDisabledMask() != 0) {
+            dm.chest().reCutRuntimeDisabledOnExternalEvent();
         }
         return true;
     }

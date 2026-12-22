@@ -1,11 +1,16 @@
 package com.open.alpha2;
 
+import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.net.SocketTimeoutException;
+import java.net.UnknownHostException;
+import java.security.cert.CertPathValidatorException;
 import java.security.cert.CertificateExpiredException;
 import java.security.cert.CertificateNotYetValidException;
 import java.util.Locale;
+import javax.net.ssl.SSLHandshakeException;
 
 /**
  * Pure-Java helpers for Xiaozhi camera vision: EXIF orientation parsing,
@@ -174,26 +179,55 @@ public final class XiaozhiVisionHelper {
         return "Bearer " + trimmed;
     }
 
-    /** Returns true if the vision server explicitly returned {"success":false,...}. */
+    /** Returns true if the vision server explicitly returned a failure envelope. */
     public static boolean isVisionExplicitFailure(String rawResp) {
         if (rawResp == null || rawResp.trim().isEmpty()) return false;
         try {
             JSONObject obj = new JSONObject(rawResp);
-            return obj.has("success") && !obj.optBoolean("success", true);
+            if (obj.has("success") && !obj.optBoolean("success", true)) {
+                return true;
+            }
+            if (!obj.optBoolean("success", false)) {
+                String errStr = nonEmptyString(obj, "error");
+                if (!errStr.isEmpty()) return true;
+                JSONObject errObj = obj.optJSONObject("error");
+                if (errObj != null) return true;
+                Object codeRaw = obj.opt("code");
+                if (codeRaw instanceof Number) {
+                    int code = ((Number) codeRaw).intValue();
+                    if (code != 0 && (code < 200 || code >= 300)) {
+                        return true;
+                    }
+                }
+            }
+            return false;
         } catch (JSONException ignored) {
             return false;
         }
     }
 
-    /** Extracts a human-readable error message from a {"success":false,...} JSON body. */
+    /** Extracts a human-readable error message from a failure JSON body. */
     public static String extractVisionError(String rawResp) {
         if (rawResp == null || rawResp.trim().isEmpty()) return "empty vision response";
         try {
             JSONObject obj = new JSONObject(rawResp);
             String err = nonEmptyString(obj, "error");
+            if (err.isEmpty()) {
+                JSONObject errObj = obj.optJSONObject("error");
+                if (errObj != null) {
+                    err = nonEmptyString(errObj, "message");
+                    if (err.isEmpty()) err = nonEmptyString(errObj, "msg");
+                    if (err.isEmpty()) err = errObj.toString();
+                }
+            }
             if (err.isEmpty()) err = nonEmptyString(obj, "message");
+            if (err.isEmpty()) err = nonEmptyString(obj, "msg");
             if (err.isEmpty()) err = nonEmptyString(obj, "detail");
             if (!err.isEmpty()) return err;
+            Object codeRaw = obj.opt("code");
+            if (codeRaw instanceof Number) {
+                return "vision error code " + ((Number) codeRaw).intValue();
+            }
         } catch (JSONException ignored) {
         }
         return "vision returned success=false";
@@ -201,8 +235,8 @@ public final class XiaozhiVisionHelper {
 
     /**
      * Extracts the actual visual description text from official Xiaozhi and self-hosted
-     * vision server JSON payloads (text, response, description, result, content, data.*, message).
-     * Returns "" when the payload explicitly reports failure.
+     * vision server JSON payloads (text, response, description, result, content, choices[0].message.content,
+     * data.*, message). Returns "" when the payload explicitly reports failure.
      */
     public static String extractVisionText(String rawResp) {
         if (rawResp == null) return "";
@@ -210,11 +244,25 @@ public final class XiaozhiVisionHelper {
         if (trimmed.isEmpty()) return "";
         try {
             JSONObject obj = new JSONObject(trimmed);
-            if (obj.has("success") && !obj.optBoolean("success", true)) {
+            if (isVisionExplicitFailure(trimmed)) {
                 return "";
             }
             String found = extractDescriptionFromObject(obj);
             if (!found.isEmpty()) return found;
+            // OpenAI-compatible choices[0].message.content (common on self-hosted gateways)
+            JSONArray choices = obj.optJSONArray("choices");
+            if (choices != null && choices.length() > 0) {
+                JSONObject first = choices.optJSONObject(0);
+                if (first != null) {
+                    JSONObject message = first.optJSONObject("message");
+                    if (message != null) {
+                        found = nonEmptyString(message, "content");
+                        if (!found.isEmpty()) return found;
+                    }
+                    found = nonEmptyString(first, "text");
+                    if (!found.isEmpty()) return found;
+                }
+            }
             // Nested "result" or "data" object (common on self-hosted gateways)
             JSONObject nestedResult = obj.optJSONObject("result");
             if (nestedResult != null) {
@@ -250,8 +298,18 @@ public final class XiaozhiVisionHelper {
     }
 
     /**
-     * Rewrites legacy vision envelopes that instruct the LLM to call image_to_text,
-     * while returning real description text cleanly for modern Xiaozhi LLM turns.
+     * Returns true when the server's vision response is a two-step handoff directive asking
+     * the LLM to call image_to_text rather than an actual image description.
+     */
+    public static boolean isImageToTextDirective(String text) {
+        if (text == null || text.trim().isEmpty()) return false;
+        return text.toLowerCase(Locale.US).contains("image_to_text");
+    }
+
+    /**
+     * Returns clean visual description text for single-step vision servers, while passing
+     * through failure envelopes and two-step server handoff payloads (such as responses
+     * instructing the LLM to call image_to_text or carrying uuid/filename) verbatim.
      */
     public static String normalizeVisionToolOutput(String rawResp) {
         if (rawResp == null) return "";
@@ -259,22 +317,16 @@ public final class XiaozhiVisionHelper {
         if (trimmed.isEmpty()) return "";
         try {
             JSONObject obj = new JSONObject(trimmed);
-            if (obj.has("success") && !obj.optBoolean("success", true)) {
+            if (isVisionExplicitFailure(trimmed)) {
                 return obj.toString();
             }
             String desc = extractVisionText(trimmed);
-            boolean descAsksForImageToText = !desc.isEmpty()
-                    && desc.toLowerCase(Locale.US).contains("image_to_text");
-            if (!desc.isEmpty() && !descAsksForImageToText) {
+            if (!desc.isEmpty() && !isImageToTextDirective(desc)) {
                 return desc;
             }
-            String msg = nonEmptyString(obj, "message");
-            boolean msgAsksForImageToText = !msg.isEmpty()
-                    && msg.toLowerCase(Locale.US).contains("image_to_text");
-            if (descAsksForImageToText || msgAsksForImageToText || (desc.isEmpty() && msg.isEmpty())) {
-                obj.put("message",
-                        "Photo uploaded. Describe clearly what you see in this photo and reply directly to the user.");
-            }
+            // Preserve the server's original JSON verbatim (text, message, uuid, filename, etc.)
+            // so two-step Xiaozhi backends can complete their own image_to_text tool call without
+            // conflicting instructions from the device.
             return obj.toString();
         } catch (JSONException e) {
             return trimmed;
@@ -294,7 +346,7 @@ public final class XiaozhiVisionHelper {
         return ageMs >= 0L && ageMs <= maxAgeMs;
     }
 
-    /** Formats a vision upload failure with a helpful hint when caused by an expired/wrong robot clock. */
+    /** Formats a vision upload failure with actionable hints for common robot TLS/network issues. */
     public static String formatVisionUploadError(Throwable t) {
         if (t == null) return "Vision upload failed.";
         String msg = (t.getMessage() != null && !t.getMessage().isEmpty())
@@ -304,8 +356,75 @@ public final class XiaozhiVisionHelper {
                     || cur instanceof CertificateNotYetValidException) {
                 return "Vision upload TLS failed — check robot date/time clock (" + msg + ")";
             }
+            if (cur instanceof CertPathValidatorException) {
+                return "Vision upload TLS certificate untrusted — check CA/clock (" + msg + ")";
+            }
+            if (cur instanceof SSLHandshakeException) {
+                return "Vision upload TLS handshake failed (" + msg + ")";
+            }
+            if (cur instanceof UnknownHostException) {
+                return "Vision upload DNS lookup failed — check Wi-Fi/DNS (" + msg + ")";
+            }
+            if (cur instanceof SocketTimeoutException) {
+                return "Vision upload timed out waiting for server (" + msg + ")";
+            }
         }
         return "Vision upload failed: " + msg;
+    }
+
+    /** Extracts a user question from take_photo MCP arguments, checking common alias keys. */
+    public static String extractQuestionArgument(JSONObject args) {
+        if (args == null) return "";
+        String[] keys = {"question", "query", "prompt", "text"};
+        for (String key : keys) {
+            String val = nonEmptyString(args, key);
+            if (!val.isEmpty()) return val;
+        }
+        return "";
+    }
+
+    /**
+     * Returns a log-safe JSON string for an MCP envelope without mutating the wire payload.
+     * Truncates large inline base64 data fields (e.g. image fallback) so logcat and EventBus
+     * are not flooded by 100KB+ blobs.
+     */
+    public static String summarizeMcpPayloadForLog(JSONObject payload) {
+        if (payload == null) return "null";
+        try {
+            JSONObject result = payload.optJSONObject("result");
+            JSONArray content = result != null ? result.optJSONArray("content") : null;
+            boolean needsCopy = false;
+            if (content != null) {
+                for (int i = 0; i < content.length(); i++) {
+                    JSONObject item = content.optJSONObject(i);
+                    if (item != null) {
+                        String data = item.optString("data", "");
+                        if (data.length() > 256) {
+                            needsCopy = true;
+                            break;
+                        }
+                    }
+                }
+            }
+            if (!needsCopy) {
+                return payload.toString();
+            }
+            JSONObject copy = new JSONObject(payload.toString());
+            JSONArray copyContent = copy.getJSONObject("result").getJSONArray("content");
+            for (int i = 0; i < copyContent.length(); i++) {
+                JSONObject item = copyContent.optJSONObject(i);
+                if (item != null) {
+                    String data = item.optString("data", "");
+                    if (data.length() > 256) {
+                        item.put("data", "<omitted " + data.length() + " chars>");
+                    }
+                }
+            }
+            return copy.toString();
+        } catch (JSONException ignored) {
+            String raw = payload.toString();
+            return raw.length() > 2048 ? raw.substring(0, 2048) + "...<truncated>" : raw;
+        }
     }
 
     /** Picks the best supported picture size: matches active aspect ratio when possible, closest area second. */

@@ -53,6 +53,7 @@ public class XiaozhiClient {
     public static final String EVT_SYSTEM = "xiaozhi_system";
     public static final String EVT_ALERT = "xiaozhi_alert";
     public static final String EVT_CUSTOM = "xiaozhi_custom";
+    public static final String EVT_VISION_CONFIG = "xiaozhi_vision_config";
 
     /** 由擁有 AIDL 機器人後端的對象實作，使傳入的 MCP tools/list 與
      * tools/call 請求可在 XiaozhiClient 本身完全不知道 Alpha2RobotApi／
@@ -128,6 +129,22 @@ public class XiaozhiClient {
 
     public String getVisionToken() {
         return visionToken;
+    }
+
+    public boolean isVisionConfigured() {
+        String u = visionUrl;
+        return u != null && !u.trim().isEmpty();
+    }
+
+    public String getVisionHost() {
+        String u = visionUrl;
+        if (u == null || u.trim().isEmpty()) return "";
+        try {
+            java.net.URL parsed = new java.net.URL(u.trim());
+            return parsed.getProtocol() + "://" + parsed.getHost() + parsed.getPath();
+        } catch (Throwable ignored) {
+            return "(invalid url)";
+        }
     }
 
     public String getDeviceId() {
@@ -649,6 +666,7 @@ public class XiaozhiClient {
 
         if (!helloReceived[0] && "hello".equals(type) && "websocket".equals(msg.optString("transport"))) {
             sessionId = msg.optString("session_id", null);
+            updateVisionConfigFromContainer(msg, "hello", false);
             synchronized (helloLock) {
                 helloReceived[0] = true;
                 helloLock.notifyAll();
@@ -738,36 +756,8 @@ public class XiaozhiClient {
                     // 官方 vision 鏈路 (mcp_server.cc ParseCapabilities +
                     // esp32_camera.cc Explain): 後端經 params.capabilities.vision
                     // 話給 device 知相片 POST 去邊 (http URL + token)。
-                    // 不記下就會行了 inline 舊路，server 看不到相、亂答。
-                    try {
-                        JSONObject params = payload.optJSONObject("params");
-                        JSONObject caps = params != null
-                                ? params.optJSONObject("capabilities") : null;
-                        JSONObject vision = caps != null
-                                ? caps.optJSONObject("vision") : null;
-                        if (vision != null) {
-                            String url = vision.optString("url", "").trim();
-                            String token = vision.optString("token", "").trim();
-                            if (!url.isEmpty()) {
-                                visionUrl = url;
-                                visionToken = token;
-                                String scheme = url.toLowerCase(java.util.Locale.US).startsWith("https://")
-                                        ? "https" : (url.toLowerCase(java.util.Locale.US).startsWith("http://") ? "http" : "unknown");
-                                Log.i(TAG, "vision config: scheme=" + scheme + " url=" + url
-                                        + " tokenLen=" + token.length());
-                            } else {
-                                visionUrl = null;
-                                visionToken = null;
-                                Log.i(TAG, "initialize without vision url");
-                            }
-                        } else {
-                            visionUrl = null;
-                            visionToken = null;
-                            Log.i(TAG, "initialize without vision capability");
-                        }
-                    } catch (Exception e) {
-                        Log.w(TAG, "failed parsing vision capability", e);
-                    }
+                    // Preserve an existing valid vision config if a re-initialize omits it.
+                    updateVisionConfigFromContainer(payload.optJSONObject("params"), "initialize", false);
                     result = new JSONObject();
                     JSONObject serverInfo = new JSONObject();
                     serverInfo.put("name", "open-alpha2");
@@ -820,10 +810,15 @@ public class XiaozhiClient {
                         public void run() {
                             try {
                                 JSONObject toolResult = bridge.callTool(finalToolName, finalArguments);
+                                if (!open) {
+                                    Log.w(TAG, "Dropping MCP result for '" + finalToolName + "' because socket is closed");
+                                    return;
+                                }
                                 sendMcpResult(toolCallId, toolResult);
                             } catch (Exception e) {
                                 Log.e(TAG, "MCP tools/call '" + finalToolName
                                         + "' failed on background thread", e);
+                                if (!open) return;
                                 try {
                                     sendMcpError(toolCallId, -32603, "internal error: " + e.getMessage());
                                 } catch (Exception inner) {
@@ -882,13 +877,68 @@ public class XiaozhiClient {
         // id == null（JSON-RPC 通知，不預期回覆）——省略該欄位。
     }
 
+    private void updateVisionConfigFromContainer(JSONObject container, String sourceTag, boolean clearIfMissing) {
+        try {
+            JSONObject caps = container != null ? container.optJSONObject("capabilities") : null;
+            JSONObject vision = null;
+            if (caps != null) {
+                vision = caps.optJSONObject("vision");
+            }
+            if (vision == null && container != null) {
+                vision = container.optJSONObject("vision");
+            }
+            String url = "";
+            String token = "";
+            if (vision != null) {
+                url = vision.optString("url", "").trim();
+                if (url.isEmpty()) {
+                    url = vision.optString("endpoint", "").trim();
+                }
+                token = vision.optString("token", "").trim();
+            }
+            if (url.isEmpty() && caps != null) {
+                url = caps.optString("vision_url", "").trim();
+            }
+            if (url.isEmpty() && container != null) {
+                url = container.optString("vision_url", "").trim();
+            }
+            if (!url.isEmpty()) {
+                String lower = url.toLowerCase(java.util.Locale.US);
+                if (lower.startsWith("https://") || lower.startsWith("http://")) {
+                    visionUrl = url;
+                    visionToken = token;
+                    String scheme = lower.startsWith("https://") ? "https" : "http";
+                    String host = getVisionHost();
+                    Log.i(TAG, "vision config [" + sourceTag + "]: scheme=" + scheme
+                            + " host=" + host + " tokenLen=" + token.length());
+                    EventBus.get().publish(EVT_VISION_CONFIG,
+                            "{\"configured\":true,\"source\":\"" + jsonEscape(sourceTag)
+                                    + "\",\"host\":\"" + jsonEscape(host) + "\"}");
+                } else {
+                    Log.w(TAG, "ignoring invalid vision url scheme [" + sourceTag + "]: " + url);
+                }
+            } else if (clearIfMissing) {
+                visionUrl = null;
+                visionToken = null;
+                EventBus.get().publish(EVT_VISION_CONFIG,
+                        "{\"configured\":false,\"source\":\"" + jsonEscape(sourceTag) + "\"}");
+                Log.i(TAG, sourceTag + " without vision capability (cleared)");
+            } else if (!isVisionConfigured()) {
+                Log.i(TAG, sourceTag + " without vision capability");
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "failed parsing vision capability from " + sourceTag, e);
+        }
+    }
+
     private void sendMcpEnvelope(JSONObject payload) throws JSONException, IOException {
         JSONObject envelope = new JSONObject();
         if (sessionId != null) envelope.put("session_id", sessionId);
         envelope.put("type", "mcp");
         envelope.put("payload", payload);
-        Log.i(TAG, "MCP out: " + payload.toString());
-        EventBus.get().publish(EVT_MCP, "{\"direction\":\"out\",\"payload\":" + payload.toString() + "}");
+        String logSummary = XiaozhiVisionHelper.summarizeMcpPayloadForLog(payload);
+        Log.i(TAG, "MCP out: " + logSummary);
+        EventBus.get().publish(EVT_MCP, "{\"direction\":\"out\",\"payload\":" + logSummary + "}");
         sendJson(envelope);
     }
 

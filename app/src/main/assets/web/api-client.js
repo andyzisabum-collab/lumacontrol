@@ -711,7 +711,7 @@ const Alpha2Api = (function() {
   }
 
   function gamesChessGesture(params) {
-    if (params && params.event != null) assertEnum(params.event, ['start', 'think', 'move', 'robot_capture', 'player_capture', 'check', 'robot_checkmate', 'player_checkmate', 'draw', 'reset'], 'event');
+    if (params && params.event != null) assertEnum(params.event, ['start', 'think', 'move', 'robot_capture', 'player_capture', 'check', 'robot_checkmate', 'player_checkmate', 'draw', 'reset', 'castle', 'en_passant', 'promotion', 'queen_capture', 'facepalm', 'fork_threat', 'clap_respect', 'stretch_focus', 'confident_flex', 'curious_peek'], 'event');
     // Trigger a silent chess reaction gesture
     return api('games/chess/gesture', params);
   }

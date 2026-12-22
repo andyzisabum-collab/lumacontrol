@@ -19,7 +19,8 @@
 
   let gamesTabVisible = false;
   let soccerCardOpen = false;
-  let soccerLedActiveSent = false;
+  let soccerLedActiveSent = null;
+  let soccerLedReqSeq = 0;
   let soccerState = {
     running: false,
     phase: "IDLE",
@@ -572,9 +573,10 @@
   }
 
   function applyStatusResponse(res) {
-    if (!res || !res.ok) return;
+    if (!res || !res.ok) return false;
     soccerState = Object.assign({}, soccerState, res);
     renderSoccerUi();
+    return true;
   }
 
   function scheduleNextPoll() {
@@ -629,30 +631,63 @@
 
   window.gamesSoccerPlay = function () {
     const playBtn = el("soccerPlayBtn");
+    const eventText = el("soccerLiveEvent");
     if (playBtn) playBtn.disabled = true;
     const params = {
       color: soccerState.color || "red",
       walkMode: soccerState.walkMode || "fast",
     };
-    Alpha2Api.gamesSoccerStart(params).then(function (res) {
-      applyStatusResponse(res);
-      if (gamesTabVisible && !feedConnected) {
+    const startFn = (typeof Alpha2Api !== "undefined" && typeof Alpha2Api.gamesSoccerStart === "function")
+      ? function () { return Alpha2Api.gamesSoccerStart(params); }
+      : (typeof api === "function" ? function () { return api("games/soccer/start", params); } : null);
+    if (!startFn) {
+      if (eventText) eventText.textContent = "Soccer API unavailable.";
+      renderSoccerUi();
+      return;
+    }
+    startFn().then(function (res) {
+      if (!applyStatusResponse(res)) {
+        const msg = (res && res.error) ? String(res.error) : "Could not start Soccer — check robot connection.";
+        soccerState.running = false;
+        soccerState.lastEvent = msg;
+        renderSoccerUi();
+        if (eventText) eventText.textContent = msg;
+        refreshSoccerStatus();
+      } else if (gamesTabVisible && !feedConnected) {
         connectGamesLiveFeed();
       }
       scheduleNextPoll();
-    }).catch(function () {
-      refreshSoccerStatus();
+    }).catch(function (err) {
+      const msg = (err && err.message) ? String(err.message) : "Could not start Soccer.";
+      soccerState.lastEvent = msg;
+      renderSoccerUi();
+      if (eventText) eventText.textContent = msg;
+      refreshSoccerStatus().finally(scheduleNextPoll);
     });
   };
 
   window.gamesSoccerStop = function () {
     const stopBtn = el("soccerStopBtn");
+    const eventText = el("soccerLiveEvent");
     if (stopBtn) stopBtn.disabled = true;
-    Alpha2Api.gamesSoccerStop().then(function (res) {
-      applyStatusResponse(res);
+    const stopFn = (typeof Alpha2Api !== "undefined" && typeof Alpha2Api.gamesSoccerStop === "function")
+      ? function () { return Alpha2Api.gamesSoccerStop(); }
+      : (typeof api === "function" ? function () { return api("games/soccer/stop"); } : null);
+    if (!stopFn) {
+      renderSoccerUi();
+      return;
+    }
+    stopFn().then(function (res) {
+      if (!applyStatusResponse(res)) {
+        const msg = (res && res.error) ? String(res.error) : "Could not stop Soccer.";
+        renderSoccerUi();
+        if (eventText) eventText.textContent = msg;
+        refreshSoccerStatus();
+      }
       scheduleNextPoll();
     }).catch(function () {
-      refreshSoccerStatus();
+      renderSoccerUi();
+      refreshSoccerStatus().finally(scheduleNextPoll);
     });
   };
 
@@ -661,13 +696,27 @@
     return !!(gamesTabVisible && (card ? card.open : soccerCardOpen));
   }
 
-  function syncSoccerLed(forceOff) {
+  function syncSoccerLed(forceOff, forceSend) {
     const shouldBeOn = !forceOff && isSoccerCardActive();
-    if (shouldBeOn === soccerLedActiveSent) return;
-    soccerLedActiveSent = shouldBeOn;
-    if (typeof api === "function") {
-      api("games/soccer/led", { enabled: shouldBeOn ? "true" : "false" }).catch(function () {});
+    if (!forceSend && shouldBeOn === soccerLedActiveSent) return;
+    const seq = ++soccerLedReqSeq;
+    const ledFn = (typeof Alpha2Api !== "undefined" && typeof Alpha2Api.gamesSoccerLed === "function")
+      ? function () { return Alpha2Api.gamesSoccerLed({ enabled: shouldBeOn ? "true" : "false" }); }
+      : (typeof api === "function" ? function () { return api("games/soccer/led", { enabled: shouldBeOn ? "true" : "false" }); } : null);
+    if (!ledFn) {
+      soccerLedActiveSent = null;
+      return;
     }
+    ledFn().then(function (res) {
+      if (seq !== soccerLedReqSeq) return;
+      if (res && res.ok && !!res.enabled === shouldBeOn) {
+        soccerLedActiveSent = shouldBeOn;
+      } else {
+        soccerLedActiveSent = null;
+      }
+    }).catch(function () {
+      if (seq === soccerLedReqSeq) soccerLedActiveSent = null;
+    });
   }
 
   window.isGamesSoccerRunning = function () {
@@ -682,9 +731,9 @@
       if (chessCard && chessCard.open) {
         chessCard.open = false;
       }
-      syncSoccerLed(false);
+      syncSoccerLed(false, true);
     } else {
-      syncSoccerLed(true);
+      syncSoccerLed(true, true);
     }
   };
 
@@ -692,7 +741,12 @@
     gamesTabVisible = !!visible;
     const sc = el("soccerGameCard");
     soccerCardOpen = !!(sc && sc.open);
-    syncSoccerLed(!gamesTabVisible);
+    if (gamesTabVisible) {
+      soccerLedActiveSent = null;
+      syncSoccerLed(false, true);
+    } else {
+      syncSoccerLed(true, false);
+    }
     try {
       if (typeof chessOnGamesVisibilityChanged === "function") {
         chessOnGamesVisibilityChanged(gamesTabVisible);
@@ -721,6 +775,19 @@
   function initGamesTab() {
     const sc = el("soccerGameCard");
     soccerCardOpen = !!(sc && sc.open);
+    if (sc) {
+      const sum = sc.querySelector("summary");
+      if (sum) {
+        sum.addEventListener("click", function () {
+          setTimeout(function () {
+            const nowOpen = !!sc.open;
+            if (nowOpen !== soccerCardOpen) {
+              window.onSoccerCardToggled(nowOpen);
+            }
+          }, 0);
+        });
+      }
+    }
     renderSoccerUi();
     // Sync initial server state (color, walkMode, whether soccer is already running)
     refreshSoccerStatus();

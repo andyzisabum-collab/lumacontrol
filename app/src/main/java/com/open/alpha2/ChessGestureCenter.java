@@ -75,6 +75,9 @@ public final class ChessGestureCenter {
     }
 
     public boolean isChessLedActive() {
+        if (ledCenter != null) {
+            return ledCenter.isChessHeadActive();
+        }
         return chessLedActive;
     }
 
@@ -96,6 +99,7 @@ public final class ChessGestureCenter {
         if (ledCenter != null) {
             try {
                 ledCenter.setChessHeadLed(active);
+                chessLedActive = ledCenter.isChessHeadActive();
             } catch (Throwable t) {
                 Log.w(TAG, "setChessHeadLed failed: " + t.getMessage());
             }
@@ -109,7 +113,10 @@ public final class ChessGestureCenter {
             return HttpServer.ApiResponse.ok("{\"ok\":true,\"enabled\":false,\"locked\":true}");
         }
         setLedInternal(enabled);
-        return HttpServer.ApiResponse.ok("{\"ok\":true,\"enabled\":" + chessLedActive + "}");
+        boolean active = isChessLedActive();
+        boolean soccerSuppressed = enabled && !active && ledCenter != null && ledCenter.isSoccerHeadActive();
+        return HttpServer.ApiResponse.ok("{\"ok\":true,\"enabled\":" + active
+                + ",\"soccerActive\":" + soccerSuppressed + "}");
     }
 
     /**
@@ -119,7 +126,7 @@ public final class ChessGestureCenter {
     public HttpServer.ApiResponse gestureResponse(Map<String, String> query) {
         final String event = ApiValidator.optionalEnum(query, "event", VALID_EVENTS, "think");
         final boolean keepLed = "true".equalsIgnoreCase(query.get("led"))
-                || (!"false".equalsIgnoreCase(query.get("led")) && chessLedActive);
+                || (!"false".equalsIgnoreCase(query.get("led")) && isChessLedActive());
         lastEvent = event;
 
         if ("reset".equals(event)) {
@@ -135,6 +142,10 @@ public final class ChessGestureCenter {
         if (MotionLock.isLocked()) {
             return HttpServer.ApiResponse.ok("{\"ok\":true,\"event\":\"" + event
                     + "\",\"queued\":false,\"locked\":true,\"silent\":true}");
+        }
+        if (DirectChestController.isGlobalSlackened()) {
+            return HttpServer.ApiResponse.ok("{\"ok\":true,\"event\":\"" + event
+                    + "\",\"queued\":false,\"slackened\":true,\"silent\":true}");
         }
         if (isFallBusy()) {
             return HttpServer.ApiResponse.ok("{\"ok\":true,\"event\":\"" + event
@@ -156,7 +167,7 @@ public final class ChessGestureCenter {
         queueSequence(stages, epoch);
 
         return HttpServer.ApiResponse.ok("{\"ok\":true,\"event\":\"" + event
-                + "\",\"queued\":true,\"silent\":true,\"led\":" + chessLedActive + "}");
+                + "\",\"queued\":true,\"silent\":true,\"led\":" + isChessLedActive() + "}");
     }
 
     private void queueSequence(final AutonomousLifeChoreographer.Stage[] stages, final long epoch) {
@@ -174,12 +185,16 @@ public final class ChessGestureCenter {
 
     private void runStages(AutonomousLifeChoreographer.Stage[] stages, long epoch) {
         for (int i = 0; i < stages.length; i++) {
-            if (shutdownRequested || MotionLock.isLocked() || isFallBusy()) return;
+            if (shutdownRequested || MotionLock.isLocked() || DirectChestController.isGlobalSlackened() || isFallBusy()) return;
             if (gestureEpoch.get() != epoch) return;
             if (actionDirect != null && actionDirect.isPlaying()) return;
             AutonomousLifeChoreographer.Stage st = stages[i];
             try {
-                ubxApi.sendPose20(st.pose, st.moveMs);
+                boolean sent = ubxApi.sendPose20(st.pose, st.moveMs);
+                if (!sent) {
+                    Log.w(TAG, "sendPose20 returned false for stage=" + st.label);
+                    return;
+                }
             } catch (Throwable t) {
                 Log.w(TAG, "sendPose20 failed: " + t.getMessage());
                 return;

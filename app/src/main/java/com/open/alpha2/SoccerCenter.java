@@ -213,14 +213,30 @@ public final class SoccerCenter {
             return HttpServer.ApiResponse.ok(statusJson());
         }
 
+        // Subscribe BEFORE pausing competing modes so any async cameraController.stopIfIdle()
+        // posted by Autonomy/Tracking sees an active listener and does NOT close the live camera.
+        synchronized (stateLock) {
+            if (!subscribed) {
+                cameraController.subscribe(frameListener);
+                subscribed = true;
+            }
+        }
+
         // Pause competing autonomous/tracking modes so nothing fights over legs, head, or camera
         Runnable excl = onStartExclusive;
         if (excl != null) {
             try { excl.run(); } catch (Throwable ignored) {}
         }
+        try { ubxPlayer.stop(); } catch (Throwable ignored) {}
 
         CameraController.StartResult sr = cameraController.start(8000);
         if (sr.error != null) {
+            synchronized (stateLock) {
+                if (subscribed) {
+                    try { cameraController.unsubscribe(frameListener); } catch (Throwable ignored) {}
+                    subscribed = false;
+                }
+            }
             return HttpServer.ApiResponse.ok("{\"ok\":false,\"error\":\""
                     + JsonUtil.esc(sr.error) + "\"}");
         }
@@ -244,10 +260,6 @@ public final class SoccerCenter {
             currentHeadPan = WalkFollower.PAN_HOME;
             lostBallSearchStep = 0;
             kickRecheckDone = false;
-            if (!subscribed) {
-                cameraController.subscribe(frameListener);
-                subscribed = true;
-            }
             visionThread = new Thread(new Runnable() {
                 @Override public void run() { runVisionLoop(); }
             }, "Alpha2SoccerVision");

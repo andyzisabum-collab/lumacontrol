@@ -165,7 +165,8 @@
   let ledEnabled = true;
   let gamesVisible = false;
   let chessCardOpen = false;
-  let ledActiveSent = false;
+  let ledActiveSent = null;
+  let ledReqSeq = 0;
   let lastReactionKey = "chess_react_ready";
   let stats = { w: 0, d: 0, l: 0 };
   let gameOver = false;
@@ -590,21 +591,57 @@
     return !!(gamesVisible && (card ? card.open : chessCardOpen));
   }
 
-  function syncChessLed(wantOn) {
+  function syncChessLed(wantOn, forceSend) {
     const shouldBeOn = !!(wantOn && isChessCardActive() && ledEnabled && !gameOver);
-    if (shouldBeOn === ledActiveSent) return;
-    ledActiveSent = shouldBeOn;
-    if (typeof api === "function") {
-      api("games/chess/led", { enabled: shouldBeOn ? "true" : "false" }).catch(function () {});
+    if (!forceSend && shouldBeOn === ledActiveSent) return;
+    const seq = ++ledReqSeq;
+    const ledFn = (typeof Alpha2Api !== "undefined" && typeof Alpha2Api.gamesChessLed === "function")
+      ? function () { return Alpha2Api.gamesChessLed({ enabled: shouldBeOn ? "true" : "false" }); }
+      : (typeof api === "function" ? function () { return api("games/chess/led", { enabled: shouldBeOn ? "true" : "false" }); } : null);
+    if (!ledFn) {
+      ledActiveSent = null;
+      return;
     }
+    ledFn().then(function (res) {
+      if (seq !== ledReqSeq) return;
+      if (res && res.ok && !!res.enabled === shouldBeOn) {
+        ledActiveSent = shouldBeOn;
+      } else {
+        ledActiveSent = null;
+      }
+    }).catch(function () {
+      if (seq === ledReqSeq) ledActiveSent = null;
+    });
+  }
+
+  function showReactionNotice(text) {
+    const node = el("chessRobotReaction");
+    if (node) node.textContent = safeT("chess_reaction_prefix", "Your Robot's Reaction: ") + text;
   }
 
   function sendRobotGesture(eventName) {
     if (!gesturesEnabled) return;
-    if (typeof api !== "function") return;
-    api("games/chess/gesture", {
+    const params = {
       event: eventName,
       led: (ledEnabled && isChessCardActive() && !gameOver) ? "true" : "false"
+    };
+    const gestureFn = (typeof Alpha2Api !== "undefined" && typeof Alpha2Api.gamesChessGesture === "function")
+      ? function () { return Alpha2Api.gamesChessGesture(params); }
+      : (typeof api === "function" ? function () { return api("games/chess/gesture", params); } : null);
+    if (!gestureFn) return;
+    gestureFn().then(function (res) {
+      if (!res || !res.ok) return;
+      if (res.queued === false) {
+        if (res.slackened) {
+          showReactionNotice("Servos are slackened — tap Power Back On for gestures.");
+        } else if (res.locked) {
+          showReactionNotice("Low battery motion lock — gestures paused.");
+        } else if (res.busy) {
+          showReactionNotice("Robot is busy finishing another action.");
+        } else if (res.recovering) {
+          showReactionNotice("Robot is recovering balance — gestures paused.");
+        }
+      }
     }).catch(function () {});
   }
 
@@ -938,6 +975,7 @@
     if (aiTimer) clearTimeout(aiTimer);
     aiThinking = true;
     renderHud();
+    const delayMs = gesturesEnabled ? 1200 : 520;
     aiTimer = setTimeout(function () {
       aiTimer = 0;
       if (gameOver || !state || state.turn === playerColor) {
@@ -949,7 +987,7 @@
       aiThinking = false;
       if (mv) commitMove(mv, true);
       else { checkGameEnd(); renderAll(); }
-    }, 520);
+    }, delayMs);
   }
 
   function onSquareClick(r, c) {
@@ -1025,12 +1063,15 @@
   window.chessToggleGestures = function (on) {
     gesturesEnabled = !!on;
     try { localStorage.setItem(STORAGE_GESTURES, gesturesEnabled ? "1" : "0"); } catch (e) {}
+    if (gesturesEnabled && isChessCardActive() && !gameOver) {
+      sendRobotGesture("curious_peek");
+    }
   };
 
   window.chessToggleLed = function (on) {
     ledEnabled = !!on;
     try { localStorage.setItem(STORAGE_LED, ledEnabled ? "1" : "0"); } catch (e) {}
-    syncChessLed(ledEnabled);
+    syncChessLed(ledEnabled, true);
     renderHud();
   };
 
@@ -1108,11 +1149,15 @@
           soccerCard.open = false;
         }
       } catch (ign) {}
-      syncChessLed(true);
-      if (!state) window.chessNewGame();
-      else renderAll();
+      syncChessLed(true, true);
+      if (!state) {
+        window.chessNewGame();
+      } else {
+        if (!gameOver && isChessCardActive()) sendRobotGesture("start");
+        renderAll();
+      }
     } else {
-      syncChessLed(false);
+      syncChessLed(false, true);
     }
   };
 
@@ -1120,7 +1165,12 @@
     gamesVisible = !!visible;
     const card = el("chessArenaCard");
     chessCardOpen = !!(card && card.open);
-    syncChessLed(isChessCardActive() && !gameOver);
+    if (gamesVisible) {
+      ledActiveSent = null;
+      syncChessLed(isChessCardActive() && !gameOver, true);
+    } else {
+      syncChessLed(false, false);
+    }
     if (gamesVisible && !state) {
       window.chessNewGame();
     } else if (gamesVisible) {
@@ -1136,6 +1186,19 @@
     playerColor = sidePref === "r" ? "w" : sidePref;
     const card = el("chessArenaCard");
     chessCardOpen = !!(card && card.open);
+    if (card) {
+      const sum = card.querySelector("summary");
+      if (sum) {
+        sum.addEventListener("click", function () {
+          setTimeout(function () {
+            const nowOpen = !!card.open;
+            if (nowOpen !== chessCardOpen) {
+              window.onChessCardToggled(nowOpen);
+            }
+          }, 0);
+        });
+      }
+    }
     state = createInitialState();
     posCounts = {};
     posCounts[stateKey(state)] = 1;

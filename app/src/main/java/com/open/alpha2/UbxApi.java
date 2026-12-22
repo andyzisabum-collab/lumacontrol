@@ -39,17 +39,33 @@ public final class UbxApi {
         this.ubxPlayer = ubxPlayer;
         this.actionDirect = actionDirect;
         this.chestQuery = chestQuery;
-        // 舵機啟用遮罩與 Choreograph 停用清單：由 SharedPreferences 還原（必須在開機站姿與 Living Presence 之前執行）。
+        // Idempotent: normally already restored at the very top of MainActivity.onCreate().
+        restorePersistedServoMasks(this.appContext);
+    }
+
+    /**
+     * Restores both persisted servo enable mask and Choreograph cut-power mask from disk.
+     * Safe to call multiple times; call as early as possible on app launch before any servo TX.
+     *
+     * @return the restored Choreograph disabled servo bitmask (0 if none).
+     */
+    public static int restorePersistedServoMasks(Context context) {
+        if (context == null) return 0;
         try {
-            android.content.SharedPreferences sp = appContext.getSharedPreferences(SERVO_ENABLE_PREFS, Context.MODE_PRIVATE);
-            ServoEnableMask.setMask(sp.getInt(SERVO_ENABLE_KEY, ServoEnableMask.DEFAULT_MASK));
+            Context app = context.getApplicationContext();
+            if (app == null) app = context;
+            android.content.SharedPreferences sp = app.getSharedPreferences(SERVO_ENABLE_PREFS, Context.MODE_PRIVATE);
+            int savedMask = sp.getInt(SERVO_ENABLE_KEY, ServoEnableMask.DEFAULT_MASK);
             int choreoDisabled = sp.getInt(SERVO_CHOREO_DISABLED_KEY, 0);
+            ServoEnableMask.setMask(savedMask);
             ServoEnableMask.setRuntimeDisabledMask(choreoDisabled);
             if (choreoDisabled != 0) {
                 Log.i(TAG, "restored Choreograph disabled servos: [" + ServoEnableMask.toCsv(choreoDisabled) + "]");
             }
+            return choreoDisabled;
         } catch (Throwable t) {
             Log.w(TAG, "servo enable mask restore failed, using default", t);
+            return 0;
         }
     }
 
@@ -109,13 +125,13 @@ public final class UbxApi {
         return servoEnableJson();
     }
 
-    /** servo/runtime-disable/get：查詢目前僅限本次開機（RAM）停用的舵機狀態。 */
+    /** servo/runtime-disable/get：查詢目前 Choreograph 停用（已持久化至 SharedPreferences）的舵機狀態。 */
     public HttpServer.ApiResponse servoRuntimeGetResponse() {
         return servoEnableJson();
     }
 
     /**
-     * servo/runtime-disable：僅限本次執行期（不寫 SharedPreferences，重開機或斷電後自動復原）。
+     * servo/runtime-disable：Choreograph 舵機斷電停用控制（透過 commit() 持久化至 SharedPreferences，重開機後仍保留並於啟動最先還原）。
      * Authority #2（低於 Home > Slacken Servos #1）：當 Slacken Servos 生效時拒絕修改並保留原有
      * 記憶的停用清單；未 Slacken 時不鎖 {@code UbxApi.this}，立即設 mask 並送出 cmd 6 卸力。
      */
@@ -252,7 +268,7 @@ public final class UbxApi {
         }
         try {
             appContext.getSharedPreferences(SERVO_ENABLE_PREFS, Context.MODE_PRIVATE)
-                    .edit().putInt(SERVO_ENABLE_KEY, ServoEnableMask.getMask()).apply();
+                    .edit().putInt(SERVO_ENABLE_KEY, ServoEnableMask.getMask()).commit();
         } catch (Throwable t) {
             Log.w(TAG, "servo enable mask persist failed", t);
         }

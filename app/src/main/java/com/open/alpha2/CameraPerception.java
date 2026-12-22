@@ -31,6 +31,39 @@ public final class CameraPerception {
     private static final int GRID_H = 60;
     public static final int SIGNATURE_DIM = 76; // 64 (8x8 normalized luma) + 12 (color histogram)
     public static final int SIGNATURE_V2_DIM = 128; // 64 (8x8 box-avg luma) + 32 (4x4 Sobel grads) + 32 (4x4 opp chroma)
+    /**
+     * Discriminative eye-aligned V3 face descriptor (256 dims, 3 zero-mean L2-normalized blocks):
+     *   [0..63]   8x8 signed DoG illumination-normalized face appearance inside oval mask
+     *   [64..191] 4x4 x 8-orientation centered HOG gradient descriptor on DoG patch
+     *   [192..255] 4x4 x 4-channel cheek-skin-relative contrast (dRG, dYB, dLuma, texture)
+     */
+    public static final int SIGNATURE_V3_DIM = 256;
+
+    /** Immutable normalized eye-aligned face detection returned per frame (no shared mutable race). */
+    public static final class FaceBox {
+        public final float midX;      // [0..1] eye midpoint X
+        public final float midY;      // [0..1] eye midpoint Y
+        public final float eyesDist;  // normalized by image width
+        public final float fx;        // [0..1] face box center X
+        public final float fy;        // [0..1] face box center Y
+        public final float fw;        // [0..1] face box width
+        public final float fh;        // [0..1] face box height
+        public final float confidence;
+        public final float rollDeg;   // in-plane roll angle in degrees (clamped during warp)
+
+        public FaceBox(float midX, float midY, float eyesDist, float fx, float fy,
+                float fw, float fh, float confidence, float rollDeg) {
+            this.midX = midX;
+            this.midY = midY;
+            this.eyesDist = eyesDist;
+            this.fx = fx;
+            this.fy = fy;
+            this.fw = fw;
+            this.fh = fh;
+            this.confidence = confidence;
+            this.rollDeg = rollDeg;
+        }
+    }
 
     private static final Pattern TAG_PERSON = Pattern.compile("\\[PERSON:([^\\]]+)\\]", Pattern.CASE_INSENSITIVE);
     private static final Pattern TAG_OBJECT = Pattern.compile("\\[OBJECT:([^\\]]+)\\]", Pattern.CASE_INSENSITIVE);
@@ -892,6 +925,479 @@ public final class CameraPerception {
         double dot = 0.0;
         for (int i = 0; i < a.length; i++) dot += a[i] * (double) b[i];
         return (float) Math.max(0.0, Math.min(1.0, dot));
+    }
+
+    // ── V3 Eye-Aligned Discriminative Face Descriptor ─────────────────────
+
+    private static final int V3_PATCH = 48;
+    private static final float V3_EYE_Y = 17.0f;
+    private static final float V3_CANON_EYE_DIST = 18.0f;
+    private static final float V3_OVAL_CX = 23.5f;
+    private static final float V3_OVAL_CY = 24.5f;
+    private static final float V3_OVAL_RX = 19.5f;
+    private static final float V3_OVAL_RY = 21.5f;
+
+    /** Decodes JPEG at up to ~maxEdge width for crisp eye-aligned V3 feature extraction. */
+    public static Bitmap decodeJpegMaxWidth(byte[] jpeg, int maxWidth) {
+        if (jpeg == null || jpeg.length == 0) return null;
+        try {
+            BitmapFactory.Options bounds = new BitmapFactory.Options();
+            bounds.inJustDecodeBounds = true;
+            BitmapFactory.decodeByteArray(jpeg, 0, jpeg.length, bounds);
+            int sample = 1;
+            int w = bounds.outWidth;
+            while (w > 0 && (w / sample) > Math.max(160, maxWidth * 3 / 2)) {
+                sample *= 2;
+            }
+            BitmapFactory.Options opts = new BitmapFactory.Options();
+            opts.inPreferredConfig = Bitmap.Config.ARGB_8888;
+            opts.inSampleSize = sample;
+            return BitmapFactory.decodeByteArray(jpeg, 0, jpeg.length, opts);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** Extracts a single V3 eye-aligned signature from a JPEG using an immutable FaceBox. */
+    public static float[] extractFaceSignatureV3(byte[] jpeg, FaceBox face) {
+        if (jpeg == null || jpeg.length == 0 || face == null) return null;
+        Bitmap bmp = decodeJpegMaxWidth(jpeg, 640);
+        if (bmp == null) return null;
+        try {
+            return extractFaceSignatureV3(bmp, face);
+        } finally {
+            try { bmp.recycle(); } catch (Throwable ignored) {}
+        }
+    }
+
+    /** Extracts center + tiny translation/scale jitter V3 probes from one JPEG decode. */
+    public static float[][] extractFaceSignatureV3Probes(Bitmap bmp, FaceBox face) {
+        if (bmp == null || face == null || face.eyesDist < 0.03f) return null;
+        int w = bmp.getWidth();
+        int h = bmp.getHeight();
+        if (w < 32 || h < 32) return null;
+        int[] pixels = new int[w * h];
+        bmp.getPixels(pixels, 0, w, 0, 0, w, h);
+        return extractFaceSignatureV3ProbesFromPixels(pixels, w, h, face);
+    }
+
+    /** Extracts a single V3 signature from an Android Bitmap and immutable FaceBox. */
+    public static float[] extractFaceSignatureV3(Bitmap bmp, FaceBox face) {
+        if (bmp == null || face == null || face.eyesDist < 0.03f) return null;
+        int w = bmp.getWidth();
+        int h = bmp.getHeight();
+        if (w < 32 || h < 32) return null;
+        int[] pixels = new int[w * h];
+        bmp.getPixels(pixels, 0, w, 0, 0, w, h);
+        return extractFaceSignatureV3FromPixels(pixels, w, h, face);
+    }
+
+    /**
+     * Pure-Java multi-probe extractor (center + slight eye-midpoint & scale jitter) to absorb
+     * FaceDetector jitter across live frames without widening cross-person similarity.
+     */
+    public static float[][] extractFaceSignatureV3ProbesFromPixels(int[] argb, int w, int h, FaceBox face) {
+        if (argb == null || face == null || face.eyesDist < 0.03f) return null;
+        float[] center = extractFaceSignatureV3FromPixels(argb, w, h, face);
+        if (center == null) return null;
+        float dx = face.eyesDist * 0.08f;
+        float dy = (face.eyesDist * w / (float) h) * 0.06f;
+        FaceBox shiftL = new FaceBox(Math.max(0.02f, face.midX - dx), face.midY, face.eyesDist,
+                face.fx, face.fy, face.fw, face.fh, face.confidence, face.rollDeg);
+        FaceBox shiftR = new FaceBox(Math.min(0.98f, face.midX + dx), face.midY, face.eyesDist,
+                face.fx, face.fy, face.fw, face.fh, face.confidence, face.rollDeg);
+        FaceBox shiftU = new FaceBox(face.midX, Math.max(0.02f, face.midY - dy), face.eyesDist,
+                face.fx, face.fy, face.fw, face.fh, face.confidence, face.rollDeg);
+        FaceBox shiftD = new FaceBox(face.midX, Math.min(0.98f, face.midY + dy), face.eyesDist,
+                face.fx, face.fy, face.fw, face.fh, face.confidence, face.rollDeg);
+        FaceBox scaleUp = new FaceBox(face.midX, face.midY, face.eyesDist * 1.06f,
+                face.fx, face.fy, face.fw, face.fh, face.confidence, face.rollDeg);
+        float[] p1 = extractFaceSignatureV3FromPixels(argb, w, h, shiftL);
+        float[] p2 = extractFaceSignatureV3FromPixels(argb, w, h, shiftR);
+        float[] p3 = extractFaceSignatureV3FromPixels(argb, w, h, shiftU);
+        float[] p4 = extractFaceSignatureV3FromPixels(argb, w, h, shiftD);
+        float[] p5 = extractFaceSignatureV3FromPixels(argb, w, h, scaleUp);
+        List<float[]> list = new ArrayList<>(6);
+        list.add(center);
+        if (p1 != null) list.add(p1);
+        if (p2 != null) list.add(p2);
+        if (p3 != null) list.add(p3);
+        if (p4 != null) list.add(p4);
+        if (p5 != null) list.add(p5);
+        return list.toArray(new float[list.size()][]);
+    }
+
+    /**
+     * Pure-Java eye-aligned V3 descriptor extraction from ARGB pixel buffer.
+     *
+     * <p>1) Bilinear similarity warp placing both eyes at fixed canonical coordinates with
+     *       optional roll compensation (clamped +/-22 deg) and an oval face mask.
+     * <p>2) Gamma compression + Difference-of-Gaussians (DoG) illumination normalization +
+     *       robust contrast equalization inside the oval mask.
+     * <p>3) Three orthogonal zero-mean L2-normalized blocks:
+     *       8x8 signed DoG appearance (64), 4x4x8 centered HOG (128), and
+     *       4x4x4 cheek-skin-relative chrominance/darkness/texture contrast (64).
+     */
+    public static float[] extractFaceSignatureV3FromPixels(int[] argb, int w, int h, FaceBox face) {
+        if (argb == null || face == null || w < 32 || h < 32 || argb.length < w * h) return null;
+        float eyeDistPx = face.eyesDist * w;
+        if (eyeDistPx < 8f) return null;
+
+        float srcMidX = face.midX * w;
+        float srcMidY = face.midY * h;
+        float scale = eyeDistPx / V3_CANON_EYE_DIST;
+        float clampedRoll = Math.max(-22f, Math.min(22f, Float.isNaN(face.rollDeg) ? 0f : face.rollDeg));
+        double rad = Math.toRadians(clampedRoll);
+        float cosA = (float) Math.cos(rad);
+        float sinA = (float) Math.sin(rad);
+
+        final int N = V3_PATCH * V3_PATCH;
+        float[] gammaLuma = new float[N];
+        float[] rawLuma = new float[N];
+        float[] rg = new float[N];
+        float[] yb = new float[N];
+        boolean[] mask = new boolean[N];
+
+        // 1) Canonical eye-aligned bilinear warp
+        float canonCx = (V3_PATCH - 1) * 0.5f;
+        for (int py = 0; py < V3_PATCH; py++) {
+            float dy = py - V3_EYE_Y;
+            float my = (py - V3_OVAL_CY) / V3_OVAL_RY;
+            for (int px = 0; px < V3_PATCH; px++) {
+                int idx = py * V3_PATCH + px;
+                float mx = (px - V3_OVAL_CX) / V3_OVAL_RX;
+                mask[idx] = (mx * mx + my * my) <= 1.0f;
+
+                float dx = px - canonCx;
+                float sx = srcMidX + (dx * cosA - dy * sinA) * scale;
+                float sy = srcMidY + (dx * sinA + dy * cosA) * scale;
+                if (sx < 0f) sx = 0f;
+                else if (sx > w - 1.001f) sx = w - 1.001f;
+                if (sy < 0f) sy = 0f;
+                else if (sy > h - 1.001f) sy = h - 1.001f;
+
+                int x0 = (int) sx;
+                int y0 = (int) sy;
+                float fx = sx - x0;
+                float fy = sy - y0;
+                int row0 = y0 * w;
+                int row1 = Math.min(h - 1, y0 + 1) * w;
+                int x1 = Math.min(w - 1, x0 + 1);
+
+                int c00 = argb[row0 + x0];
+                int c10 = argb[row0 + x1];
+                int c01 = argb[row1 + x0];
+                int c11 = argb[row1 + x1];
+
+                float w00 = (1f - fx) * (1f - fy);
+                float w10 = fx * (1f - fy);
+                float w01 = (1f - fx) * fy;
+                float w11 = fx * fy;
+
+                float r = (w00 * ((c00 >> 16) & 0xFF) + w10 * ((c10 >> 16) & 0xFF)
+                        + w01 * ((c01 >> 16) & 0xFF) + w11 * ((c11 >> 16) & 0xFF)) / 255f;
+                float g = (w00 * ((c00 >> 8) & 0xFF) + w10 * ((c10 >> 8) & 0xFF)
+                        + w01 * ((c01 >> 8) & 0xFF) + w11 * ((c11 >> 8) & 0xFF)) / 255f;
+                float b = (w00 * (c00 & 0xFF) + w10 * (c10 & 0xFF)
+                        + w01 * (c01 & 0xFF) + w11 * (c11 & 0xFF)) / 255f;
+
+                float lum = r * 0.299f + g * 0.587f + b * 0.114f;
+                rawLuma[idx] = lum;
+                gammaLuma[idx] = (float) Math.sqrt(Math.sqrt(Math.max(1e-4f, lum)));
+                float denom = lum + 0.15f;
+                rg[idx] = (r - g) / denom;
+                yb[idx] = (0.5f * (r + g) - b) / denom;
+            }
+        }
+
+        // 2) DoG illumination normalization (fast separable blur σ1≈0.9 minus wide blur σ2≈3.4)
+        float[] blurSmall = boxBlurSeparable(gammaLuma, V3_PATCH, V3_PATCH, 1);
+        float[] blurWide = boxBlurSeparable(
+                boxBlurSeparable(gammaLuma, V3_PATCH, V3_PATCH, 3), V3_PATCH, V3_PATCH, 3);
+        float[] dog = new float[N];
+        double sumDog = 0.0;
+        int maskCount = 0;
+        for (int i = 0; i < N; i++) {
+            float d = blurSmall[i] - blurWide[i];
+            dog[i] = d;
+            if (mask[i]) {
+                sumDog += d;
+                maskCount++;
+            }
+        }
+        if (maskCount < 64) return null;
+        float meanDog = (float) (sumDog / maskCount);
+        double varDog = 0.0;
+        for (int i = 0; i < N; i++) {
+            if (!mask[i]) continue;
+            float d = dog[i] - meanDog;
+            varDog += d * d;
+        }
+        float stdDog = (float) Math.sqrt(varDog / maskCount);
+        if (stdDog < 1e-4f) {
+            // Completely flat image (wall / lens cap) — refuse to create a bogus face vector
+            return null;
+        }
+        for (int i = 0; i < N; i++) {
+            if (mask[i]) {
+                float v = (dog[i] - meanDog) / stdDog;
+                dog[i] = Math.max(-3.0f, Math.min(3.0f, v));
+            } else {
+                dog[i] = 0f;
+            }
+        }
+
+        float[] sig = new float[SIGNATURE_V3_DIM];
+
+        // ── Block A [0..63]: 8x8 signed DoG appearance inside oval mask (zero-mean L2-norm)
+        final int cellA = V3_PATCH / 8; // 6x6
+        float meanA = 0f;
+        int cntCellsA = 0;
+        for (int cy = 0; cy < 8; cy++) {
+            for (int cx = 0; cx < 8; cx++) {
+                float sum = 0f;
+                int cnt = 0;
+                for (int dy = 0; dy < cellA; dy++) {
+                    int y = cy * cellA + dy;
+                    for (int dx = 0; dx < cellA; dx++) {
+                        int idx = y * V3_PATCH + (cx * cellA + dx);
+                        if (mask[idx]) {
+                            sum += dog[idx];
+                            cnt++;
+                        }
+                    }
+                }
+                int bi = cy * 8 + cx;
+                if (cnt > 0) {
+                    sig[bi] = sum / cnt;
+                    meanA += sig[bi];
+                    cntCellsA++;
+                }
+            }
+        }
+        if (cntCellsA > 0) {
+            meanA /= cntCellsA;
+            for (int cy = 0; cy < 8; cy++) {
+                for (int cx = 0; cx < 8; cx++) {
+                    int bi = cy * 8 + cx;
+                    int midIdx = (cy * cellA + cellA / 2) * V3_PATCH + (cx * cellA + cellA / 2);
+                    if (mask[midIdx]) sig[bi] -= meanA;
+                }
+            }
+        }
+        l2NormalizeSlice(sig, 0, 64);
+
+        // ── Block B [64..191]: 4x4 x 8-orientation signed-angle HOG on DoG patch (per-cell centered)
+        final int cellB = V3_PATCH / 4; // 12x12
+        float[] gradMag = new float[N];
+        for (int py = 1; py < V3_PATCH - 1; py++) {
+            for (int px = 1; px < V3_PATCH - 1; px++) {
+                int idx = py * V3_PATCH + px;
+                if (!mask[idx]) continue;
+                float gx = dog[idx + 1] - dog[idx - 1];
+                float gy = dog[idx + V3_PATCH] - dog[idx - V3_PATCH];
+                float mag = (float) Math.sqrt(gx * gx + gy * gy);
+                gradMag[idx] = mag;
+                if (mag < 1e-4f) continue;
+
+                // Full signed orientation [0..2*PI) distinguishes dark-over-light vs light-over-dark edges
+                double ang = Math.atan2(gy, gx);
+                if (ang < 0.0) ang += Math.PI * 2.0;
+                float binF = (float) (ang / (Math.PI * 2.0) * 8.0);
+                int b0 = ((int) Math.floor(binF)) & 7;
+                int b1 = (b0 + 1) & 7;
+                float frac = binF - (float) Math.floor(binF);
+
+                int cx = Math.min(3, px / cellB);
+                int cy = Math.min(3, py / cellB);
+                int base = 64 + (cy * 4 + cx) * 8;
+                sig[base + b0] += mag * (1f - frac);
+                sig[base + b1] += mag * frac;
+            }
+        }
+        // Per-cell L2 normalize + subtract cell mean so uniform edge density cancels out
+        for (int cell = 0; cell < 16; cell++) {
+            int base = 64 + cell * 8;
+            float cellMean = 0f;
+            for (int b = 0; b < 8; b++) cellMean += sig[base + b];
+            cellMean /= 8f;
+            for (int b = 0; b < 8; b++) sig[base + b] -= cellMean;
+            l2NormalizeSlice(sig, base, 8);
+        }
+        l2NormalizeSlice(sig, 64, 128);
+
+        // ── Block C [192..255]: 4x4 x 4-channel cheek-skin-relative chrominance, darkness & texture
+        // Sample cheek anchor boxes on canonical face (left cheek [10..17, 24..30], right cheek [30..37, 24..30])
+        float cheekLumSum = 0f, cheekRgSum = 0f, cheekYbSum = 0f;
+        int cheekCnt = 0;
+        for (int py = 24; py <= 30; py++) {
+            for (int px = 10; px <= 37; px++) {
+                if (px > 17 && px < 30) continue; // skip nose bridge
+                int idx = py * V3_PATCH + px;
+                if (!mask[idx]) continue;
+                cheekLumSum += rawLuma[idx];
+                cheekRgSum += rg[idx];
+                cheekYbSum += yb[idx];
+                cheekCnt++;
+            }
+        }
+        float cheekLum = cheekCnt > 0 ? cheekLumSum / cheekCnt : 0.5f;
+        float cheekRg = cheekCnt > 0 ? cheekRgSum / cheekCnt : 0f;
+        float cheekYb = cheekCnt > 0 ? cheekYbSum / cheekCnt : 0f;
+
+        float[] chMean = new float[4];
+        int validCellsC = 0;
+        for (int cy = 0; cy < 4; cy++) {
+            for (int cx = 0; cx < 4; cx++) {
+                float dRg = 0f, dYb = 0f, dLum = 0f, tex = 0f;
+                int cnt = 0;
+                for (int dy = 0; dy < cellB; dy++) {
+                    int y = cy * cellB + dy;
+                    for (int dx = 0; dx < cellB; dx++) {
+                        int idx = y * V3_PATCH + (cx * cellB + dx);
+                        if (!mask[idx]) continue;
+                        dRg += (rg[idx] - cheekRg);
+                        dYb += (yb[idx] - cheekYb);
+                        dLum += (rawLuma[idx] - cheekLum);
+                        tex += gradMag[idx];
+                        cnt++;
+                    }
+                }
+                int base = 192 + (cy * 4 + cx) * 4;
+                if (cnt > 0) {
+                    sig[base] = dRg / cnt;
+                    sig[base + 1] = dYb / cnt;
+                    sig[base + 2] = dLum / cnt;
+                    sig[base + 3] = tex / cnt;
+                    for (int c = 0; c < 4; c++) chMean[c] += sig[base + c];
+                    validCellsC++;
+                }
+            }
+        }
+        if (validCellsC > 0) {
+            for (int c = 0; c < 4; c++) {
+                chMean[c] /= validCellsC;
+                float chSq = 0f;
+                for (int cell = 0; cell < 16; cell++) {
+                    int k = 192 + cell * 4 + c;
+                    sig[k] -= chMean[c];
+                    chSq += sig[k] * sig[k];
+                }
+                float chNorm = (float) Math.sqrt(chSq);
+                if (chNorm > 1e-4f) {
+                    for (int cell = 0; cell < 16; cell++) {
+                        sig[192 + cell * 4 + c] /= chNorm;
+                    }
+                }
+            }
+        }
+        l2NormalizeSlice(sig, 192, 64);
+
+        return sig;
+    }
+
+    /**
+     * Weighted block cosine similarity between two V3 eye-aligned descriptors in [0, 1].
+     * Combines DoG structure (0.42), centered signed HOG (0.36), and cheek-relative contrast (0.22).
+     */
+    public static float compareSignaturesV3(float[] a, float[] b) {
+        if (a == null || b == null || a.length != SIGNATURE_V3_DIM || b.length != SIGNATURE_V3_DIM) {
+            return 0f;
+        }
+        double dotA = dotSlice(a, b, 0, 64);
+        double dotB = dotSlice(a, b, 64, 128);
+        double dotC = dotSlice(a, b, 192, 64);
+        double weighted = 0.42 * dotA + 0.36 * dotB + 0.22 * dotC;
+        return (float) Math.max(0.0, Math.min(1.0, weighted));
+    }
+
+    /** Returns the lowest cosine similarity among the 3 V3 blocks (DoG, HOG, skin-relative contrast). */
+    public static float minBlockSimV3(float[] a, float[] b) {
+        if (a == null || b == null || a.length != SIGNATURE_V3_DIM || b.length != SIGNATURE_V3_DIM) {
+            return 0f;
+        }
+        double dotA = dotSlice(a, b, 0, 64);
+        double dotB = dotSlice(a, b, 64, 128);
+        double dotC = dotSlice(a, b, 192, 64);
+        return (float) Math.min(dotA, Math.min(dotB, dotC));
+    }
+
+    /**
+     * Gallery-centered (Eigenface residual) cosine similarity in [-1, 1].
+     * Subtracts the average enrolled-face vector so shared human facial layout cancels out
+     * and only distinctive individual traits (brows, glasses, beard, nose, mouth, hairline) drive the match.
+     */
+    public static float compareResidualV3(float[] probe, float[] target, float[] galleryMean) {
+        if (probe == null || target == null || galleryMean == null
+                || probe.length != SIGNATURE_V3_DIM
+                || target.length != SIGNATURE_V3_DIM
+                || galleryMean.length != SIGNATURE_V3_DIM) {
+            return 0f;
+        }
+        double dot = 0.0, na = 0.0, nb = 0.0;
+        for (int i = 0; i < SIGNATURE_V3_DIM; i++) {
+            double ra = probe[i] - galleryMean[i];
+            double rb = target[i] - galleryMean[i];
+            dot += ra * rb;
+            na += ra * ra;
+            nb += rb * rb;
+        }
+        if (na < 1e-8 || nb < 1e-8) return 0f;
+        return (float) Math.max(-1.0, Math.min(1.0, dot / Math.sqrt(na * nb)));
+    }
+
+    private static double dotSlice(float[] a, float[] b, int offset, int len) {
+        double dot = 0.0, na = 0.0, nb = 0.0;
+        for (int i = offset; i < offset + len; i++) {
+            double va = a[i];
+            double vb = b[i];
+            dot += va * vb;
+            na += va * va;
+            nb += vb * vb;
+        }
+        if (na < 1e-8 || nb < 1e-8) return 0.0;
+        return dot / Math.sqrt(na * nb);
+    }
+
+    private static void l2NormalizeSlice(float[] arr, int offset, int len) {
+        double sq = 0.0;
+        for (int i = offset; i < offset + len; i++) {
+            sq += arr[i] * (double) arr[i];
+        }
+        float norm = (float) Math.sqrt(sq);
+        if (norm > 1e-5f) {
+            for (int i = offset; i < offset + len; i++) {
+                arr[i] /= norm;
+            }
+        }
+    }
+
+    private static float[] boxBlurSeparable(float[] src, int w, int h, int radius) {
+        float[] tmp = new float[w * h];
+        float[] dst = new float[w * h];
+        // Horizontal pass
+        for (int y = 0; y < h; y++) {
+            int row = y * w;
+            for (int x = 0; x < w; x++) {
+                int x0 = Math.max(0, x - radius);
+                int x1 = Math.min(w - 1, x + radius);
+                float sum = 0f;
+                for (int xi = x0; xi <= x1; xi++) sum += src[row + xi];
+                tmp[row + x] = sum / (x1 - x0 + 1);
+            }
+        }
+        // Vertical pass
+        for (int y = 0; y < h; y++) {
+            int y0 = Math.max(0, y - radius);
+            int y1 = Math.min(h - 1, y + radius);
+            float inv = 1f / (y1 - y0 + 1);
+            for (int x = 0; x < w; x++) {
+                float sum = 0f;
+                for (int yi = y0; yi <= y1; yi++) sum += tmp[yi * w + x];
+                dst[y * w + x] = sum * inv;
+            }
+        }
+        return dst;
     }
 
     /** Parses structured vision tags ([PERSON:Name], [LEGS], [WALL], [OBJECT:...], nav tags). */
