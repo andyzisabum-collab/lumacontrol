@@ -18150,7 +18150,17 @@
                 "robot_checkmate",
                 "player_checkmate",
                 "draw",
-                "reset"
+                "reset",
+                "castle",
+                "en_passant",
+                "promotion",
+                "queen_capture",
+                "facepalm",
+                "fork_threat",
+                "clap_respect",
+                "stretch_focus",
+                "confident_flex",
+                "curious_peek"
               ]
             }
           },
