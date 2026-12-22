@@ -538,6 +538,7 @@ public final class AutonomyCenter {
                 consciousnessEngine.onInteractionWake(System.currentTimeMillis());
                 markInteresting();
                 roamingEnabled = true;
+                DirectChestController.setForceCmd5(true);
                 thinkingPhase = "AUTONOMOUS_LIFE";
                 String gaitTag = isImprovedWalkActive() ? "Improved 3D IK gait" : "standard gait";
                 recordThought("AUTONOMOUS_LIFE", "action",
@@ -955,6 +956,7 @@ public final class AutonomyCenter {
 
     private void stopRoamingInternal() {
         roamingEnabled = false;
+        DirectChestController.setForceCmd5(false);
         actAudioPlayer.stop();
         if (!thinkingEnabled) {
             thinkingPhase = "IDLE";
@@ -1477,6 +1479,7 @@ public final class AutonomyCenter {
             while (roamingEnabled && !shutdownRequested && !Thread.currentThread().isInterrupted()) {
                 if (MotionLock.isLocked()) {
                     roamingEnabled = false;
+                    DirectChestController.setForceCmd5(false);
                     actAudioPlayer.stop();
                     thinkingPhase = "IDLE";
                     recordThought("IDLE", "warn", "Low battery motion lock triggered — pausing Autonomous Life.");
@@ -3043,6 +3046,7 @@ public final class AutonomyCenter {
             needStandUpOnWake = true;
             thinkingEnabled = false;
             roamingEnabled = false;
+            DirectChestController.setForceCmd5(false);
             headTiltedUp = false;
             headLookUpUntilMs = 0L;
             thinkingPhase = "RESTING";
@@ -4461,6 +4465,7 @@ public final class AutonomyCenter {
                 thinkingThread = null;
             }
             roamingEnabled = false;
+            DirectChestController.setForceCmd5(false);
             if (roamingThread != null) {
                 roamingThread.interrupt();
                 roamingThread = null;

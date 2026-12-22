@@ -94,6 +94,16 @@ public final class DirectChestController {
             new java.util.concurrent.atomic.AtomicInteger(0);
     /** Authority #1 RAM latch: true while Slacken Servos is active until Home > Power Back On is pressed. */
     private static volatile boolean sGlobalSlackened = false;
+    /** When true (Autonomous Life active), sendAllServos() uses per-servo cmd 5; when false, ServoEnableMask (Choreograph) still decides. */
+    private static volatile boolean sForceCmd5 = false;
+
+    public static void setForceCmd5(boolean force) {
+        sForceCmd5 = force;
+    }
+
+    public static boolean isForceCmd5() {
+        return sForceCmd5;
+    }
     /** Shutdown latch: true once chest 0x83 or Power Off begins so Living Presence/motion never fight power-off crouch. */
     private static volatile boolean sShuttingDown = false;
     private static volatile long sLastMaskBlockWarnMs = 0L;
@@ -430,7 +440,7 @@ public final class DirectChestController {
         }
         if (MotionLock.refusesTx()) return false; // 低電量運動鎖
         time = clampTime(time);
-        boolean fallbackPerServo = !ServoEnableMask.allCoreEnabled();
+        boolean fallbackPerServo = sForceCmd5 || !ServoEnableMask.allCoreEnabled();
         if (!fallbackPerServo) {
             synchronized (SERVO_TX_LOCK) {
                 if (sShuttingDown) {
@@ -441,7 +451,7 @@ public final class DirectChestController {
                     warnSlackenBlocked("sendAllServos cmd=" + (cmd & 0xFF));
                     return false;
                 }
-                if (sPendingMutePriority.get() > 0 || !ServoEnableMask.allCoreEnabled()) {
+                if (sPendingMutePriority.get() > 0 || sForceCmd5 || !ServoEnableMask.allCoreEnabled()) {
                     fallbackPerServo = true;
                 } else {
                     int[] first20 = angles.length == 20 ? angles : java.util.Arrays.copyOf(angles, 20);
